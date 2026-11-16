@@ -130,8 +130,14 @@ class FigmaReview
      * shape this key has to cover: `FigmaStructure::SHAPE_VERSION` is deliberately NOT bumped here
      * because that class's own output did not change, and this plugin's envelope did not either.
      * The decomposition sitting between the two is what moved, and only this constant sees it.
+     *
+     * 5: each SECTION now carries the band's own `style` too, not just its groups'. Found the same
+     * way as 4 and immediately after it -- `structure[].style` describes the repeated things inside
+     * a band, so a band that IS the component (a standalone button frame, an isolated badge) had
+     * its label text reported and every value that makes it look like a button dropped. A cached v4
+     * reading has no section-level `style` key at all.
      */
-    private const SHAPE_VERSION = 4;
+    private const SHAPE_VERSION = 5;
 
     /**
      * Candidate page designs in the linked node, each with the plan it would produce.
