@@ -123,8 +123,15 @@ class FigmaReview
      * can be compared across frames. Same trap as `image_refs`, caught before shipping this time --
      * a cached v2 reading has no `chrome` key at all, and a panel reading it would show every band
      * as unlabelled while reporting a successful inspection.
+     *
+     * 4: `style` now survives `FigmaDecomposer::structure()` (fills, strokes, cornerRadius,
+     * padding, effects), and a style-only group -- a button, divider, badge or swatch with no text
+     * node -- is no longer filtered out of the structure at all. Note this is the THIRD class whose
+     * shape this key has to cover: `FigmaStructure::SHAPE_VERSION` is deliberately NOT bumped here
+     * because that class's own output did not change, and this plugin's envelope did not either.
+     * The decomposition sitting between the two is what moved, and only this constant sees it.
      */
-    private const SHAPE_VERSION = 3;
+    private const SHAPE_VERSION = 4;
 
     /**
      * Candidate page designs in the linked node, each with the plan it would produce.
