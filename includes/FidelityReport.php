@@ -57,7 +57,7 @@ class FidelityReport
      *     notes: array<int, string>
      * }
      */
-    public static function compare(array $decomposition, array $block_tree): array
+    public static function compare(array $decomposition, array $block_tree, array $manifest = []): array
     {
         $sections = array_values(array_filter((array) ($decomposition['sections'] ?? []), 'is_array'));
         $blocks = array_values(array_filter((array) ($block_tree['blocks'] ?? []), 'is_array'));
@@ -66,7 +66,7 @@ class FidelityReport
         self::flatten($blocks, $flat);
 
         $text = self::text_coverage($sections, $flat);
-        $images = self::image_counts($sections, $flat);
+        $images = self::image_counts($sections, $flat, $manifest);
         $order = self::order($sections, $flat);
 
         $notes = [];
@@ -257,33 +257,62 @@ class FidelityReport
      * @param array<int, array<string, mixed>> $flat
      * @return array{planned: int, produced: int}
      */
-    private static function image_counts(array $sections, array $flat): array
+    private static function image_counts(array $sections, array $flat, array $manifest): array
     {
         $planned = 0;
 
         foreach ($sections as $section) {
             foreach ((array) ($section['structure'] ?? []) as $group) {
                 if (is_array($group)) {
-                    $planned += (int) ($group['images'] ?? 0);
+                    $images = $group['images'] ?? 0;
+                    $planned += max(is_array($images) ? count($images) : (is_numeric($images) ? max(0, (int) $images) : 0), count((array) ($group['image_ids'] ?? [])));
                 }
             }
         }
 
         $produced = 0;
-
-        foreach ($flat as $node) {
-            foreach ((array) ($node['data'] ?? []) as $field => $value) {
-                if (!is_string($field) || !str_contains($field, 'image')) {
-                    continue;
-                }
-
-                if ('' !== $value && null !== $value && false !== $value && 'null' !== $value) {
-                    ++$produced;
+        $ids = [];
+        $planned_ids = [];
+        foreach ($sections as $section) {
+            foreach ((array) ($section['structure'] ?? []) as $group) {
+                foreach ((array) ($group['image_ids'] ?? []) as $id) {
+                    if (is_numeric($id) && (int) $id > 0) {
+                        $planned_ids[] = (int) $id;
+                    }
                 }
             }
         }
-
-        return ['planned' => $planned, 'produced' => $produced];
+        foreach ($flat as $node) {
+            $types = $manifest['blocks'][$node['block'] ?? '']['field_type_map'] ?? [];
+            foreach ((array) ($node['data'] ?? []) as $field => $value) {
+                $type = $types[$field] ?? null;
+                // Without a manifest this is explicitly untyped legacy diagnostics, never evidence.
+                if (null === $type && [] === $manifest && in_array($field, ['image', 'card_image'], true)) {
+                    $type = 'image';
+                }
+                if (!in_array($type, ['image', 'gallery'], true)) {
+                    continue;
+                }
+                foreach ('gallery' === $type && is_array($value) ? $value : [$value] as $item) {
+                    $id = is_array($item) ? ($item['ID'] ?? $item['id'] ?? null) : $item;
+                    if ((is_int($id) || (is_string($id) && ctype_digit($id))) && (int) $id > 0) {
+                        ++$produced;
+                        $ids[] = (int) $id;
+                    }
+                }
+            }
+        }
+        $available = array_count_values($ids);
+        $missing = [];
+        foreach ($planned_ids as $id) {
+            if (($available[$id] ?? 0) > 0) {
+                --$available[$id];
+            } else {
+                $missing[] = $id;
+            }
+        }
+        return ['planned' => $planned, 'produced' => $produced, 'attachment_ids' => $ids,
+            'missing_ids' => $missing, 'identity_verified' => [] !== $manifest, 'rendered_resources_verified' => false];
     }
 
     /**

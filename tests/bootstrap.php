@@ -41,6 +41,7 @@ if ( ! defined( 'TAIPB_VERSION' ) ) {
 // handler has to be able to show the person who pasted a URL why it was refused. Required after
 // the autoloader and before the assertion below, which guarantees it is not shadowing a real one.
 require_once __DIR__ . '/Fixture/WPErrorDouble.php';
+require_once __DIR__ . '/Fixture/RestDoubles.php';
 
 /**
  * The framework's Figma layer, resolved the SAME WAY production resolves it.
@@ -66,9 +67,11 @@ require_once __DIR__ . '/Fixture/WPErrorDouble.php';
  * here and would run under a differently-named parent elsewhere.
  */
 $taipb_framework_src = null;
+$taipb_test_framework = getenv('TAIPB_TEST_FRAMEWORK_ROOT');
+if ($taipb_test_framework && is_file($taipb_test_framework . '/src/FigmaStructure.php')) { $taipb_framework_src = realpath($taipb_test_framework . '/src'); }
 
 foreach ( (array) glob( dirname( __DIR__, 3 ) . '/themes/*/vendor/*/timberland/src', GLOB_ONLYDIR ) as $candidate ) {
-	if ( is_file( $candidate . '/FigmaStructure.php' ) ) {
+	if ( null === $taipb_framework_src && is_file( $candidate . '/FigmaStructure.php' ) ) {
 		$taipb_framework_src = $candidate;
 		break;
 	}

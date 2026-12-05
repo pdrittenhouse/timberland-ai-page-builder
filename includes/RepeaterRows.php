@@ -30,6 +30,16 @@ class RepeaterRows
     /** How deep a nested repeater may go before this stops trying. */
     private const MAX_DEPTH = 3;
 
+    /** Resolve a plain or indexed row name through the same authoritative field map. */
+    public static function field_key_for(string $key, array $keys, array $types): ?string
+    {
+        if (isset($keys[$key])) { return $keys[$key]; }
+        if (!preg_match('/^(.+?)_(\d+)_(.+)$/', $key, $parts)) { return null; }
+        [, $parent, , $sub] = $parts;
+        if (!in_array($types[$parent] ?? '', ['repeater', 'flexible_content'], true)) { return null; }
+        return $keys[$parent . '_' . $sub] ?? null;
+    }
+
     /**
      * Rewrite every array-shaped repeater value in `$data` into indexed row keys.
      *

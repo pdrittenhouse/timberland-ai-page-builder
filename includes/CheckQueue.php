@@ -9,29 +9,9 @@ if (!defined('ABSPATH')) {
 }
 
 /**
- * VP4 — which published pages still need their post-publish checks, and what came back.
- *
- * ## WordPress never launches a browser
- *
- * The post-publish specs need Playwright, ~7 s and a real Chromium. Shelling out to node from a
- * WordPress request would make the gate a production dependency, and it would be a dependency
- * that is absent on most hosts. So the direction is inverted: this plugin publishes a QUEUE and
- * accepts a REPORT, and the suite -- which already has the browser -- pulls. Nothing here runs a
- * check; it only records that one is owed and what it said.
- *
- * ## The queue is derived, not maintained
- *
- * There is no list of pending pages to keep in step with reality. "Pending" is computed from two
- * facts already stored on the post: it carries generated content, and its last check does not
- * match its current `post_modified_gmt`. A maintained queue can leak entries (a page deleted
- * between enqueue and run), go stale (a page edited after being enqueued but before being
- * checked) and disagree with the posts it describes. A derived one cannot: the answer is a
- * function of the posts themselves, which is the same reason the block manifest reads
- * `WP_Block_Type_Registry` instead of scanning directories.
- *
- * It also gets re-checking right for free. Editing a checked page changes `post_modified_gmt`,
- * which makes the stored report no longer match, which makes the page pending again -- without
- * anything having to notice the edit.
+ * Saved generated content whose last verification fingerprint no longer matches.
+ * Browser execution stays outside WordPress. Draft/private rendering and report submission
+ * require a pre-run disposable verification ticket; legacy timestamp reports are never accepted.
  */
 final class CheckQueue
 {
@@ -40,9 +20,6 @@ final class CheckQueue
 
     /** The last report, including the `post_modified_gmt` it was taken against. */
     public const REPORT_META = '_taipb_check_report';
-
-    /** A page the runner cannot reach is not worth queueing; only published posts are offered. */
-    private const STATUS = 'publish';
 
     /**
      * Whether a post still owes a check.
@@ -71,14 +48,7 @@ final class CheckQueue
         return $checked !== $modified_gmt;
     }
 
-    /**
-     * Record that this post now carries generated content.
-     *
-     * Called with the generation, not with the publish: at generation time the markup exists but
-     * the page may still be a draft, and a draft has no URL for the runner to fetch. Marking here
-     * and filtering by status in {@see pending()} keeps the two concerns apart -- what was
-     * generated, and what is reachable.
-     */
+    /** Called only after persisted generated blocks match an offered receipt. */
     public static function mark_generated(int $post_id): void
     {
         if ($post_id <= 0) {
@@ -89,7 +59,7 @@ final class CheckQueue
     }
 
     /**
-     * Published pages with generated content whose last check does not match their current state.
+     * Authorized generated posts, including drafts/private posts, owing fingerprint-based checks.
      *
      * @return list<array{id: int, path: string, modified: string}>
      */
@@ -97,7 +67,7 @@ final class CheckQueue
     {
         $posts = get_posts([
             'post_type' => 'any',
-            'post_status' => self::STATUS,
+            'post_status' => ['publish', 'draft', 'pending', 'private', 'future'],
             'numberposts' => max(1, $limit) * 2,
             'meta_key' => self::GENERATED_META,
             'fields' => 'ids',
@@ -106,12 +76,14 @@ final class CheckQueue
         ]);
 
         $out = [];
+        $inputs = null;
+        try { $inputs = VerificationInputAdapter::inputs(0); } catch (\RuntimeException $error) { /* Listing still shows work owed when no collector is configured. */ }
 
         foreach ((array) $posts as $id) {
             $id = (int) $id;
             $modified = (string) get_post_field('post_modified_gmt', $id);
 
-            if (!self::needs_check(self::report_for($id), $modified)) {
+            if (!current_user_can('edit_post', $id) || !self::pending_for($id, $inputs)) {
                 continue;
             }
 
@@ -144,24 +116,14 @@ final class CheckQueue
         return is_array($stored) && [] !== $stored ? $stored : null;
     }
 
-    /**
-     * Store one report against the state it was taken from.
-     *
-     * `checked_modified` is read HERE rather than taken from the runner's payload. The runner
-     * fetched the page at some point in the past; if the page was edited in between, accepting its
-     * word would mark stale markup as checked and the edit would never be re-checked. Reading the
-     * current value means an edit mid-run leaves the page pending, which is the safe direction to
-     * be wrong in.
-     *
-     * @param array<string, mixed> $report
-     */
+    /** @deprecated Timestamp-only submission fails closed. Use VerificationRun::finish(). */
     public static function record_report(int $post_id, array $report): void
     {
         if ($post_id <= 0) {
             return;
         }
 
-        update_post_meta($post_id, self::REPORT_META, self::sanitise($report, (string) get_post_field('post_modified_gmt', $post_id)));
+        throw new \RuntimeException('Use a pre-run verification ticket; timestamp-only reports are not accepted.');
     }
 
     /**
@@ -172,8 +134,26 @@ final class CheckQueue
      * `checked_modified` says.
      *
      * @param  array<string, mixed> $report
-     * @return array<string, mixed>
      */
+    public static function store_bound_report(int $post_id, array $report, string $fingerprint): void
+    {
+        $clean = self::sanitise($report, (string) get_post_field('post_modified_gmt', $post_id));
+        $clean['fingerprint'] = $fingerprint;
+        $clean['exit_code'] = $report['exit_code'];
+        update_post_meta($post_id, self::REPORT_META, $clean);
+    }
+
+    public static function pending_for(int $post_id, ?array $inputs = null): bool
+    {
+        $report = self::report_for($post_id);
+        try {
+            return !is_array($report) || !is_string($report['fingerprint'] ?? null)
+                || !hash_equals($report['fingerprint'], null === $inputs ? VerificationRun::fingerprint($post_id) : VerificationRun::fingerprint_with_inputs($post_id, $inputs));
+        } catch (\RuntimeException $e) {
+            return true;
+        }
+    }
+
     private static function sanitise(array $report, string $modified_gmt): array
     {
         $specs = [];

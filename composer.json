@@ -22,8 +22,8 @@
         }
     },
     "scripts": {
-        "test": "phpunit --testsuite unit",
-        "test:unit": "phpunit --testsuite unit",
+        "test": "@php tools/test-unit.php",
+        "test:unit": "@php tools/test-unit.php",
         "analyse": "phpstan analyse --memory-limit=768M",
         "analyse:baseline": "phpstan analyse --memory-limit=768M --generate-baseline=phpstan-baseline.neon",
         "sniff": "phpcs",

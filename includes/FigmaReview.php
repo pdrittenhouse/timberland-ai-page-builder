@@ -36,8 +36,10 @@ use Timberland\Framework\FigmaUrl;
  * At that price the constraint is not "do not fetch twice in one session", it is "do not fetch the
  * same file twice at all" -- and without a cache, re-pasting the same link, reopening the editor or
  * a second person reviewing the same design each pays again and deepens the lockout. So the
- * PROJECTION is cached (~26 KB), never the 3.9 MB payload, keyed by file + node + depth and
- * independent of which token fetched it, because the file's content does not depend on that.
+ * PROJECTION is cached (~26 KB), keyed by file + node + depth and independent of the token.
+ * Phase 4 adds a second consumer: normalized design intake. FigmaReading now shares a bounded
+ * fetched resource (at most 8 MiB, one-hour TTL) across both consumers; their projections and
+ * versions remain separate. The raw resource is never inserted wholesale into model context.
  *
  * **Depth is reported, never silently chosen.** `FigmaStructure::pages()` descends, and how far
  * down the page designs sit is a property of the file. The deeper levels surface frame/child pairs
@@ -137,7 +139,7 @@ class FigmaReview
      * its label text reported and every value that makes it look like a button dropped. A cached v4
      * reading has no section-level `style` key at all.
      */
-    private const SHAPE_VERSION = 5;
+    private const SHAPE_VERSION = 6;
 
     /**
      * Candidate page designs in the linked node, each with the plan it would produce.
@@ -176,7 +178,8 @@ class FigmaReview
             }
         }
 
-        $payload = $client->fetch_node($ref);
+        $reading = FigmaReading::read($ref, $client, $refresh);
+        $payload = is_wp_error($reading) ? $reading : $reading['payload'];
 
         if (is_wp_error($payload)) {
             // Failures are NOT cached. A 429 in particular must not be: the operator may fix it
@@ -231,6 +234,7 @@ class FigmaReview
             'truncated' => $found['truncated'],
             'candidates' => $candidates,
             'cached' => false,
+            'reading' => ['payload_sha256'=>$reading['sha256'],'fetched_at'=>$reading['fetched_at'],'revision'=>$payload['version']??null,'last_modified'=>$payload['lastModified']??null,'projection'=>'review-v'.self::SHAPE_VERSION.'-framework-v'.FigmaStructure::SHAPE_VERSION],
         ];
 
         set_transient($cache_key, $result, self::CACHE_TTL);
@@ -267,6 +271,7 @@ class FigmaReview
      */
     public static function forget(FigmaUrl $ref): int
     {
+        FigmaReading::forget($ref);
         $dropped = 0;
 
         for ($depth = 0; $depth <= self::MAX_DEPTH; $depth++) {

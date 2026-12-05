@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "skill": "design-to-site",
+  "provider": "claude",
+  "context": "plugin",
+  "canonical": "docs/agent-skills/design-to-site/SKILL.md"
+}

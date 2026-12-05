@@ -30,6 +30,8 @@ trait WordPressStubs {
      */
     protected function stubWordPress( array $settings = array() ): void {
         Monkey\setUp();
+        Functions\when('acf_get_field')->justReturn(false);
+        Functions\when('wp_json_encode')->alias(static fn($value, $flags = 0, $depth = 512) => json_encode($value, $flags, $depth));
 
         Functions\when( 'get_option' )->alias(
             static function ( string $name, $default = false ) use ( $settings ) {
@@ -92,7 +94,15 @@ trait WordPressStubs {
      * builder reaching `get_current_user_id()` would be a surprise worth seeing fail.
      */
     protected function stubGenerationPipeline(): void {
+        foreach (['class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php'] as $parser_file) {
+            require_once __DIR__ . '/wordpress/' . $parser_file;
+        }
+        Functions\when('parse_blocks')->alias(static fn($markup) => (new \WP_Block_Parser())->parse($markup));
+        Functions\when('set_transient')->justReturn(true);
         Functions\when( 'get_current_user_id' )->justReturn( 1 );
+        // Receipt enrollment consults the server-owned handoff state (a per-blog user option); none is pending in these suites.
+        Functions\when( 'get_user_option' )->justReturn( false );
+        Functions\when( 'get_current_blog_id' )->justReturn( 1 );
         Functions\when( 'wp_json_encode' )->alias(
             static fn( $data, int $flags = 0, int $depth = 512 ) => json_encode( $data, $flags, $depth )
         );

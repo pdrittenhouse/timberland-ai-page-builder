@@ -38,6 +38,7 @@ class BlockContextTool
 
     /** @var array<int, string> Blocks the model asked for and was given. */
     private array $served = [];
+    private array $requests = [];
 
     /** @var array<int, string> Blocks the model asked for that do not exist. */
     private array $unknown = [];
@@ -63,12 +64,16 @@ class BlockContextTool
             'name' => self::NAME,
             'description' =>
                 'Get the exact field names and accepted values for one or more blocks. '
-                . 'Call this ONCE with every block you intend to use, before writing any markup. '
+                . 'Fetch each intended block before writing markup; request additional fields/categories/pages as needed. '
                 . 'You may only write fields this tool has returned for a block -- a field name '
                 . 'that looks plausible but was not returned will be rejected.',
             'input_schema' => [
                 'type' => 'object',
                 'properties' => [
+                    'fields' => ['type' => 'array', 'maxItems' => 60, 'items' => ['type' => 'string']],
+                    'categories' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['content', 'functional', 'layout', 'style', 'behaviour']]],
+                    'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 60],
+                    'offset' => ['type' => 'integer', 'minimum' => 0],
                     'slugs' => [
                         'type' => 'array',
                         'items' => ['type' => 'string'],
@@ -103,6 +108,12 @@ class BlockContextTool
 
         $sections = [];
 
+        if (count($slugs) > 12 || count((array) ($input['fields'] ?? [])) > 60) {
+            return 'UNAVAILABLE: request at most 12 blocks and 60 fields per call. Split the request; nothing was served.';
+        }
+        if (count(array_filter($slugs, 'is_string')) !== count($slugs)) {
+            return 'UNAVAILABLE: block slugs must be strings.';
+        }
         foreach ($slugs as $slug) {
             $block_name = $this->normalise_slug((string) $slug);
 
@@ -112,11 +123,16 @@ class BlockContextTool
                 continue;
             }
 
-            if (in_array($block_name, $this->served, true)) {
+            $request_key = $block_name . ':' . hash('sha256', (string) serialize($input));
+            if (isset($this->requests[$request_key])) {
                 continue;
             }
 
-            $section = $this->prompt_builder->describe_block($block_name);
+            try {
+                $section = $this->prompt_builder->describe_block($block_name, $input);
+            } catch (\RuntimeException $e) {
+                return 'UNAVAILABLE: invalid field selection. Request bounded fields/categories and valid pagination.';
+            }
 
             if ($section === '') {
                 $this->unknown[] = $block_name;
@@ -132,7 +148,10 @@ class BlockContextTool
                 continue;
             }
 
-            $this->served[] = $block_name;
+            $this->requests[$request_key] = true;
+            if (!in_array($block_name, $this->served, true)) {
+                $this->served[] = $block_name;
+            }
             $sections[] = $section;
         }
 

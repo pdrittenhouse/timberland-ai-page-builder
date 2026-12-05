@@ -1,0 +1,121 @@
+{
+ "version": "1.0.0",
+ "project": {
+  "job_id": "fixture",
+  "parent": "parent-theme",
+  "child": "child-theme",
+  "post_id": 0,
+  "blog_id": 1,
+  "active_plugins": [],
+  "network_plugins": []
+ },
+ "editor": {
+  "blocks": {
+   "acf/real": {
+    "id": "block:acf/real",
+    "name": "acf/real",
+    "title": "Real",
+    "allowed_in_context": true,
+    "inserter": true,
+    "generation_supported": true
+   }
+  },
+  "registered_patterns": [],
+  "synced_patterns": [],
+  "user_patterns": []
+ },
+ "developer": {
+  "patterns": [
+   {
+    "id": "twig:@atoms/card/_card.tpl.twig",
+    "virtual": "@atoms/card/_card.tpl.twig",
+    "source": {
+     "root": "wordpress",
+     "path": "src/design-system/patterns/01-atoms/card/_card.tpl.twig",
+     "component_path": "src/design-system/patterns/01-atoms/card/_card.tpl.twig",
+     "owner": {
+      "tier": "child",
+      "id": "child-theme"
+     },
+     "sha256": "5a7cf21b4f9743a70608297e54d192dbeffe5c8143abba6b32903a5b92225246"
+    },
+    "candidates": [
+     {
+      "root": "wordpress",
+      "path": "src/design-system/patterns/01-atoms/card/_card.tpl.twig",
+      "component_path": "src/design-system/patterns/01-atoms/card/_card.tpl.twig",
+      "owner": {
+       "tier": "child",
+       "id": "child-theme"
+      },
+      "sha256": "5a7cf21b4f9743a70608297e54d192dbeffe5c8143abba6b32903a5b92225246"
+     },
+     {
+      "root": "framework",
+      "path": "src/design-system/patterns/01-atoms/card/_card.tpl.twig",
+      "component_path": "src/design-system/patterns/01-atoms/card/_card.tpl.twig",
+      "owner": {
+       "tier": "framework",
+       "id": "framework"
+      },
+      "sha256": "c92cc3355d5451f8883ad59acf97531c9f21a047cb05ddae806cedcaf05e3dc7"
+     }
+    ]
+   },
+   {
+    "id": "twig:@atoms/button/_button.tpl.twig",
+    "virtual": "@atoms/button/_button.tpl.twig",
+    "source": {
+     "root": "framework",
+     "path": "src/design-system/patterns/01-atoms/button/_button.tpl.twig",
+     "component_path": "src/design-system/patterns/01-atoms/button/_button.tpl.twig",
+     "owner": {
+      "tier": "framework",
+      "id": "framework"
+     },
+     "sha256": "9e9f23ca031cab55d8f6a736ee0cd6df9d5220abc3e2c85b8235bb50cb1bce33"
+    },
+    "candidates": [
+     {
+      "root": "framework",
+      "path": "src/design-system/patterns/01-atoms/button/_button.tpl.twig",
+      "component_path": "src/design-system/patterns/01-atoms/button/_button.tpl.twig",
+      "owner": {
+       "tier": "framework",
+       "id": "framework"
+      },
+      "sha256": "9e9f23ca031cab55d8f6a736ee0cd6df9d5220abc3e2c85b8235bb50cb1bce33"
+     }
+    ]
+   }
+  ],
+  "consumers": [
+   {
+    "id": "template:pages/page.twig",
+    "source": {
+     "root": "wordpress",
+     "path": "src/templates/pages/page.twig",
+     "component_path": "src/templates/pages/page.twig",
+     "owner": {
+      "tier": "child",
+      "id": "child-theme"
+     },
+     "sha256": "2ed66001595df22a66a2b55100e1fd8a7bcfe149c2015cc94ea562cbf5498427"
+    }
+   }
+  ],
+  "guidance_sources": [
+   {
+    "root": "framework",
+    "path": ".claude/pattern-index.json",
+    "component_path": ".claude/pattern-index.json",
+    "owner": {
+     "tier": "framework",
+     "id": "framework"
+    },
+    "sha256": "8507d9e7288398b029fa42c5418d2de23d9e2a165e5a38b6018312e14d32417d"
+   }
+  ]
+ },
+ "limitations": []
+}

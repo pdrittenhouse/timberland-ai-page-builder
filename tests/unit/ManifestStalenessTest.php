@@ -58,6 +58,7 @@ class ManifestStalenessTest extends TestCase
     {
         $this->unstubWordPress();
         FakeBlockRegistry::$registered = [];
+        FakeBlockRegistry::$supports = [];
     }
 
     /** @param array<int, string> $registered */
@@ -72,7 +73,7 @@ class ManifestStalenessTest extends TestCase
 
             foreach ($registered as $name) {
                 if (str_starts_with($name, 'acf/')) {
-                    $blocks[$name] = ['name' => $name, 'title' => $name, 'field_key_map' => []];
+                    $blocks[$name] = ['name' => $name, 'title' => $name, 'field_key_map' => [], 'supports' => array_keys(array_filter(FakeBlockRegistry::$supports[$name] ?? []))];
                 }
             }
 
@@ -84,6 +85,20 @@ class ManifestStalenessTest extends TestCase
         $this->options['taipb_manifest'] = $cached;
 
         return new ManifestStore($builder);
+    }
+
+    public function test_alignment_support_changes_refresh_both_cache_layers_once(): void
+    {
+        foreach ([false, true] as $optionOnly) {
+            $this->builds = 0;
+            $store = $this->store(['acf/section'], ['acf/section' => ['supports' => []]]);
+            FakeBlockRegistry::$supports = ['acf/section' => ['alignText' => true, 'alignContent' => true]];
+            if ($optionOnly) { unset($this->transients['taipb_manifest_cache']); }
+            $manifest = $store->get();
+            self::assertSame(['alignText', 'alignContent'], $manifest['blocks']['acf/section']['supports']);
+            $store->get();
+            self::assertSame(1, $this->builds);
+        }
     }
 
     public function test_a_newly_registered_block_rebuilds_through_the_transient(): void
@@ -155,6 +170,7 @@ class FakeBlockRegistry
 {
     /** @var array<int, string> */
     public static array $registered = [];
+    public static array $supports = [];
 
     public static function get_instance(): self
     {
@@ -167,7 +183,7 @@ class FakeBlockRegistry
         $out = [];
 
         foreach (self::$registered as $name) {
-            $out[$name] = (object) ['name' => $name];
+            $out[$name] = (object) ['name' => $name, 'supports' => self::$supports[$name] ?? []];
         }
 
         return $out;

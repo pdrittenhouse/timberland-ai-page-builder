@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "skill": "page-assembly",
+  "provider": "codex",
+  "context": "plugin",
+  "canonical": "docs/agent-skills/page-assembly/SKILL.md"
+}
