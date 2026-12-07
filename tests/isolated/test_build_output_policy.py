@@ -463,6 +463,40 @@ for name, files in {'child': ['block-manifest'], 'parent': ['ai-manifest', 'bloc
         for rel in ['parent/sw.js', 'parent/sw.js.gz']:
             self.assertTrue((self.host / 'wp-content/themes' / rel).is_file(), rel)
 
+    def test_source_map_and_block_css_copy_back_outputs_are_returned(self):
+        script = r"""
+import pathlib
+t = pathlib.Path('wp-content/themes/child')
+(t/'src/templates/blocks/menu/style.css').write_text('a{}'); (t/'src/templates/blocks/menu/index.css').write_text('b{}')
+open('wp-content/themes/parent/sw.js.map','w').write('{}')
+"""
+        (self.host / 'wp-content/themes/child/src/templates/blocks/menu').mkdir(parents=True, exist_ok=True)   # source directories pre-exist; the build only writes into them
+        (self.host / 'wp-content/themes/child/src/templates/blocks/menu/style.scss').write_text('a{}')
+        self.run_build(script)
+        for rel in ['child/src/templates/blocks/menu/style.css', 'child/src/templates/blocks/menu/index.css', 'parent/sw.js.map']:
+            self.assertTrue((self.host / 'wp-content/themes' / rel).is_file(), rel)
+
+    def test_block_css_and_map_lookalikes_are_refused(self):
+        cases = {
+            'block_css_php': (r"import os;open('wp-content/themes/child/src/templates/blocks/menu/style.css.php','w').write('<?php')", r'style\.css\.php'),
+            'block_other_css_name': (r"import os;open('wp-content/themes/child/src/templates/blocks/menu/extra.css','w').write('a{}')", r'extra\.css'),
+            'block_css_nested': (r"import os;open('wp-content/themes/child/src/templates/blocks/menu/sub/style.css','w').write('a{}')", r'sub/style\.css'),
+            'block_twig_beside_css': (r"import os;open('wp-content/themes/child/src/templates/blocks/menu/menu.twig','w').write('x')", r'menu\.twig'),
+            'css_outside_blocks': (r"import os;os.makedirs('wp-content/themes/child/src/templates',exist_ok=True);open('wp-content/themes/child/src/templates/style.css','w').write('a{}')", r'src/templates/style\.css'),
+            'block_css_inactive_theme': (r"import os;os.makedirs('wp-content/themes/other/src/templates/blocks/menu',exist_ok=True);open('wp-content/themes/other/src/templates/blocks/menu/style.css','w').write('a{}')", r'outside selected/owning roots: wp-content/themes/other'),
+            'map_nested': (r"import os;os.makedirs('wp-content/themes/child/src',exist_ok=True);open('wp-content/themes/child/src/sw.js.map','w').write('{}')", r'src/sw\.js\.map'),
+            'map_other_name': (r"open('wp-content/themes/child/other.js.map','w').write('{}')", r'other\.js\.map'),
+        }
+        for name, (script, pattern) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                for existing in ['child/src/templates/blocks/menu', 'child/src/templates/blocks/menu/sub', 'child/src/templates', 'child/src', 'other/src/templates/blocks/menu']:
+                    (self.host / 'wp-content/themes' / existing).mkdir(parents=True, exist_ok=True)   # existing source dirs: only the file write is under test
+                before = tree(self.host)
+                with self.assertRaisesRegex(bc.OutputRefused, pattern):
+                    self.run_build(script)
+                self.assertEqual(tree(self.host), before)
+
     def test_lookalikes_are_refused_for_their_own_reason(self):
         cases = {
             'php_manifest': (r"import os;os.makedirs('wp-content/themes/child/src/manifests',exist_ok=True);open('wp-content/themes/child/src/manifests/x.php','w').write('<?php')", r'src/manifests/x\.php'),

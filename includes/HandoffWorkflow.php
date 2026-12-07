@@ -152,7 +152,9 @@ final class HandoffWorkflow
         $approval = $row['approval'] ?? null;
         if (is_array($approval) && is_string($operation['tree_sha256'] ?? null) && hash_equals((string) $approval['tree_sha256'], $operation['tree_sha256'])
             && (!isset($operation['markup_sha256']) || hash_equals((string) $approval['markup_sha256'], (string) $operation['markup_sha256']))) {
-            return ['permitted' => true, 'reasons' => [], 'state' => 'approved'];
+            // A cached approval is only a pointer to bindings. Everything it rested on is validated again NOW.
+            $again = $this->validate($postId, $row, $approval, $current);
+            return $again['permitted'] ? ['permitted' => true, 'reasons' => [], 'state' => 'approved'] : $this->refuse($again['reasons'], 'revoked');
         }
         if (!is_array($developerResult)) {
             return $this->refuse(['Development is pending for this page. Submit the verified developer result for this exact content, or cancel the handoff explicitly.'], 'pending');
@@ -163,19 +165,51 @@ final class HandoffWorkflow
         if (!is_string($operation['tree_sha256'] ?? null) || !is_string($operation['markup_sha256'] ?? null)) {
             return $this->refuse(['The operation does not identify the block tree being applied.'], 'pending');
         }
-        $live = $this->runtime->effective($postId);
-        $decision = DeveloperResultGate::evaluate($developerResult, $row['analysis'], $live['catalogue'] ?? null, $live['snapshot'] ?? null, $this->runtime->record_lookup(), $this->runtime->mac_key(),
-            ['post_id' => $postId, 'tree_sha256' => $operation['tree_sha256'], 'page_content_sha256' => $current], $live['roots'] ?? null);
+        $candidate = ['tree_sha256' => $operation['tree_sha256'], 'markup_sha256' => $operation['markup_sha256'], 'developer_result' => $developerResult,
+            'build_record_id' => is_string($developerResult['build_record_id'] ?? null) ? $developerResult['build_record_id'] : ''];
+        $decision = $this->validate($postId, $row, $candidate, $current);
         if (!$decision['permitted']) {
             return $this->refuse($decision['reasons'], 'refused');
         }
         if (!$commit) {
             return ['permitted' => true, 'reasons' => [], 'state' => 'would-approve'];
         }
-        $row['approval'] = ['tree_sha256' => $operation['tree_sha256'], 'markup_sha256' => $operation['markup_sha256'], 'build_record_id' => (string) $developerResult['build_record_id'],
-            'catalogue_fingerprint' => (string) $decision['catalogue_fingerprint'], 'approved_at' => $this->runtime->now()];
+        $row['approval'] = $candidate + ['catalogue_fingerprint' => (string) $decision['catalogue_fingerprint'], 'approved_at' => $this->runtime->now()];
         $this->save($postId, $row);
         return ['permitted' => true, 'reasons' => [], 'state' => 'approved'];
+    }
+
+    /**
+     * THE validation path. Used identically for a first submission, for every use of a cached approval, for the enrollment backstop,
+     * for scoped edits and for completion. Recaptures the live catalogue/code identity, re-authenticates the trusted record, re-checks
+     * evidence, target and content identity and the approved operation (tree), all through DeveloperResultGate. A matching fingerprint
+     * or a stored flag is never enough.
+     *
+     * @param array $approval ['tree_sha256'=>string,'developer_result'=>array] the bindings needed to revalidate
+     * @return array{permitted:bool,reasons:list<string>,catalogue_fingerprint?:string}
+     */
+    private function validate(int $postId, array $row, array $approval, ?string $contentSha): array
+    {
+        $manifest = $approval['developer_result'] ?? null;
+        if (!is_array($manifest) || !is_string($approval['tree_sha256'] ?? null)) {
+            return ['permitted' => false, 'reasons' => ['The approval carries no developer result binding to revalidate.']];
+        }
+        if ($contentSha === null || $contentSha !== ($row['page_content_sha256'] ?? null)) {
+            return ['permitted' => false, 'reasons' => ['The page content changed since the handoff was prepared (stale); prepare the handoff again or cancel it.']];
+        }
+        $live = $this->runtime->effective($postId);
+        $decision = DeveloperResultGate::evaluate($manifest, $row['analysis'], $live['catalogue'] ?? null, $live['snapshot'] ?? null, $this->runtime->record_lookup(), $this->runtime->mac_key(),
+            ['post_id' => $postId, 'tree_sha256' => $approval['tree_sha256'], 'page_content_sha256' => $contentSha], $live['roots'] ?? null);
+        if (!$decision['permitted']) {
+            return ['permitted' => false, 'reasons' => $decision['reasons']];
+        }
+        if (isset($approval['catalogue_fingerprint']) && !hash_equals((string) $approval['catalogue_fingerprint'], (string) $decision['catalogue_fingerprint'])) {
+            return ['permitted' => false, 'reasons' => ['The catalogue or code identity changed since this result was approved.']];
+        }
+        if (isset($approval['build_record_id']) && (string) $approval['build_record_id'] !== (string) ($manifest['build_record_id'] ?? '')) {
+            return ['permitted' => false, 'reasons' => ['The approval is bound to a different build record.']];
+        }
+        return ['permitted' => true, 'reasons' => [], 'catalogue_fingerprint' => (string) $decision['catalogue_fingerprint']];
     }
 
     private function refuse(array $reasons, string $state): array
@@ -194,24 +228,67 @@ final class HandoffWorkflow
 
     /**
      * Backstop on the single enrollment choke point (GenerationReceipt::offer): markup may be enrolled for a pending target only if its
-     * hash was approved for it, or a plugin-internal application (ProjectEditing) has authorised exactly this markup.
+     * hash was approved for it, or a plugin-internal application (ProjectEditing) has authorised exactly this markup, AND the approval
+     * still validates now. Offering NEVER completes the handoff: that happens only in complete(), after the content is verified saved.
+     *
+     * @return array<string,mixed>|null the binding the receipt must carry to be able to complete the handoff; null when nothing is pending
      */
-    public function assert_offer(?int $postId, string $markup): void
+    public function assert_offer(?int $postId, string $markup): ?array
     {
         $id = (int) $postId;
         $row = $this->covering($id);
         if ($row === null) {
-            return;
+            return null;
         }
         $sha = self::markup_sha256($markup);
-        $approved = is_array($row['approval'] ?? null) && hash_equals((string) $row['approval']['markup_sha256'], $sha);
-        if (!$approved && !isset($this->authorised[$sha])) {
+        $approval = $row['approval'] ?? null;
+        $approved = is_array($approval) && hash_equals((string) $approval['markup_sha256'], $sha);
+        if (!is_array($approval) || (!$approved && !isset($this->authorised[$sha]))) {
             throw new \RuntimeException('Development is pending for this page; this generated content has no approved developer result and cannot be enrolled.');
         }
-        // The approved content is the resolution of the pending work: enrolled once, the handoff is complete.
-        if ($approved && (int) $row['post_id'] === $id && $this->runtime->post_content_sha256($id) === ($row['page_content_sha256'] ?? null)) {
-            $this->save($id, null);
+        if ((int) $row['post_id'] !== $id) {
+            throw new \RuntimeException('Development is pending for another page and this generated content names no target.');
         }
+        $decision = $this->validate($id, $row, $approval, $this->runtime->post_content_sha256($id));
+        if (!$decision['permitted']) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- server-generated refusal reasons returned as JSON error text, never echoed as HTML.
+            throw new \RuntimeException('Development is pending for this page and its approval no longer holds: ' . implode(' ', $decision['reasons']));
+        }
+        return ['handoff_id' => $row['id'], 'post_id' => $id, 'blog_id' => $this->runtime->blog_id(), 'user_id' => $this->runtime->user_id(), 'analysis_sha256' => $row['analysis_sha256'],
+            'tree_sha256' => (string) $approval['tree_sha256'], 'markup_sha256' => $sha, 'build_record_id' => (string) $approval['build_record_id'],
+            'catalogue_fingerprint' => (string) $approval['catalogue_fingerprint'], 'source_content_sha256' => (string) $row['page_content_sha256']];
+    }
+
+    /**
+     * The ONLY completion. Called by the receipt acknowledgement after it verified, against the stored page, that the intended blocks were
+     * persisted for the intended target. Binds site, user, target, handoff identity, approved operation and canonical content; revalidates
+     * the approval against the content it was offered for. Never throws: a refusal leaves the handoff pending.
+     *
+     * @param array<string,mixed> $binding what assert_offer returned when the receipt was enrolled
+     */
+    public function complete(int $postId, array $binding, string $offeredBlocksSha256, string $savedBlocksSha256): bool
+    {
+        $row = $this->pending($postId);
+        $approval = is_array($row) ? ($row['approval'] ?? null) : null;
+        if ($row === null || !is_array($approval)) {
+            return false; // already completed, cancelled, replaced by a newer prepare, or never approved: a stale or replayed acknowledgement
+        }
+        $bound = ($binding['handoff_id'] ?? null) === $row['id'] && (int) ($binding['post_id'] ?? -1) === $postId && (int) $row['post_id'] === $postId
+            && ($binding['blog_id'] ?? null) === $this->runtime->blog_id() && ($binding['user_id'] ?? null) === $this->runtime->user_id()
+            && ($binding['analysis_sha256'] ?? null) === $row['analysis_sha256']
+            && is_string($binding['tree_sha256'] ?? null) && hash_equals((string) $approval['tree_sha256'], $binding['tree_sha256'])
+            && ($binding['build_record_id'] ?? null) === ($approval['build_record_id'] ?? null)
+            && ($binding['catalogue_fingerprint'] ?? null) === ($approval['catalogue_fingerprint'] ?? null)
+            && ($binding['source_content_sha256'] ?? null) === ($row['page_content_sha256'] ?? null)
+            && $offeredBlocksSha256 !== '' && hash_equals($offeredBlocksSha256, $savedBlocksSha256);
+        if (!$bound) {
+            return false;
+        }
+        if (!$this->validate($postId, $row, $approval, (string) $binding['source_content_sha256'])['permitted']) {
+            return false;
+        }
+        $this->save($postId, null);
+        return true;
     }
 
     /** Scoped native application (ProjectEditing): the edit tree must have been approved for this target. */
@@ -230,6 +307,11 @@ final class HandoffWorkflow
         }
         if ($this->runtime->post_content_sha256($postId) !== ($row['page_content_sha256'] ?? null)) {
             throw new \RuntimeException('Development is pending for this page and its content changed since the handoff; prepare it again or cancel it.');
+        }
+        $decision = $this->validate($postId, $row, $approval, $this->runtime->post_content_sha256($postId));
+        if (!$decision['permitted']) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- server-generated refusal reasons returned as JSON error text, never echoed as HTML.
+            throw new \RuntimeException('Development is pending for this page and its approval no longer holds: ' . implode(' ', $decision['reasons']));
         }
     }
 

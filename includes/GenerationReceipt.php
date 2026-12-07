@@ -18,17 +18,20 @@ final class GenerationReceipt
             throw new \RuntimeException('Cannot target this post.');
         }
         // Every plugin generation path enrolls through here: a pending development handoff for this target (server state) must have approved this markup.
-        HandoffWorkflow::current()->assert_offer($post_id, $markup);
+        // The binding is what lets a later VERIFIED save complete the handoff. Enrolling never completes it, and a failure below leaves it pending.
+        $handoff = HandoffWorkflow::current()->assert_offer($post_id, $markup);
         StructureContract::markup_blocks($markup);
         $blocks = self::canonical(parse_blocks($markup));
         if ([] === $blocks) {
             throw new \RuntimeException('Generated output contains no blocks.');
         }
         $id = bin2hex(random_bytes(24));
-        set_transient('taipb_generation_' . $id, [
+        if (!set_transient('taipb_generation_' . $id, [
             'post_id' => $post_id, 'user_id' => get_current_user_id(), 'blocks' => $blocks,
-            'path' => $path, 'state' => $state,
-        ], 3600);
+            'path' => $path, 'state' => $state, 'handoff' => $handoff, 'blocks_sha256' => self::blocks_sha256($blocks),
+        ], 3600)) {
+            throw new \RuntimeException('The generation receipt could not be stored; nothing was enrolled.');
+        }
         if ($post_id) {
             $pending = (array) get_post_meta($post_id, self::PENDING, true);
             $pending[] = $id;
@@ -63,7 +66,8 @@ final class GenerationReceipt
         }
         $post = get_post($id);
         try { StructureContract::markup_blocks($post ? $post->post_content : ''); } catch (\RuntimeException $e) { return false; }
-        if (!$post || !self::contains(self::canonical(parse_blocks($post->post_content)), $row['blocks'])) {
+        $saved = $post ? self::locate(self::canonical(parse_blocks($post->post_content)), $row['blocks']) : null;
+        if (null === $saved) {
             return false;
         }
         // Consume first. A repeated acknowledgement cannot enroll or overwrite state again.
@@ -72,25 +76,38 @@ final class GenerationReceipt
         }
         CheckQueue::mark_generated($id);
         update_post_meta($id, self::STATE, ['path' => $row['path'], 'state' => $row['state'], 'receipt' => $receipt, 'user_id' => $row['user_id']]);
+        // Verified persistence: the stored page holds the offered blocks for this target. Only now can a pending handoff complete; if it
+        // cannot (stale, replaced, revalidation failed) it simply stays pending. Manual editing is unaffected either way.
+        if (is_array($row['handoff'] ?? null)) {
+            HandoffWorkflow::current()->complete($id, $row['handoff'], (string) ($row['blocks_sha256'] ?? ''), self::blocks_sha256($saved));
+        }
         return true;
     }
 
-    private static function contains(array $haystack, array $needle): bool
+    /** The slice of the stored page's canonical blocks that equals $needle, or null. */
+    private static function locate(array $haystack, array $needle): ?array
     {
         if ([] === $needle) {
-            return false;
+            return null;
         }
         for ($i = 0; $i <= count($haystack) - count($needle); ++$i) {
-            if (array_slice($haystack, $i, count($needle)) === $needle) {
-                return true;
+            $slice = array_slice($haystack, $i, count($needle));
+            if ($slice === $needle) {
+                return $slice;
             }
         }
         foreach ($haystack as $block) {
-            if (self::contains($block['innerBlocks'] ?? [], $needle)) {
-                return true;
+            $found = self::locate($block['innerBlocks'] ?? [], $needle);
+            if (null !== $found) {
+                return $found;
             }
         }
-        return false;
+        return null;
+    }
+
+    public static function blocks_sha256(array $blocks): string
+    {
+        return CatalogueIntegrity::digest(['blocks' => $blocks]);
     }
 
     private static function canonical(array $blocks): array

@@ -50,6 +50,19 @@ final class TrustedRecordStore
         };
     }
 
+    /** The option as the database holds it right now. */
+    private static function stored_option(): mixed
+    {
+        if (isset($GLOBALS['wpdb']) && is_object($GLOBALS['wpdb']) && method_exists($GLOBALS['wpdb'], 'get_var') && function_exists('maybe_unserialize')) {
+            $db = $GLOBALS['wpdb'];
+            $raw = $db->get_var($db->prepare("SELECT option_value FROM {$db->options} WHERE option_name = %s LIMIT 1", self::OPTION));
+            return is_string($raw) ? maybe_unserialize($raw) : null;
+        }
+        function_exists('wp_cache_delete') && wp_cache_delete(self::OPTION, 'options');
+        function_exists('wp_cache_delete') && wp_cache_delete('alloptions', 'options');
+        return get_option(self::OPTION, null);
+    }
+
     /** WordPress option store; callable only where WordPress is loaded (the producer's --wp-load mode). autoload=no. */
     public static function write_option(string $id, array $record): void
     {
@@ -59,6 +72,13 @@ final class TrustedRecordStore
         $all = get_option(self::OPTION, []);
         $all = is_array($all) ? $all : [];
         $all[$id] = $record;
-        update_option(self::OPTION, array_slice($all, -self::MAX_RECORDS, null, true), false);
+        $all = array_slice($all, -self::MAX_RECORDS, null, true);
+        $written = update_option(self::OPTION, $all, false);
+        // update_option() returns false BOTH when the write failed and when the stored value was already identical, so its return value
+        // cannot say which. Read the row back from the database (not the object cache) and compare the record itself.
+        $stored = self::stored_option();
+        if (!is_array($stored) || ($stored[$id] ?? null) !== $record) {
+            throw new \RuntimeException('The trusted build record was not persisted' . ($written ? ' (read-back differs)' : ' (update_option failed)') . '.');
+        }
     }
 }

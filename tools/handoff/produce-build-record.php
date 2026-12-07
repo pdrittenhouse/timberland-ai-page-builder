@@ -10,7 +10,10 @@
  *     --build-result build-result.json --artifact-root DIR --build-log build.log
  *     --check check-render.json --check check-accessibility.json ... --evidence-root DIR
  *     --catalogue fresh-catalogue.json --snapshot fresh-snapshot.json --roots roots.json
- *     ( --store-file records.json  |  --wp-load /path/to/wp-load.php )
+ *     ( --store-file records.json  |  --wp-load /path/to/wp-load.php --expected-root DIR --job-id p2-... )
+ *
+ * --wp-load mode runs ONLY against a root the provisioner marked (tools/handoff/provision-disposable-root.php): the HMAC-bound receipt, root,
+ * job, file hashes and fixture database identity are verified BEFORE the loader is included, and the loaded site's identity again before any write.
  *
  * Exit codes: 0 record written and passed; 3 record written with status failed (a check failed); 1 refused, nothing written.
  */
@@ -21,7 +24,7 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 $options = getopt('', ['synthetic-only', 'record-id:', 'key-file:', 'analysis:', 'tree:', 'build-result:', 'artifact-root:', 'build-log:', 'check:', 'evidence-root:',
-    'catalogue:', 'snapshot:', 'roots:', 'store-file:', 'wp-load:']);
+    'catalogue:', 'snapshot:', 'roots:', 'store-file:', 'wp-load:', 'expected-root:', 'job-id:']);
 try {
     if (!isset($options['synthetic-only'])) {
         throw new RuntimeException('Refused: this producer is synthetic-only; pass --synthetic-only to acknowledge that no real operator or account is decided.');
@@ -48,11 +51,20 @@ try {
         if (!is_string($load) || !is_file($load)) {
             throw new RuntimeException('--wp-load must name wp-load.php.');
         }
+        require_once __DIR__ . '/DisposableRootGuard.php';
+        foreach (['expected-root', 'job-id'] as $needed) {
+            if (!isset($options[$needed]) || !is_string($options[$needed])) {
+                throw new RuntimeException("--wp-load requires --$needed (the root and job the provisioner marked).");
+            }
+        }
+        $job = DisposableRootGuard::require_provisioned($load, $options['expected-root'], $options['job-id'], $key);
         require $load;
+        DisposableRootGuard::require_loaded_identity($job);
     } else {
         define('ABSPATH', sys_get_temp_dir() . '/no-wordpress-runtime/');
     }
-    require dirname(__DIR__, 2) . '/vendor/autoload.php';
+    // With --wp-load the activated plugin already registered its autoloader; a second composer autoloader from another path would collide.
+    class_exists('TimberlandAIPageBuilder\\TrustedBuildRecordProducer') || require dirname(__DIR__, 2) . '/vendor/autoload.php';
     $record = TimberlandAIPageBuilder\TrustedBuildRecordProducer::produce(['analysis' => $options['analysis'], 'tree' => $options['tree'], 'build_result' => $options['build-result'],
         'artifact_root' => $options['artifact-root'], 'build_log' => $options['build-log'], 'checks' => array_values($checks), 'evidence_root' => $options['evidence-root'],
         'catalogue' => $options['catalogue'], 'snapshot' => $options['snapshot'], 'roots' => $options['roots'], 'record_id' => $options['record-id'], 'key_file' => $key]);

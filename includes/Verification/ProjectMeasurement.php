@@ -7,7 +7,8 @@ namespace TimberlandAIPageBuilder\Verification;
 final class ProjectMeasurement
 {
     private const MAX_FILES = 50000;
-    private const MAX_BYTES = 536870912;
+    /** 1 GiB. The reviewed parent and child trees are measured COMPLETE, including tracked visual-test baselines (~290 MB); excluding test directories would let executable files hide there. Still a hard bound. */
+    private const MAX_BYTES = 1073741824;
     private const MAX_ROWS = 100000;
     private array $profile;
     private array $roots = [];

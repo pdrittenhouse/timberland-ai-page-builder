@@ -13,6 +13,7 @@ test('the native harness host measurement equals the plugin measurement (root de
     const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'host-tree-'))); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
     const w = (rel, body, mode = 0o644) => { const f = path.join(d, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); fs.chmodSync(f, mode); };
     w('a/src/x.php', 'x'); w('a/bin/run', '#!/bin/sh', 0o755); w('a/node_modules/dep/i.js', 'ignored'); w('a/.git/HEAD', 'ignored'); w('a/includes/.cache/evil.php', 'measured'); w('a/node_modules2/k.php', 'measured');
+    w('a/dist/wp/css/patterns/organisms/h.css.gz', 'regenerable'); w('a/dist/wp/css/patterns/organisms/h.css', 'measured'); w('a/dist/wp/css/patterns/organisms/deep/h.css.gz', 'measured: not the exact pattern');
     w('b/y.php', 'y'); fs.mkdirSync(path.join(d, 'a/vendor'), { recursive: true }); fs.symlinkSync(path.join(d, 'b'), path.join(d, 'a/vendor/b-link'));
     const roots = { a: path.join(d, 'a'), b: path.join(d, 'b') }, real = Object.fromEntries(Object.entries(roots).map(([k, v]) => [k, fs.realpathSync(v)]));
     const m = measure(roots);
@@ -41,21 +42,21 @@ test('provisioning derives the identity from a reviewed spec only: an absent spe
     fs.writeFileSync(path.join(d, 'repo/a.php'), '<?php // 2\n'); git('add', '-A'); git('commit', '-q', '-m', 'r'); const tree = git('rev-parse', 'HEAD^{tree}');
     const patch = path.join(d, 'p.patch'); fs.writeFileSync(patch, execFileSync('git', ['diff', '--binary', base, 'HEAD'], { cwd: path.join(d, 'repo'), env: env0 }));
     const spec = path.join(d, 'work/reviewed-identity-spec.json');
-    fs.writeFileSync(spec, JSON.stringify({ version: 1, synthetic_only: true, repositories: ['framework', 'plugin'].map(repository => ({ repository, git_dir: path.join(d, 'repo/.git'), base_commit: base, patch_file: patch, patch_sha256: crypto.createHash('sha256').update(fs.readFileSync(patch)).digest('hex'), expected_tree: tree })) }), { mode: 0o600 });
+    fs.writeFileSync(spec, JSON.stringify({ version: 1, synthetic_only: true, repositories: ['framework', 'plugin', 'parent', 'child'].map(repository => ({ repository, git_dir: path.join(d, 'repo/.git'), base_commit: base, patch_file: patch, patch_sha256: crypto.createHash('sha256').update(fs.readFileSync(patch)).digest('hex'), expected_tree: tree })) }), { mode: 0o600 });
     const p = provisionTrustedIdentity({ root: d, env: { PHASE9_JOB: 'job-x' }, control });
     assert.equal(p.record.synthetic_only, true); assert.equal(p.record.job, 'job-x');
     assert.equal(fs.statSync(path.join(control, 'expected-identity.json')).mode & 0o077, 0);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(control, 'expected-identity.json'), 'utf8')), p.record);
 });
 
-test('verified scope is framework+plugin: the native fixture measures exactly those roots and a spec that adds or drops one is refused', async (t) => {
+test('verified scope is framework+plugin+parent+child: the native fixture measures exactly those roots and a spec that adds or drops one is refused', async (t) => {
     const { VERIFIED_SCOPE, provisionTrustedIdentity } = await import('../isolated/promotion-trusted-identity.mjs');
     const php = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../isolated/promotion-fixture.php'), 'utf8');
     const roots = [...(/'code_roots'=>\[([^\]]*?)\],/.exec(php)[1].matchAll(/'([a-z-]+)'=>/g))].map(m => m[1]);
     assert.deepEqual(roots.sort(), [...VERIFIED_SCOPE].sort());
     const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'scope-'))); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
     fs.mkdirSync(path.join(d, 'work')); fs.mkdirSync(path.join(d, 'control'));
-    for (const repos of [['framework'], ['framework', 'plugin', 'parent']]) {
+    for (const repos of [['framework'], ['framework', 'plugin', 'parent'], ['framework', 'plugin', 'parent', 'child', 'extra']]) {
         fs.writeFileSync(path.join(d, 'work/reviewed-identity-spec.json'), JSON.stringify({ version: 1, synthetic_only: true, repositories: repos.map(repository => ({ repository })) }), { mode: 0o600 });
         assert.throws(() => provisionTrustedIdentity({ root: d, env: { PHASE9_JOB: 'j' }, control: path.join(d, 'control') }), /reviewed-spec-scope-mismatch/);
     }

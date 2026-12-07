@@ -8,6 +8,12 @@ final class InstalledCode
 {
     /** Top-level development/cache directories that are not installed code; never matched by basename at depth. */
     public const AUTHORIZED_ROOT_EXCLUSIONS=['.git','node_modules','.webpack-cache','.phpunit.cache'];
+    /**
+     * Regenerable pre-compressed siblings, the ONLY generated-cache exemption: the framework deletes and rewrites these during ordinary operation (Cache::clear_all_cache()
+     * unlinks every dist/wp/css/patterns/<level>/*.css.gz), so measuring them would make a running site fail its own identity check. Exact, root-relative, static
+     * (never executable); the `.css` they accompany is measured. Mirrored by REGENERABLE_SIBLINGS in framework reviewed-provenance.mjs and the harness host oracle.
+     */
+    public const REGENERABLE_SIBLINGS='#^dist/wp/css/patterns/(?:atoms|molecules|organisms)/[^/]+\.css\.gz$#D';
     public static function measure(array $roots): array
     {
         if(!$roots)throw new \RuntimeException('Installed repository roots must be provisioned.');
@@ -21,6 +27,7 @@ final class InstalledCode
                     if(is_link($path)){ $target=realpath($path);$owner=$target?array_search($target,$resolved,true):false;if($owner===false)throw new \RuntimeException('Installed repository link needs a separate declared repository root.');$files[$relative]=['repository_ref'=>$owner];continue;}
                     if(is_dir($path)){$walk($path);continue;}
                     if(!is_file($path)||count($files)>=50000)throw new \RuntimeException('Unsupported or excessive installed code inventory.');
+                    if(preg_match(self::REGENERABLE_SIBLINGS,$relative)===1)continue;
                     $files[$relative]=['sha256'=>hash_file('sha256',$path),'mode'=>fileperms($path)&0777];
                 }
             };$walk($base);ksort($files);$out[$id]=['tree_sha256'=>ScopedContent::hash($files),'file_count'=>count($files)];

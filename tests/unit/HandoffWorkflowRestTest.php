@@ -144,7 +144,8 @@ final class HandoffWorkflowRestTest extends TestCase
         self::assertInstanceOf(\WP_REST_Response::class, $ok, $ok instanceof \WP_Error ? $ok->get_error_message() : '');
         self::assertTrue($ok->get_data()['validation']['valid']);
         self::assertSame('awaiting-save', $ok->get_data()['generation']['state']);
-        self::assertArrayNotHasKey('p42', $this->rt->state[7], 'the approved content was enrolled once; the handoff is complete');
+        self::assertArrayHasKey('p42', $this->rt->state[7], 'offering approved markup is NOT completion; the handoff stays pending until a verified save');
+        self::assertNotNull($this->rt->state[7]['p42']['approval']);
     }
 
     public function test_a_valid_result_is_not_reusable_for_another_tree(): void
@@ -275,8 +276,7 @@ final class HandoffWorkflowRestTest extends TestCase
         self::assertSame(43, 43); $wf->assert_tree_approved(43, $sha);
         // Approval comes only from an accepted result for this exact tree; then the scoped edit's own markup is authorised for its callable only.
         $this->assemble(['developer_result' => $this->developed($a)]);
-        self::assertArrayNotHasKey('p42', $this->rt->state[7]);
-        $b = $this->prepare($this->gapInput());
+        self::assertArrayHasKey('p42', $this->rt->state[7], 'offering never completes');
         $wf->with_markup_authorised($markup, fn() => self::assertIsArray(GenerationReceipt::offer(42, $markup, 'targeted-edit')));
         try { GenerationReceipt::offer(42, $markup, 'targeted-edit'); self::fail('authorisation outlived its callable'); }
         catch (\RuntimeException $e) { self::assertStringContainsString('no approved developer result', $e->getMessage()); }
@@ -309,5 +309,159 @@ final class HandoffWorkflowRestTest extends TestCase
         $before = $this->rt->posts;
         $this->prepare($this->gapInput());
         self::assertSame($before, $this->rt->posts);
+    }
+
+    // ---------------------------------------------------------------- A/B: revalidation and completion only after a verified save
+
+    private array $transients = [];
+    private array $meta = [];
+
+    /** An in-memory WordPress for the receipt path; the REAL GenerationReceipt, CheckQueue and workflow run against it. */
+    private function memoryWp(): void
+    {
+        Functions\when('get_current_user_id')->justReturn(7);
+        Functions\when('set_transient')->alias(function ($k, $v) { $this->transients[$k] = $v; return true; });
+        Functions\when('get_transient')->alias(fn($k) => $this->transients[$k] ?? false);
+        Functions\when('delete_transient')->alias(function ($k) { $had = isset($this->transients[$k]); unset($this->transients[$k]); return $had; });
+        Functions\when('get_post_meta')->alias(fn($id, $k, $single = false) => $this->meta[$id][$k] ?? '');
+        Functions\when('update_post_meta')->alias(function ($id, $k, $v) { $this->meta[$id][$k] = $v; return true; });
+        Functions\when('get_post')->alias(fn($id) => isset($this->rt->posts[$id]) ? (object) ['post_content' => $this->rt->posts[$id]] : null);
+    }
+
+    /** Legitimate approval through the real assemble path; returns [manifest, markup, receipt id]. The page is NOT saved. */
+    private function approvedOffer(): array
+    {
+        $this->memoryWp();
+        $a = $this->prepare($this->gapInput());
+        $manifest = $this->developed($a);
+        $ok = $this->assemble(['developer_result' => $manifest]);
+        self::assertInstanceOf(\WP_REST_Response::class, $ok, $ok instanceof \WP_Error ? $ok->get_error_message() : '');
+        return [$manifest, $ok->get_data()['markup'], $ok->get_data()['generation']['id']];
+    }
+
+    private function save(int $post, string $markup): void { $this->rt->posts[$post] = $markup; }
+    private function pendingApproved(): bool { return isset($this->rt->state[7]['p42']) && is_array($this->rt->state[7]['p42']['approval']); }
+
+    public function test_offer_keeps_the_handoff_and_only_a_verified_save_completes_it(): void
+    {
+        [, $markup, $receipt] = $this->approvedOffer();
+        self::assertTrue($this->pendingApproved(), 'offered, unsaved: still pending');
+        // Failed save: the stored page does not hold the offered blocks.
+        self::assertFalse(GenerationReceipt::apply(42, $receipt));
+        self::assertTrue($this->pendingApproved());
+        // Unrelated generation cannot ride on the failed offer/save.
+        try { HandoffWorkflow::current()->assert_no_pending(42, 'direct generation'); self::fail('bypass'); } catch (\RuntimeException $e) { self::assertStringContainsString('pending', $e->getMessage()); }
+        try { GenerationReceipt::offer(42, '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"unrelated"},"mode":"preview"} /-->', 'direct'); self::fail('bypass'); }
+        catch (\RuntimeException $e) { self::assertStringContainsString('no approved developer result', $e->getMessage()); }
+        // Wrong-target acknowledgement: the content lands on another page.
+        $this->save(43, $markup);
+        self::assertFalse(GenerationReceipt::apply(43, $receipt));
+        self::assertTrue($this->pendingApproved());
+        // Content that differs from the offer does not verify either.
+        $this->save(42, str_replace('Globe', 'Other', $markup));
+        self::assertFalse(GenerationReceipt::apply(42, $receipt));
+        self::assertTrue($this->pendingApproved());
+        // Verified persistence to the intended target completes it.
+        $this->save(42, $markup);
+        self::assertTrue(GenerationReceipt::apply(42, $receipt));
+        self::assertArrayNotHasKey('p42', $this->rt->state[7], 'verified persisted content completes the handoff');
+        self::assertSame($receipt, $this->meta[42][GenerationReceipt::STATE]['receipt']);
+        // Replay: the same acknowledgement does nothing further, and generation is no longer gated.
+        self::assertTrue(GenerationReceipt::apply(42, $receipt));
+        HandoffWorkflow::current()->assert_no_pending(42, 'direct generation');
+    }
+
+    public function test_invalid_markup_and_receipt_storage_failure_cannot_complete_and_leave_the_handoff_pending(): void
+    {
+        [, $markup] = $this->approvedOffer();
+        $wf = HandoffWorkflow::current();
+        // Invalid (unbalanced) markup through the authorised application seam: refused before any storage, handoff retained.
+        $stored = count($this->transients);
+        $bad = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"x"}} -->';
+        try { $wf->with_markup_authorised($bad, fn() => GenerationReceipt::offer(42, $bad, 'targeted-edit')); self::fail('invalid markup enrolled'); }
+        catch (\RuntimeException) {}
+        self::assertTrue($this->pendingApproved());
+        self::assertCount($stored, $this->transients, 'nothing was stored for the invalid markup');
+        // Receipt storage failure: nothing is enrolled and nothing completes.
+        Functions\when('set_transient')->justReturn(false);
+        try { GenerationReceipt::offer(42, $markup, 'structured'); self::fail('storage failure ignored'); }
+        catch (\RuntimeException $e) { self::assertStringContainsString('could not be stored', $e->getMessage()); }
+        self::assertTrue($this->pendingApproved());
+    }
+
+    public function test_a_stale_acknowledgement_from_a_replaced_handoff_cannot_complete_the_new_one(): void
+    {
+        [, $markup, $receipt] = $this->approvedOffer();
+        $old = $this->rt->state[7]['p42']['id'];
+        $this->prepare($this->gapInput());          // a newer prepare replaces the record and drops the approval
+        self::assertNotSame($old, $this->rt->state[7]['p42']['id']);
+        $this->save(42, $markup);
+        GenerationReceipt::apply(42, $receipt);     // the page really holds the content, but the receipt belongs to the replaced handoff
+        self::assertArrayHasKey('p42', $this->rt->state[7], 'a stale receipt does not complete a newer handoff');
+        self::assertNull($this->rt->state[7]['p42']['approval']);
+    }
+
+    public function test_offer_after_the_source_content_changed_is_refused(): void
+    {
+        [, $markup] = $this->approvedOffer();
+        $this->rt->posts[42] .= '<!-- someone edited the page -->';
+        try { GenerationReceipt::offer(42, $markup, 'structured'); self::fail('offered against changed source'); }
+        catch (\RuntimeException $e) { self::assertStringContainsString('no longer holds', $e->getMessage()); }
+        self::assertTrue($this->pendingApproved());
+    }
+
+    /** @return array<string,array{0:string}> */
+    public static function dependencyChanges(): array
+    {
+        return ['catalogue/code identity: registry no longer lists the artifact' => ['registry'], 'catalogue/code identity: source file changed under the sealed catalogue' => ['source'],
+            'trusted record removed' => ['record-removed'], 'trusted record not authentic (MAC key changed)' => ['mac'],
+            'required evidence invalidated by a legitimately re-signed failing check' => ['evidence-failed'], 'record bound to different evidence digest' => ['evidence-digest']];
+    }
+
+    /** @dataProvider dependencyChanges */
+    public function test_every_use_of_a_cached_approval_revalidates_its_dependencies(string $change): void
+    {
+        [$manifest, $markup, $receipt] = $this->approvedOffer();
+        $wf = HandoffWorkflow::current();
+        $tree = HandoffWorkflow::tree_sha256($this->tree);
+        $contentBefore = $this->rt->posts[42];
+        // Unchanged legitimate case passes on EVERY path, including with developer_result omitted after the prior approval.
+        self::assertTrue($this->assemble()->get_data()['validation']['valid']);
+        $wf->assert_tree_approved(42, $tree);
+        self::assertNotNull($wf->assert_offer(42, $markup));
+        // Now break exactly one dependency; page content and tree/markup stay byte-identical.
+        $file = $this->rt->recordFile;
+        match ($change) {
+            'registry' => $this->rt->capture = ['snapshot' => $this->before, 'roots' => $this->world->roots],
+            'source' => file_put_contents($this->world->roots['framework'] . '/src/design-system/patterns/01-atoms/globe/_globe.tpl.twig', '{# * - title [string] - Title. #}<div class="changed"></div>'),
+            'record-removed' => file_put_contents($file, '{}'),
+            'mac' => $this->rt->key = 'a-different-trusted-key-a-different-trusted-key',
+            'evidence-failed' => (function () use ($file, $manifest) {
+                $all = json_decode((string) file_get_contents($file), true);
+                $rec = $all[$manifest['build_record_id']] ?? reset($all);
+                $rec['checks'][0]['status'] = 'failed';
+                TrustedRecordStore::write_file($file, $manifest['build_record_id'], Gate::sign_build_record($rec, 'synthetic-trusted-key-synthetic-trusted-key'));
+            })(),
+            'evidence-digest' => (function () use ($file, $manifest) {
+                $all = json_decode((string) file_get_contents($file), true);
+                $rec = $all[$manifest['build_record_id']] ?? reset($all);
+                $rec['checks'][0]['evidence_sha256'] = str_repeat('a', 64);
+                TrustedRecordStore::write_file($file, $manifest['build_record_id'], Gate::sign_build_record($rec, 'synthetic-trusted-key-synthetic-trusted-key'));
+            })(),
+        };
+        self::assertSame($contentBefore, $this->rt->posts[42], 'page content is untouched');
+        // assemble, with and without developer_result
+        $r = $this->assemble();
+        self::assertInstanceOf(\WP_Error::class, $r, "[$change] assemble (omitted result) must refuse");
+        self::assertSame('taipb_developer_result_refused', $r->get_error_code());
+        self::assertInstanceOf(\WP_Error::class, $this->assemble(['developer_result' => $manifest]), "[$change] assemble (result supplied) must refuse");
+        // scoped edit
+        try { $wf->assert_tree_approved(42, $tree); self::fail("[$change] scoped edit accepted a cached approval"); } catch (\RuntimeException) {}
+        // receipt enrollment
+        try { $wf->assert_offer(42, $markup); self::fail("[$change] enrollment accepted a cached approval"); } catch (\RuntimeException) {}
+        // The receipt enrolled BEFORE the change cannot complete the handoff after it, even though its content is really saved.
+        $this->save(42, $markup);
+        GenerationReceipt::apply(42, $receipt);
+        self::assertArrayHasKey('p42', $this->rt->state[7], "[$change] completion must revalidate");
     }
 }

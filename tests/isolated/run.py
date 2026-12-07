@@ -12,6 +12,9 @@ parser.add_argument('--runtime-plugin-vendor',type=pathlib.Path,help='Private lo
 parser.add_argument('--runtime-framework',type=pathlib.Path,help='Physical private source projection without Composer development dependencies')
 parser.add_argument('--handoff',action='store_true',help='Private manual-handoff editor acceptance; no model calls')
 parser.add_argument('--catalogue-only', action='store_true')
+parser.add_argument('--runtime-parent-theme',type=pathlib.Path,help='Physical projection of the reviewed parent theme (reviewed tree + receipted build outputs + production vendor)')
+parser.add_argument('--runtime-child-theme',type=pathlib.Path,help='Physical projection of the reviewed child theme (reviewed tree + receipted build outputs)')
+parser.add_argument('--handoff-chain',action='store_true',help='Native producer-to-application handoff chain (requires --development-project; no model calls)')
 parser.add_argument('--build-development',action='store_true',help='Build private development fixtures from a genuine disposable icon scan')
 parser.add_argument('--layout-project',type=pathlib.Path,help='Private generated-layout source')
 parser.add_argument('--image-editor',action='store_true',help='Image-capable controlled-promotion fixture with host-owned runtime pins')
@@ -22,6 +25,8 @@ parser.add_argument('--performance',action='store_true')
 parser.add_argument('--promotion-control',type=pathlib.Path)
 parser.add_argument('--development-project',type=pathlib.Path)
 a=parser.parse_args()
+if a.handoff_chain and(not a.development_project or not a.project_cache or a.editing or a.review or a.performance or a.build_development or a.handoff or a.catalogue_only or a.promotion_control or a.webp or a.layout_project):raise SystemExit('The handoff chain requires its own run: --development-project and --project-cache only')
+if a.handoff_chain and not(pathlib.Path(__file__).resolve().parents[3]/'.handoff-isolated').is_file():raise SystemExit('Private marked handoff workspace required')
 if a.performance and(a.editing or a.review or a.build_development):raise SystemExit('Performance, editing/review and standalone development-build runs require separate executions; no mode may mask another')
 # Fail before provisioning if the selected cached browser is unavailable. No download fallback.
 browser_executable=os.environ.get('PHASE2_BROWSER_EXECUTABLE')or os.environ.get('CHROME_PATH')or shutil.which('google-chrome')or shutil.which('chromium')or shutil.which('chromium-browser')
@@ -37,6 +42,7 @@ if a.installed_framework and a.runtime_framework:raise SystemExit('Select one fr
 framework=(a.installed_framework or a.runtime_framework).resolve()if(a.installed_framework or a.runtime_framework)else pathlib.Path(__file__).resolve().parents[3]/'framework'
 if a.runtime_framework and(not framework.is_relative_to(pathlib.Path(__file__).resolve().parents[3])or framework.is_symlink()or not(framework/'composer.json').is_file()):raise SystemExit('Private physical runtime projection required')
 if a.installed_framework and(not (framework/'composer.json').is_file()or not (framework/'docs/agent-skills/design-to-site/SKILL.md').is_file()or not framework.is_relative_to(pathlib.Path(__file__).resolve().parents[3])):raise SystemExit('Private installed package required')
+if bool(a.runtime_parent_theme)!=bool(a.runtime_child_theme) or((a.runtime_parent_theme or a.runtime_child_theme)and not a.promotion_control):raise SystemExit('Reviewed theme projections are a pair and belong to the controlled-promotion run')
 if a.review or a.promotion_control:a.editing=True
 if a.performance and (not a.project_cache or not a.development_project):raise SystemExit('Performance acceptance requires private project/build caches')
 if (a.catalogue_only or a.development_project or a.editing) and not a.project_cache:raise SystemExit("Catalogue acceptance requires the private project cache")
@@ -86,6 +92,23 @@ try:
   if a.installed_framework:shutil.copytree(framework,framework_link,ignore=shutil.ignore_patterns('.git','node_modules'))
   else:framework_link.symlink_to('/framework',target_is_directory=True)
   (content/'plugins/timberland-ai-page-builder').mkdir(exist_ok=True)
+  if a.runtime_parent_theme:
+   # The destination parent/child are the REVIEWED themes (physical projections), not the stale project-cache copies, so their installed code can be bound to reviewed artifacts.
+   private=plugin.parent.resolve()
+   for projection,name in [(a.runtime_parent_theme,'timberland-starter'),(a.runtime_child_theme,'natural-rose')]:
+    projection=projection.resolve()
+    if not projection.is_relative_to(private) or projection.is_symlink() or not(projection/'style.css').is_file():raise SystemExit('Private physical reviewed theme projection required')
+    unused=scratch/'unused-project-cache-themes';unused.mkdir(exist_ok=True)
+    (content/'themes'/name).rename(unused/name)
+    shutil.copytree(projection,content/'themes'/name,symlinks=True)
+   framework_link=content/'themes/timberland-starter/vendor/pdrittenhouse/timberland'
+   if a.installed_framework:
+    # INSTALLED layout: the framework is a real extracted package inside the parent's vendor/ (as Composer leaves it for a customer); there is no link at all.
+    if framework_link.is_symlink() or not(framework_link/'composer.json').is_file():raise RuntimeError('The installed-layout parent projection must carry the framework as a real directory')
+   else:
+    if not framework_link.is_symlink():raise RuntimeError('The reviewed parent projection must carry its declared framework link')
+    # Retarget atomically: os.replace swaps the link in one step (it is not a deleter, so the reviewed inventory of file deleters in this runner stays exact).
+    retarget=framework_link.with_name('.retarget-framework-link');retarget.symlink_to('/framework',target_is_directory=True);os.replace(retarget,framework_link)
  password=secrets.token_hex(24)
  collector_config=''
  if os.environ.get('PHASE10_GENERATED_CHILD'):
@@ -138,7 +161,13 @@ if(!defined('ABSPATH'))define('ABSPATH',__DIR__.'/'); require ABSPATH.'wp-settin
   public=(a.promotion_control/'public-key').read_text().strip()
   if len(public)!=64 or any(x not in '0123456789abcdef'for x in public):raise RuntimeError('Invalid host public key')
   config=config.replace("if(!defined('ABSPATH'))","define('TAIPB_ISOLATED_PROMOTION',true);define('TAIPB_PROMOTION_LEASE','/promotion/lease.json');define('TAIPB_PROMOTION_PUBLIC_KEY',"+json.dumps(public)+");\nif(!defined('ABSPATH'))")
+ if a.handoff_chain:
+  chain_key=web/'chain-key';chain_key.mkdir(mode=0o700);(chain_key/'trusted.key').write_text(secrets.token_hex(24));(chain_key/'trusted.key').chmod(0o600)
+  config=config.replace("if(!defined('ABSPATH'))","define('TAIPB_TRUSTED_BUILD_KEY_FILE','/web/chain-key/trusted.key');\nif(!defined('ABSPATH'))",1)
  (web/'wp-config.php').write_text(config)
+ if a.handoff_chain:
+  # The provisioner marks THIS root for the trusted producer: HMAC over job, root, fixture DB identity and the exact wp-load/wp-config bytes.
+  (a.output/'provisioning.log').write_text(run(['php',str(plugin/'tools/handoff/provision-disposable-root.php'),'--root',str(web),'--seen-as','/web','--job',job,'--key-file',str(web/'chain-key/trusted.key')]))
  (content/'mu-plugins/phase2.php').write_text('''<?php
 require '/plugin/vendor/autoload.php';
 define('TAIPB_VERSION','phase2-fixture'); define('TAIPB_PLUGIN_DIR','/plugin/'); define('TAIPB_PLUGIN_FILE','/plugin/timberland-ai-page-builder.php');
@@ -318,6 +347,11 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
   if a.development_project:
    shutil.copy2(plugin/'tests/isolated/development-fixture.php',web/'wp-content/mu-plugins/development-fixture.php')
    browser_script='development-browser.cjs'
+   if a.handoff_chain:
+    scan_code="require '/web/wp-load.php';if(DB_HOST!=='db'||DB_NAME!=='phase2_test'||get_option('taipb_disposable_job')!==TAIPB_DISPOSABLE_JOB)throw new RuntimeException('Wrong development scan DB');echo wp_json_encode(Timberland\\Framework\\IconScan::scan());"
+    scan=run(['docker','exec',app,'php','-r',scan_code]);json.loads(scan);(a.output/'chain-icon-scan.json').write_text(scan)
+    shutil.copy2(plugin/'tests/isolated/handoff-chain-fixture.php',web/'wp-content/mu-plugins/handoff-chain-fixture.php')
+    browser_script='handoff-chain.cjs'
   if a.editing:
    shutil.copy2(plugin/'tests/isolated/editing-fixture.php',web/'wp-content/mu-plugins/editing-fixture.php')
    browser_script='review-entry.cjs'if a.review else'editing-browser.cjs'
@@ -339,7 +373,7 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
  if a.promotion_control:
   protected_fixture=a.promotion_control.parent/'host-fixture.json';shutil.move(web/'browser-fixture.json',protected_fixture);fixture=str(protected_fixture)
  (a.output/'wordpress-assertions.log').write_text(log)
- env={**os.environ,'PHASE2_BROWSER_EXECUTABLE':browser_executable,'CHROME_PATH':browser_executable,'PHASE2_RUNTIME_FRAMEWORK':str(framework)if a.runtime_framework else'','PHASE2_INSTALLED_FRAMEWORK':str(framework)if a.installed_framework else'','PHASE2_RUNTIME_PLUGIN_VENDOR':str(runtime_vendor)if runtime_vendor else'','PHASE9_DB':db,'PHASE9_APP':app,'PHASE9_COLLECTOR':collector,'PHASE9_JOB':job,'PHASE9_CONTROL':str(a.promotion_control.resolve())if a.promotion_control else'','PHASE6_REVIEW':'1'if a.review else '0','PHASE2_BASE':base,'PHASE2_FIXTURE':fixture,'PHASE2_OUTPUT':str(a.output.resolve()),'PHASE2_PROJECT_WEB':str(web), 'PHASE2_PROJECT_REFERENCES':str(references), 'TAIPB_ISOLATED_PROXY':base,'PHASE4_DEVELOPMENT_PROJECT':str(a.development_project.resolve()) if a.development_project else ''}
+ env={**os.environ,'PHASE2_BROWSER_EXECUTABLE':browser_executable,'CHROME_PATH':browser_executable,'PHASE2_RUNTIME_FRAMEWORK':str(framework)if a.runtime_framework else'','PHASE2_INSTALLED_FRAMEWORK':str(framework)if a.installed_framework else'','PHASE2_RUNTIME_PLUGIN_VENDOR':str(runtime_vendor)if runtime_vendor else'','PHASE9_DB':db,'PHASE9_APP':app,'PHASE9_COLLECTOR':collector,'PHASE9_JOB':job,'PHASE9_CONTROL':str(a.promotion_control.resolve())if a.promotion_control else'','PHASE6_REVIEW':'1'if a.review else '0','PHASE2_BASE':base,'PHASE2_FIXTURE':fixture,'PHASE2_OUTPUT':str(a.output.resolve()),'PHASE2_PROJECT_WEB':str(web), 'PHASE2_PROJECT_REFERENCES':str(references), 'TAIPB_ISOLATED_PROXY':base,'PHASE4_DEVELOPMENT_PROJECT':str(a.development_project.resolve()) if a.development_project else '','PHASE_CHAIN_SCAN':str((a.output/'chain-icon-scan.json').resolve()) if a.handoff_chain else ''}
  browser=run(['node',str(plugin/'tests/isolated'/browser_script)],env=env);(a.output/'browser.log').write_text(browser)
  if a.promotion_control and not os.environ.get('PHASE9_ADAPTER_ONLY'):
   adapter_browser=run(['node',str(plugin/'tests/isolated/promotion-adapters-entry.mjs')],env={**env,'PHASE9_SEEDED':'1'});(a.output/'adapters-browser.log').write_text(adapter_browser);browser+=adapter_browser

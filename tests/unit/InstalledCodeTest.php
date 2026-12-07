@@ -16,6 +16,15 @@ final class InstalledCodeTest extends TestCase
         $base=$this->tree();foreach(['.git/HEAD','node_modules/x/y.js','.webpack-cache/c','.phpunit.cache/r']as $rel)$this->put($rel);
         self::assertSame($base,$this->tree());$this->put('node_modules/x/y.js','changed');self::assertSame($base,$this->tree());
     }
+    public function test_only_the_exact_regenerable_precompressed_siblings_are_exempt(): void
+    {
+        $base=$this->tree();
+        foreach(['dist/wp/css/patterns/organisms/header.css.gz','dist/wp/css/patterns/atoms/a.css.gz','dist/wp/css/patterns/molecules/m.css.gz']as $rel){$this->put($rel,'gz');self::assertSame($base,$this->tree(),$rel.' is a regenerable sibling and is not measured');}
+        // Anything that merely resembles it is ordinary installed code.
+        foreach(['dist/wp/css/patterns/organisms/header.css','dist/wp/css/patterns/organisms/sub/header.css.gz','dist/wp/css/patterns/organisms/header.php.gz','dist/wp/css/patterns/other/x.css.gz','dist/wp/css/patterns/organisms/header.css.gz.php','includes/dist/wp/css/patterns/organisms/x.css.gz','dist/wp/css/x.css.gz']as $rel){
+            $before=$this->tree();$this->put($rel,'x');self::assertNotSame($before,$this->tree(),$rel.' must still be measured');unlink($this->dir.'/repo/'.$rel);self::assertSame($before,$this->tree());
+        }
+    }
     /** @dataProvider impostors */
     public function test_same_named_directories_below_the_root_are_measured(string $rel): void
     {

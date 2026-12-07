@@ -43,5 +43,25 @@ Formats: build result `production-build-result` (exit_code 0, `build_sha256`, `o
 fresh_catalogue_fingerprint}`, `candidates[{id,source_sha256}]`); check result `taipb-check-result/1` (`kind`, `status`, `subject{build_sha256,
 tree_sha256,scope_sha256,analysis_sha256,catalogue_fingerprint,target_post_id,candidates}`, `evidence[{file,sha256}]`).
 
-Native proof of the full path is not part of the unit suite: the disposable harness would have to develop a component, build it, and run the CLI in
-the container. `tests/isolated/handoff-browser.cjs` exercises the sealed-catalogue prepare, the pending gate, forged/omitted results and cancel natively.
+Native proof of the full path is NOT part of the unit suite: `tests/isolated/run.py --handoff-chain --development-project ...` (script `tests/isolated/handoff-chain.cjs`) runs it in a
+disposable WordPress: prepare from the sealed effective catalogue, a REAL offline production build of the developed component after the handoff exists, the real framework visual
+queue specs and screenshots as checks, `capture-effective.php` / `describe-build.php` / the real producer CLI inside the provisioned container, the developer result, assemble,
+the supported REST save, the save acknowledgement that completes the handoff, and the rendered page. Controls: wrong job, an unprovisioned fake loader, omitted/forged/other-tree/stale
+results, removal of the trusted record revoking a cached approval, an acknowledgement before the save, a wrong-target acknowledgement and replays. The check mapping is stated in the
+script: `render` = canary + load-order + css-complement + generated-media specs, `accessibility` = the axe spec, `performance` = the CSS-budget spec only (a budget gate, not a Lighthouse score),
+`visual` = a smoke check (non-blank, no overflow, two captures within 8/255 per channel). None of these is design or performance approval.
+`tests/isolated/handoff-browser.cjs` still exercises the sealed-catalogue prepare, the pending gate, forged/omitted results and cancel through the real editor UI.
+
+## Disposable-root guard for `--wp-load` (C)
+
+`--wp-load` now also requires `--expected-root DIR --job-id p2-...`. Before the loader is included, `tools/handoff/DisposableRootGuard.php` verifies the HMAC-bound
+`taipb-provisioning.json` that `tools/handoff/provision-disposable-root.php` wrote when the fixture was provisioned: root, job, fixture database identity and the exact
+bytes of `wp-load.php` / `wp-config.php` (config is read as text, never executed). After the loader runs and before any option write, the LOADED constants and the
+`taipb_disposable_job` option must match. `--store-file` (offline) mode is unchanged. `TrustedRecordStore::write_option` reads the row back and compares the record, so a
+failed write is detected and an unchanged value is not mistaken for a failure.
+
+## Approval is revalidated, completion follows a verified save (A, B)
+
+`HandoffWorkflow` stores the submitted developer result with the approval and runs ONE `validate()` (DeveloperResultGate against the live catalogue, trusted record,
+evidence, target/content identity and tree) on first submission, on every use of a cached approval (assemble, offer, scoped edit) and again at completion.
+`GenerationReceipt::offer` never completes a handoff; `GenerationReceipt::apply` (the save acknowledgement) completes it only after finding the offered canonical blocks in the stored page, bound to site/user/target/handoff/tree/record/catalogue.
