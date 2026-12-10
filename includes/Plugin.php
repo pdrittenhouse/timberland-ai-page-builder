@@ -36,12 +36,16 @@ class Plugin
 
         // REST API
         add_action('rest_api_init', [$this, 'register_rest_routes']);
+        add_action('wp_after_insert_post', [GenerationReceipt::class, 'on_save']);
+        GuardedSave::register_hooks();
+        add_action('parse_request', [VerificationRun::class, 'preview']);
 
         // Editor assets
         add_action('enqueue_block_editor_assets', [$this, 'enqueue_editor_assets']);
 
         // Pattern meta (usage notes on wp_block post type)
         add_action('init', [$this, 'register_pattern_meta']);
+        add_action('init', [ProjectEditing::class, 'register']);
 
         /*
          * The Figma layer's parent-theme requirement, stated at page load rather than only when a
@@ -223,6 +227,11 @@ class Plugin
 
         wp_localize_script('timberland-ai-page-builder-editor', 'taipbSettings', [
             'restUrl' => rest_url('taipb/v1/'),
+            'siteUrl' => home_url('/'),
+            'siteName' => get_bloginfo('name'),
+            'blogId' => get_current_blog_id(),
+            'parentTheme' => get_template(),
+            'childTheme' => get_stylesheet(),
             'nonce' => wp_create_nonce('wp_rest'),
             'postType' => get_post_type(),
             'canManage' => current_user_can('manage_options'),

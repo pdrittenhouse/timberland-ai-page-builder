@@ -37,6 +37,7 @@ final class GenerationRetryEvalTest extends TestCase {
     }
 
     private function generator( FakeLLMClient $client, ?FakeRateLimiter $limiter = null ): MarkupGenerator {
+        $client->requestFieldsFirst(['section', 'card', 'accordion-item']);
         return new MarkupGenerator(
             new FakeManifestStore( $this->manifest() ),
             $limiter ?? new FakeRateLimiter(),

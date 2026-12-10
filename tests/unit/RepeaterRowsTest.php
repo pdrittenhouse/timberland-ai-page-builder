@@ -25,6 +25,14 @@ class RepeaterRowsTest extends TestCase
         'settings' => 'group',
     ];
 
+    public function test_indexed_lookup_only_normalizes_real_repeater_subfields(): void
+    {
+        $keys = ['col_width_width' => 'field_width', 'settings_width' => 'field_other'];
+        self::assertSame('field_width', RepeaterRows::field_key_for('col_width_0_width', $keys, $this->types));
+        self::assertNull(RepeaterRows::field_key_for('settings_0_width', $keys, $this->types));
+        self::assertNull(RepeaterRows::field_key_for('col_width_0_invented', $keys, $this->types));
+    }
+
     public function test_the_parent_becomes_a_row_count(): void
     {
         $out = RepeaterRows::flatten([

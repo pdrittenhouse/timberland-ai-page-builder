@@ -48,9 +48,10 @@ class MarkupGenerator
      *
      * @return array{markup: string, validation: array, api_response: array}
      */
-    public function generate(string $prompt, string $post_type = 'page', ?int $post_id = null, array $use_patterns = [], ?string $model = null): array
+    public function generate(string $prompt, string $post_type = 'page', ?int $post_id = null, array $use_patterns = [], ?string $model = null, array $decomposition = []): array
     {
         $user_id = get_current_user_id();
+        $context_tool = null;
 
         // Rate limit check
         $rate_check = $this->rate_limiter->check($user_id);
@@ -61,6 +62,10 @@ class MarkupGenerator
         // Access control check
         if (!$this->user_can_generate()) {
             throw new \RuntimeException('You do not have permission to generate content.');
+        }
+
+        if ($post_id && !current_user_can('edit_post', $post_id)) {
+            throw new \RuntimeException('Cannot target this post.');
         }
 
         // Load manifest — auto-regenerate if field_type_map is missing
@@ -121,6 +126,7 @@ class MarkupGenerator
                 (new CuratedContext())->selection_index()
             );
 
+            $system_prompt .= DesignContext::prompt($decomposition);
             $budget->charge('system prompt', $system_prompt);
 
             $context_tool = new BlockContextTool($manifest, $budget, $prompt_builder);
@@ -143,7 +149,7 @@ class MarkupGenerator
                 $dispatch
             );
         } else {
-            $system_prompt = $prompt_builder->build($prompt, $post_type, $use_patterns);
+            $system_prompt = $prompt_builder->build($prompt, $post_type, $use_patterns) . DesignContext::prompt($decomposition);
             $api_response = $client->generate($system_prompt, $prompt);
         }
 
@@ -207,23 +213,30 @@ class MarkupGenerator
         // post-processing only fixes JSON attributes — block structure is unchanged.
         $final_validation = $validator->validate_attributes($clean_markup, $validation['block_count']);
 
+        $allowed = $use_tools
+            ? array_values(array_diff($context_tool->served(), $context_tool->withheld()))
+            : array_keys($manifest['blocks'] ?? []);
+        $unavailable = array_diff(StructureContract::markup_blocks($clean_markup), $allowed);
+        if ([] !== $unavailable) {
+            $final_validation['valid'] = false;
+            $final_validation['errors'][] = 'Unlisted or context-unavailable blocks: ' . implode(', ', $unavailable);
+        }
+
         // Save to history
         $this->save_history($user_id, $prompt, $clean_markup, $post_id, $post_type, $api_response, $final_validation);
-
-        // VP4: the post-publish checks need a browser, which WordPress must not launch. Marking
-        // the post here is all this side does -- `CheckQueue` derives what is owed from the post
-        // itself, and the suite pulls. Marked at GENERATION rather than at publish because a
-        // draft has no URL to check yet; `pending()` filters on status.
-        if (null !== $post_id) {
-            CheckQueue::mark_generated((int) $post_id);
-        }
 
         // Recorded so the accumulated log can answer "what should we build next" with evidence.
         if ($gap_tool !== null && $gap_tool->has_gaps()) {
             GapLog::record($gap_tool->gaps(), $prompt, $user_id);
         }
 
+        $receipt = $final_validation['valid'] ? GenerationReceipt::offer($post_id, $clean_markup, 'direct', [
+            'design' => $decomposition,
+            'gaps' => $gap_tool ? $gap_tool->gaps() : [],
+            'withheld' => $context_tool ? $context_tool->withheld() : [],
+        ]) : null;
         return [
+            'generation' => $receipt,
             'markup' => $clean_markup,
             'validation' => $final_validation,
             'api_response' => [
@@ -444,6 +457,7 @@ class MarkupGenerator
                     return $matches[0];
                 }
 
+                $block_data = EditorAttributes::normalize($block_data, $block_def);
                 $type_map = $block_def['field_type_map'] ?? [];
                 $variants = $block_def['field_variants'] ?? [];
                 $key_map = $block_def['field_key_map'] ?? [];

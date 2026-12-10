@@ -11,6 +11,8 @@ import PatternMatch from './PatternMatch';
 import ClarificationPanel from './ClarificationPanel';
 import PreviewPanel from './PreviewPanel';
 import FidelityPanel from './FidelityPanel';
+import GenerationStatePanel from './GenerationStatePanel';
+import DevelopmentHandoffPanel from './DevelopmentHandoffPanel';
 import InsertButton from './InsertButton';
 import HistoryPanel from './HistoryPanel';
 
@@ -41,6 +43,8 @@ export default function Sidebar() {
                 <ClarificationPanel postType={postType} postId={postId} />
                 <PreviewPanel />
                 <FidelityPanel />
+                <GenerationStatePanel />
+                <DevelopmentHandoffPanel postId={postId} postType={postType} />
                 <InsertButton />
             </PanelBody>
 

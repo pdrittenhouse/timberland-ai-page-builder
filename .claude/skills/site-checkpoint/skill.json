@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "skill": "site-checkpoint",
+  "provider": "claude",
+  "context": "plugin",
+  "canonical": "docs/agent-skills/site-checkpoint/SKILL.md"
+}

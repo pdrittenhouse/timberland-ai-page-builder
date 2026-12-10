@@ -165,6 +165,9 @@ class ManifestBuilder
         if (!empty($supports['align'])) {
             $simplified[] = 'align';
         }
+        foreach (['alignText', 'alignContent'] as $alignment) {
+            if (!empty($supports[$alignment])) { $simplified[] = $alignment; }
+        }
         if (!empty($supports['anchor'])) {
             $simplified[] = 'anchor';
         }

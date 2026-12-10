@@ -236,16 +236,17 @@ class FigmaReviewTest extends TestCase
         $this->assertFalse($again['cached']);
     }
 
-    public function test_a_different_depth_is_a_different_reading(): void
+    public function test_depth_projections_remain_separate_while_the_fetch_is_shared(): void
     {
         // Depth changes the answer, so sharing one cache entry across depths would serve the wrong
         // candidate list -- and it would look like the depth control doing nothing.
         $client = $this->countingClient();
 
-        FigmaReview::inspect($this->ref(), 0, $client);
-        FigmaReview::inspect($this->ref(), 1, $client);
-
-        $this->assertSame(2, $client->calls);
+        $shallow=FigmaReview::inspect($this->ref(), 0, $client);
+        $deep=FigmaReview::inspect($this->ref(), 1, $client);
+        $this->assertSame(0,$shallow['depth']);$this->assertSame(1,$deep['depth']);
+        $this->assertNotSame($shallow['candidates'],$deep['candidates']);
+        $this->assertSame(1, $client->calls);
     }
 
     public function test_the_cache_is_not_keyed_by_token(): void

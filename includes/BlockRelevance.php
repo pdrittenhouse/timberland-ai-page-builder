@@ -185,6 +185,20 @@ class BlockRelevance
         return implode(' ', array_filter($parts));
     }
 
+    /** Rank an on-demand catalogue with the same lexical scorer used by generation; scores are retrieval hints. */
+    public static function rank_candidates(array $entries, string $query): array
+    {
+        $corpus = strtolower(trim($query));
+        $words = preg_split('/[\\s,.\\-\\/]+/', $corpus, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $ranked = [];
+        foreach ($entries as $entry) {
+            $score = self::score($entry, $words, $corpus, true);
+            if ($score > 0) { $ranked[] = ['id'=>$entry['id'], 'score'=>$score]; }
+        }
+        usort($ranked, static fn($a,$b)=>[$b['score'],$a['id']] <=> [$a['score'],$b['id']]);
+        return $ranked;
+    }
+
     /**
      * @param array<string, mixed> $block
      * @param array<int, string>   $words

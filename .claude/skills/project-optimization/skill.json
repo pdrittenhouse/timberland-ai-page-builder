@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "skill": "project-optimization",
+  "provider": "claude",
+  "context": "plugin",
+  "canonical": "docs/agent-skills/project-optimization/SKILL.md"
+}

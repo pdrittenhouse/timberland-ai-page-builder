@@ -389,22 +389,7 @@ class MarkupValidator
      */
     private function map_key_for(string $key, array $field_key_map, array $field_type_map): ?string
     {
-        if (isset($field_key_map[$key])) {
-            return $field_key_map[$key];
-        }
-
-        if (!preg_match('/^(.+?)_(\d+)_(.+)$/', $key, $parts)) {
-            return null;
-        }
-
-        [, $parent, , $sub] = $parts;
-        $parent_type = $field_type_map[$parent] ?? '';
-
-        if ($parent_type !== 'repeater' && $parent_type !== 'flexible_content') {
-            return null;
-        }
-
-        return $field_key_map[$parent . '_' . $sub] ?? null;
+        return RepeaterRows::field_key_for($key, $field_key_map, $field_type_map);
     }
 
     /**

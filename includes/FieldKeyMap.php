@@ -48,6 +48,9 @@ class FieldKeyMap
     /** @var string[] Field group title prefixes to load */
     private const RELEVANT_PREFIXES = ['Block: ', 'Module: '];
 
+    /** Expose the authoritative discovery prefixes to development handoffs. */
+    public static function group_title_prefixes(): array { return self::RELEVANT_PREFIXES; }
+
     /**
      * Build field key maps for all ACF blocks.
      *

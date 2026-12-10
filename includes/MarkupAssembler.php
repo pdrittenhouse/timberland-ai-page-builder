@@ -22,6 +22,8 @@ if (!defined('ABSPATH')) {
  */
 class MarkupAssembler
 {
+    /** Core structures whose named inputs this assembler implements (not generic HTML passthrough). */
+    public const CORE_STRUCTURE_TYPES=['core/heading','core/paragraph','core/list','core/button','core/buttons','core/image'];
     private array $manifest;
 
     public function __construct(array $manifest)
@@ -138,6 +140,11 @@ class MarkupAssembler
             'alignContent' => 'top',
         ];
 
+        foreach($node['attributes']??[]as $attribute=>$value){
+            if(!in_array($attribute,['className','anchor'],true)||!is_string($value)||strlen($value)>4000||preg_match('/[<>\x00-\x1f"\']/', $value))throw new \RuntimeException('Unsupported or unsafe explicit editor attribute.');
+            $block_attrs[$attribute]=$value;
+        }
+        $block_attrs = EditorAttributes::normalize($block_attrs, $block_def ?? []);
         $json = wp_json_encode($block_attrs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         // Assemble children (structural nesting) and inner_blocks (content InnerBlocks)

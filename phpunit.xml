@@ -21,6 +21,10 @@
       <directory>tests/unit</directory>
     </testsuite>
   </testsuites>
+  <php>
+    <!-- The suite builds a real catalogue world per handoff test; the default 128M limit is no longer enough. A resource ceiling, not an assertion. -->
+    <ini name="memory_limit" value="512M"/>
+  </php>
   <source>
     <include>
       <directory suffix=".php">includes</directory>
