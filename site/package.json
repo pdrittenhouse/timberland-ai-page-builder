@@ -1,0 +1,22 @@
+{
+  "name": "timberland-ai-page-builder-docs",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Local documentation site for the Timberland AI Page Builder plugin. Content lives in ../docs.",
+  "scripts": {
+    "docs:start": "docusaurus start",
+    "docs:build": "docusaurus build",
+    "docs:check": "docusaurus build --out-dir build-check",
+    "docs:clear": "docusaurus clear"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.1",
+    "@docusaurus/preset-classic": "3.10.1",
+    "@mdx-js/react": "3.1.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "engines": {
+    "node": ">=18.0"
+  }
+}

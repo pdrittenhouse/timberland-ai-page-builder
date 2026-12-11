@@ -1,0 +1,92 @@
+---
+title: Configuration
+---
+
+# Configuration
+
+Configuration comes from three places: constants defined in `wp-config.php` (or the environment's own bootstrap), the settings screen at **Settings > AI Page Builder**, and a small number of filters. Constants override stored settings, so an environment can supply credentials without them reaching the database.
+
+All names below are read from the plugin source (`includes/`).
+
+## Credentials
+
+| Setting | Constant | Settings screen field | Notes |
+|---|---|---|---|
+| Anthropic API key | `TAIPB_API_KEY` | **API Key** | The constant wins over the stored option. |
+| OpenAI API key | `TAIPB_OPENAI_API_KEY` | **OpenAI API Key** | The constant wins over the stored option. |
+| Figma access token | `TAIPB_FIGMA_TOKEN` | **Figma Access Token** | The constant wins; a stored token lives in its own option, not in `taipb_settings`. |
+
+Keys saved through the screen are encrypted at rest when the install has usable salts and OpenSSL; the **Environment** section reports whether a key is configured, from a constant or the option. Stored values are never rendered back into the form. Leave a key field blank to keep the stored value. Prefer constants on shared or managed hosting:
+
+```php
+define('TAIPB_API_KEY', '<your Anthropic key>');
+define('TAIPB_OPENAI_API_KEY', '<your OpenAI key>');
+define('TAIPB_FIGMA_TOKEN', '<your Figma token>');
+```
+
+The model list in the editor only offers models for providers that have a key. Provider error text is passed through credential redaction before it is shown.
+
+## Settings
+
+Stored in the `taipb_settings` option. Defaults are from `Plugin::get_default_settings()`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Default Model | `claude-sonnet-4-5-20250929` | Available models: Claude Sonnet 4.5, Claude Opus 4.6 (Anthropic key); GPT-4o, GPT-4.1 (OpenAI key). |
+| Max Output Tokens (`max_tokens`) | `8192` | Output ceiling per request for the Anthropic client. |
+| Component Context Budget (`token_budget`) | `0` (use the built-in 8,000) | Target size of component context in a prompt. See below. |
+| Block Context Mode (`context_mode`) | `tools` | `tools` lets the model fetch field detail for the blocks it chooses; `inline` puts it in the prompt. Any other value is saved as `tools`. |
+| Rate Limit (per hour) | `20` | Per user, enforced with transients. |
+| Rate Limit (per day) | `100` | Per user. |
+| Allowed roles (`allowed_roles`) | `administrator`, `editor` | Roles that may generate. |
+| Include Genesis Layouts | on | Include layout definitions in context. |
+| Include Editor Patterns | on | Include registered editor patterns in context. |
+| Post-Publish Checks (`expect_post_publish_checks`) | off | Tells the editor that someone runs the generated-page verification queue for this site. Turning it on does not run a browser. |
+| Custom System Prompt | empty | Extra instructions added to the system prompt. |
+
+### Token budget
+
+`PromptBudget` resolves the component-context ceiling in this order, later steps overriding earlier ones:
+
+1. Shipped default, `8000`.
+2. `taipb_settings['token_budget']`, when greater than zero.
+3. The `TAIPB_TOKEN_BUDGET` constant.
+4. A per-request `ignore_budget` context, which sets the ceiling to unlimited.
+5. The `taipb_token_budget` filter, which receives the ceiling and the request context.
+
+A ceiling of `0` or less means unlimited, and the report says the budget was not enforced. The budget never blocks generation: a large page generates with less field detail and a report saying so. Tokens are estimated at four characters per token.
+
+### Filters
+
+| Filter | Purpose |
+|---|---|
+| `taipb_token_budget` | Adjust the prompt token ceiling per request. |
+| `taipb_curated_metadata` | Adjust curated block guidance. |
+
+## Curation
+
+**Settings > AI Block Curation** (`manage_options`) lists every registered block, its shipped guidance and this site's overrides, stored in `taipb_curated_overrides`. It changes what the model is told site-wide, so treat it as configuration.
+
+## Manifest
+
+The plugin keeps a manifest of blocks, layouts, patterns, post types and taxonomies in the `taipb_manifest` option. Regenerate it from the settings screen, or with `POST /wp-json/taipb/v1/manifest/regenerate` as an administrator, after adding or changing blocks.
+
+## WP-CLI
+
+`wp taipb figma-flush` clears cached Figma readings (`--url=<figma url>` or `--all`). WP-CLI is optional.
+
+## Constants used only in disposable test environments
+
+These are set by operators of isolated test projects and have no use on a normal site. They are listed so they are recognizable, not as a setup step.
+
+| Constant | Role |
+|---|---|
+| `TAIPB_DISPOSABLE_JOB` | Identity of a disposable job; must match the stored `taipb_disposable_job` option. |
+| `TAIPB_ISOLATED_VERIFICATION` | Enables generated-page verification runs in a disposable project. |
+| `TAIPB_ISOLATED_PROMOTION` | Enables the synthetic promotion and scoped-editing runtime. |
+| `TAIPB_PROMOTION_LEASE`, `TAIPB_PROMOTION_PUBLIC_KEY` | Host-provided lease file and public key for synthetic promotion. |
+| `TAIPB_TRUSTED_BUILD_KEY_FILE` | Key file for reading trusted build records. |
+| `TAIPB_VERIFICATION_COLLECTOR_URL`, `TAIPB_VERIFICATION_COLLECTOR_KEY`, `TAIPB_VERIFICATION_PROFILE_SHA256`, `TAIPB_SYNTHETIC_INPUTS` | Measured-input adapter for verification. |
+| `TAIPB_TEST_FRAMEWORK_ROOT` | Environment variable for the unit tests: path to a framework clone. |
+
+Do not define these on a real site. See [Operator testing](OPERATOR-TESTING.md).
