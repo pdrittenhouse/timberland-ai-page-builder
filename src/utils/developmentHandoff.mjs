@@ -30,7 +30,9 @@ export function safeReferenceUrl(value) {
 }
 
 const credentialKeys = '(?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|password|passwd|secret|client[_-]?secret|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|figma[_-]?token|nonce|authorization|signature)';
-const valueForm = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|\\[redacted(?: private key)?\\]|[^\\s,;&}\\]]+)`;
+// Value characters exclude ASCII whitespace explicitly ([ \t\n\v\f\r]), never JS `\s`: `\s` also matches U+00A0 and other Unicode spaces, which
+// would end the value early and leak the text after them. PHP's non-/u `\s` is the same ASCII set, so both sanitizers agree.
+const valueForm = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|\\[redacted(?: private key)?\\]|[^ \\t\\n\\v\\f\\r,;&}\\]]+)`;
 const credentialPair = new RegExp(`(["']?)\\b(${credentialKeys})\\1(\\s*[:=]\\s*)${valueForm}`, 'gi');
 const bareTokenPair = new RegExp(`(?:"token"\\s*:\\s*${valueForm}|\\btoken=${valueForm})`, 'gi');
 
@@ -38,7 +40,7 @@ const bareTokenPair = new RegExp(`(?:"token"\\s*:\\s*${valueForm}|\\btoken=${val
 // through its space-separated words up to a delimiter, so no tail of the credential survives.
 // The PHP mirror (HandoffExport::sanitize) must stay byte-for-byte equivalent; tests/fixtures/handoff-redaction-corpus.json pins both.
 const phraseKeys = '(?:[a-z0-9]+[_-])*(?:password|passwd|passphrase|secret|client[_-]?secret|private[_-]?key|secret[_-]?access[_-]?key)';
-const phraseValue = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|\\[redacted(?: private key)?\\]|[^\\s,;&}\\]]+(?:[ \\t]+[^\\s,;&}\\]]+)*)`;
+const phraseValue = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|\\[redacted(?: private key)?\\]|[^ \\t\\n\\v\\f\\r,;&}\\]]+(?:[ \\t]+[^ \\t\\n\\v\\f\\r,;&}\\]]+)*)`;
 const phrasePair = new RegExp(`(["']?)\\b(${phraseKeys})\\1(\\s*[:=][ \\t]*)${phraseValue}`, 'gi');
 const spokenPair = new RegExp(`(\\b(?:password|passwd|passphrase|passcode|secret|api[ _-]?key)[ \\t]+(?:is|was)[ \\t]+)${phraseValue}`, 'gi');
 const secretLike = '[A-Za-z0-9/+=_-]';
@@ -60,11 +62,12 @@ export function sanitizeText(value) {
         .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [redacted]')
         .replace(/\bauthorization\s*[:=]\s*(?:basic|token)\s+\S+/gi, 'authorization=[redacted]')
         .replace(/\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|figd_[A-Za-z0-9_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b/g, '[redacted]')
+        // Whole application passwords first: a keyed rule would otherwise redact only the first group and leave five behind.
+        .replace(appPassword, (match) => looksLikeAppPassword(match) ? '[redacted]' : match)
         .replace(phrasePair, (_m, quote, key, sep) => `${quote}${key}${quote}${sep}${quote ? '"[redacted]"' : '[redacted]'}`)
         .replace(credentialPair, (_m, quote, key, sep, value) => value.startsWith('[redacted') ? _m : `${quote}${key}${quote}${sep}${quote ? '"[redacted]"' : '[redacted]'}`)
         .replace(spokenPair, (_m, lead) => `${lead}[redacted]`)
         .replace(labelledSecret, (_m, lead) => `${lead}[redacted]`)
-        .replace(appPassword, (match) => looksLikeAppPassword(match) ? '[redacted]' : match)
         .replace(bareTokenPair, (match) => match.startsWith('"') ? '"token": "[redacted]"' : 'token=[redacted]');
 }
 const text = sanitizeText;

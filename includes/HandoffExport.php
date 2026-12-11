@@ -33,18 +33,16 @@ final class HandoffExport
     public static function sanitize(string $text): string
     {
         $key = '(?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|password|passwd|secret|client[_-]?secret|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|figma[_-]?token|nonce|authorization|signature)';
-        $value = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\[redacted(?: private key)?\]|[^\s,;&}\]]+)';
+        $value = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\[redacted(?: private key)?\]|[^ \t\n\x0B\f\r,;&}\]]+)';
         $phraseKeys = '(?:[a-z0-9]+[_-])*(?:password|passwd|passphrase|secret|client[_-]?secret|private[_-]?key|secret[_-]?access[_-]?key)';
-        $phraseValue = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\[redacted(?: private key)?\]|[^\s,;&}\]]+(?:[ \t]+[^\s,;&}\]]+)*)';
+        $phraseValue = '("(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\[redacted(?: private key)?\]|[^ \t\n\x0B\f\r,;&}\]]+(?:[ \t]+[^ \t\n\x0B\f\r,;&}\]]+)*)';
         $secretLike = '[A-Za-z0-9/+=_-]';
         $text = (string) preg_replace('/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/', '[redacted private key]', $text);
         $text = (string) preg_replace('/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i', 'Bearer [redacted]', $text);
         $text = (string) preg_replace('/\bauthorization\s*[:=]\s*(?:basic|token)\s+\S+/i', 'authorization=[redacted]', $text);
         $text = (string) preg_replace('/\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|figd_[A-Za-z0-9_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b/', '[redacted]', $text);
-        $text = (string) preg_replace_callback('~(["\']?)\b(' . $phraseKeys . ')\1(\s*[:=][ \t]*)' . $phraseValue . '~i', static fn(array $m): string => $m[1] . $m[2] . $m[1] . $m[3] . ($m[1] !== '' ? '"[redacted]"' : '[redacted]'), $text);
-        $text = (string) preg_replace_callback('~(["\']?)\b(' . $key . ')\1(\s*[:=]\s*)' . $value . '~i', static fn(array $m): string => str_starts_with($m[4], '[redacted') ? $m[0] : $m[1] . $m[2] . $m[1] . $m[3] . ($m[1] !== '' ? '"[redacted]"' : '[redacted]'), $text);
-        $text = (string) preg_replace('~(\b(?:password|passwd|passphrase|passcode|secret|api[ _-]?key)[ \t]+(?:is|was)[ \t]+)' . $phraseValue . '~i', '$1[redacted]', $text);
-        $text = (string) preg_replace('~(\b(?:(?:[Ss]ecret|SECRET)(?:[ _-](?:(?:[Aa]ccess|ACCESS)[ _-])?(?:[Kk]ey|KEY))?|[Pp]assword|PASSWORD|[Pp]asswd|PASSWD)[ \t]+)(?=' . $secretLike . '*[A-Z])(?=' . $secretLike . '*[a-z])(?=' . $secretLike . '*[0-9/+=])' . $secretLike . '{20,}(?!' . $secretLike . ')~', '$1[redacted]', $text);
+        // Whole application passwords first (same order as the browser sanitizer): a keyed rule would otherwise leave five of six groups.
+        // Value classes use the explicit ASCII whitespace set [ \t\n\x0B\f\r], matching the browser's explicit class; \x0B because PCRE's \v is wider than JS's.
         $text = (string) preg_replace_callback('~\b[A-Za-z0-9]{4}(?: [A-Za-z0-9]{4}){5}\b~', static function (array $m): string {
             $groups = explode(' ', $m[0]);
             $random = false;
@@ -61,6 +59,10 @@ final class HandoffExport
             }
             return $random || ($caps && $lower) ? '[redacted]' : $m[0];
         }, $text);
+        $text = (string) preg_replace_callback('~(["\']?)\b(' . $phraseKeys . ')\1(\s*[:=][ \t]*)' . $phraseValue . '~i', static fn(array $m): string => $m[1] . $m[2] . $m[1] . $m[3] . ($m[1] !== '' ? '"[redacted]"' : '[redacted]'), $text);
+        $text = (string) preg_replace_callback('~(["\']?)\b(' . $key . ')\1(\s*[:=]\s*)' . $value . '~i', static fn(array $m): string => str_starts_with($m[4], '[redacted') ? $m[0] : $m[1] . $m[2] . $m[1] . $m[3] . ($m[1] !== '' ? '"[redacted]"' : '[redacted]'), $text);
+        $text = (string) preg_replace('~(\b(?:password|passwd|passphrase|passcode|secret|api[ _-]?key)[ \t]+(?:is|was)[ \t]+)' . $phraseValue . '~i', '$1[redacted]', $text);
+        $text = (string) preg_replace('~(\b(?:(?:[Ss]ecret|SECRET)(?:[ _-](?:(?:[Aa]ccess|ACCESS)[ _-])?(?:[Kk]ey|KEY))?|[Pp]assword|PASSWORD|[Pp]asswd|PASSWD)[ \t]+)(?=' . $secretLike . '*[A-Z])(?=' . $secretLike . '*[a-z])(?=' . $secretLike . '*[0-9/+=])' . $secretLike . '{20,}(?!' . $secretLike . ')~', '$1[redacted]', $text);
         return (string) preg_replace_callback('/"token"\s*:\s*' . $value . '|\btoken=' . $value . '/i', static fn(array $m): string => str_starts_with($m[0], '"') ? '"token": "[redacted]"' : 'token=[redacted]', $text);
     }
 
