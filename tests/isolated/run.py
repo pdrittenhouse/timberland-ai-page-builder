@@ -99,7 +99,7 @@ try:
   if not (a.project_cache/'wp-content/themes'/desc.child/'functions.php').is_file():raise RuntimeError('Incomplete private project cache')
   shutil.copytree(a.project_cache/'wp-content',content,symlinks=True,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git','node_modules','.webpack-cache'))
   shutil.copytree(a.project_cache/'references',references,dirs_exist_ok=True)
-  runtime_view=desc.write_runtime(web)  # names and relative layout only; PHP reads /web/project-runtime.json, node reads TAIPB_PROJECT_RUNTIME
+  runtime_view=desc.write_runtime(web,selected_layout)  # names and relative layout only; PHP reads /web/project-runtime.json, node reads TAIPB_PROJECT_RUNTIME
   framework_link=content/'themes'/desc.parent/desc.vendor_path
   if framework_link.is_symlink():framework_link.unlink()
   elif a.installed_framework and framework_link.is_dir():shutil.rmtree(framework_link)

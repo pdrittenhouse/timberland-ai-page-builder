@@ -168,16 +168,16 @@ class Descriptor:
     def theme_path(self, name):
         return 'wp-content/themes/' + name
 
-    def runtime_view(self):
+    def runtime_view(self, selected_layout=None):
         """The subset node and PHP entries receive: names and relative layout only, no host paths."""
         return {'version': VERSION, 'project': self.project, 'parent': self.parent, 'child': self.child, 'extra_themes': self.extra_themes,
                 'plugins': self.plugins, 'image_block_plugin': self.image_block_plugin, 'vendor_path': self.vendor_path, 'layout': self.layout, 'layouts': self.layouts,
-                'visual_config': self.visual_config}
+                'visual_config': self.visual_config, 'layout_selected': selected_layout}
 
-    def write_runtime(self, directory):
+    def write_runtime(self, directory, selected_layout=None):
         directory = pathlib.Path(directory)
         target = directory / 'project-runtime.json'
-        target.write_text(json.dumps(self.runtime_view(), indent=2, sort_keys=True) + '\n')
+        target.write_text(json.dumps(self.runtime_view(selected_layout), indent=2, sort_keys=True) + '\n')
         return target
 
 

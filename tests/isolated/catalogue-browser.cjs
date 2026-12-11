@@ -14,7 +14,7 @@ const write=(relative,content)=>{const file=path.join(web,relative);fs.mkdirSync
  check(Object.keys(original.editor.blocks).length>=48,'actual registered editor blocks captured');
  check(original.developer.patterns.length>=57,'effective developer corpus captured');
  const badge=()=>api('/phase3-fixture/v1/render');
- let rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.startsWith('/framework/'),'baseline badge resolves actual framework template');
+ let rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.startsWith(PJ.layout_selected==='physical'?'/web/wp-content/themes/'+PJ.parent+'/'+PJ.vendor_path+'/':'/framework/'),'baseline badge resolves actual framework template ('+PJ.layout_selected+' layout)');
  const inactive=write('wp-content/plugins/phase3-inactive/plugin.php','<?php /* Plugin Name: Inactive fixture */ add_action("init",static function(){register_block_type("phase3/inactive",["title"=>"Inactive"]);});');
  write('wp-content/plugins/phase3-inactive/src/design-system/patterns/01-atoms/inactive/_inactive.tpl.twig','INACTIVE');
  write('wp-content/plugins/phase3-active/plugin.php',`<?php /* Plugin Name: Active catalogue fixture */
