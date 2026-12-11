@@ -18,13 +18,14 @@ def inventory(root):
 INPUT_ROLES=('installed-package','runtime-projection','source-checkout')
 
 @contextlib.contextmanager
-def prepared_framework(source,parent,dependency_cache,role):
+def prepared_framework(source,parent,dependency_cache,role,*,vendor_path):
     # role is the input role the caller actually selected; it is never defaulted so it cannot be assumed.
     if role not in INPUT_ROLES:raise RuntimeError('Unknown framework input role: '+repr(role))
     source=pathlib.Path(source);parent=pathlib.Path(parent);dependency_cache=pathlib.Path(dependency_cache).resolve(strict=True)
     temp=pathlib.Path(tempfile.gettempdir()).resolve()
     if source.is_symlink()or not source.resolve().is_relative_to(temp)or not parent.resolve().is_relative_to(temp)or not dependency_cache.is_relative_to(temp):raise RuntimeError('Private physical framework and private build caches required')
-    link=parent/'vendor/pdrittenhouse/timberland'
+    # vendor_path comes from the project descriptor (vendor/<vendor>/<package>); it is never defaulted.
+    link=parent/vendor_path
     if not link.is_symlink():raise RuntimeError('Disposable parent requires its explicit framework link')
     original=os.readlink(link);expected=inventory(source)
     with tempfile.TemporaryDirectory(prefix='taipb-installed-build-input-')as directory:

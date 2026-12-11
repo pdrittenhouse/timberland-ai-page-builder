@@ -1,3 +1,4 @@
+const PJ=require('./project-descriptor.cjs');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
 const {chromium}=require('playwright');
 const base=process.env.PHASE2_BASE,out=process.env.PHASE2_OUTPUT,web=process.env.PHASE2_PROJECT_WEB,dev=process.env.PHASE4_DEVELOPMENT_PROJECT;
@@ -13,7 +14,7 @@ function catalogue(snapshot,name){const input=save(name+'-snapshot.json',snapsho
  check(Boolean(dev)&&!dev.includes('/Local Sites/'),'development source is a separately provisioned private tree');
  const anonymous=await fetch(base+'/?rest_route=/taipb/v1/project/design-spec',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});check([401,403].includes(anonymous.status),'anonymous design intake refused');
  const original=catalogue(await api('/taipb/v1/project/catalogue-snapshot'),'before');
- const baselineCatalogue=JSON.parse(fs.readFileSync(original));const buildPackage=JSON.parse(fs.readFileSync(path.join(dev,'wp-content/themes/timberland-starter/package.json')));check(buildPackage.timberland.childTheme===baselineCatalogue.project.child&&baselineCatalogue.project.parent==='timberland-starter','explicit build child matches the actual active disposable WordPress ancestry');
+ const baselineCatalogue=JSON.parse(fs.readFileSync(original));const buildPackage=JSON.parse(fs.readFileSync(path.join(dev,'wp-content/themes/'+PJ.parent+'/package.json')));check(buildPackage.timberland.childTheme===baselineCatalogue.project.child&&baselineCatalogue.project.parent===PJ.parent,'explicit build child matches the actual active disposable WordPress ancestry');
  const prepared=await api('/phase4-fixture/v1/prepare','POST',{});check(prepared.synthetic_fetches===1&&prepared.real_figma_calls===0,'synthetic Figma resource goes through the shared reader once; no real API calls');
  const design={scope:'component',source:'figma',regions:[{id:'notice',node:'100:1'}],inferences:[{id:'toggle','region_id':'notice',description:'Toggle details with pointer and keyboard using the existing collapse behaviour.',reason:'Explicit fixture requirement; not inferred as a measured interaction.'}],uncertainties:[{id:'font','region_id':'notice',description:'Exact typeface is unspecified.',reason:'The synthetic frame does not supply a font family.'}],deviations:[{id:'no-export','region_id':'notice',description:'Full image-to-render visual fidelity remains unverified.',reason:'This fixture supplies authored node facts rather than an actual Figma reference export.'}]};
  const spec=await api('/taipb/v1/project/design-spec','POST',{design,url:'https://www.figma.com/design/phase4Fixture/Test?node-id=100-1'});
@@ -34,7 +35,7 @@ function catalogue(snapshot,name){const input=save(name+'-snapshot.json',snapsho
  const handoff=JSON.parse(fs.readFileSync(handoffFile));check(handoff.authorization==='none'&&handoff.items.length===3&&handoff.items[0].upstream_entry_assets_to_preserve.length>0,'actual handoff binds reviewed dependencies and inherited entry assets without granting authority');
  check(handoff.accepted_deviations.length===1&&spec.accepted_deviations.length===0,'external review records the deviation without rewriting original facts');
  // Stage previously generator-created and production-built fixture work, not independent preview markup.
- const child='wp-content/themes/natural-rose',parent='wp-content/themes/timberland-starter';
+ const child='wp-content/themes/'+PJ.child,parent='wp-content/themes/'+PJ.parent;
  for(const relative of [child+'/src/design-system/patterns/02-molecules/design-notice',child+'/src/design-system/patterns/03-organisms/collapse',child+'/src/templates/blocks/design-notice',child+'/src/acf-json/group_phase4_notice.json',child+'/dist',child+'/tests/icons',child+'/tests/safelist',parent+'/tests/icons',parent+'/tests/safelist',parent+'/src/manifests',parent+'/dist',parent+'/webpack.config.mjs',child+'/webpack.config.mjs']){
   const source=path.join(dev,relative),dest=path.join(web,relative);assert.ok(fs.existsSync(source),source);fs.cpSync(source,dest,{recursive:true,force:true});
  }
@@ -51,7 +52,7 @@ function catalogue(snapshot,name){const input=save(name+'-snapshot.json',snapsho
  const browser=await chromium.launch({headless:true,proxy:{server:base,bypass:'<-loopback>'},executablePath:process.env.PHASE2_BROWSER_EXECUTABLE});
  try{
   const page=await browser.newPage();await page.goto(base+seeded.path);await page.waitForLoadState('networkidle');
-  const provenance=JSON.parse(await page.locator('#phase2-provenance').textContent());check(provenance.controller.endsWith('/themes/timberland-starter/page.php')&&provenance.blocks['acf/design-notice'].endsWith('/themes/natural-rose/src/templates/blocks/design-notice/design-notice.twig'),'real parent dispatch and child block-template provenance are preserved');
+  const provenance=JSON.parse(await page.locator('#phase2-provenance').textContent());check(provenance.controller.endsWith('/themes/'+PJ.parent+'/page.php')&&provenance.blocks['acf/design-notice'].endsWith('/themes/'+PJ.child+'/src/templates/blocks/design-notice/design-notice.twig'),'real parent dispatch and child block-template provenance are preserved');
   const component=page.locator('[data-pattern="timberland/design-notice"]');await component.waitFor();const toggle=component.locator('button');const details=component.locator('.design-notice__details');
   check(await toggle.count()===1&&await toggle.textContent().then(v=>v.includes('Show details')),'actual Twig/ACF consumer renders the intended field value');
   await assert.rejects(()=>details.waitFor({state:'visible',timeout:150}));
@@ -74,7 +75,7 @@ function catalogue(snapshot,name){const input=save(name+'-snapshot.json',snapsho
     if(JSON.stringify(before)===JSON.stringify(after))break;assert.ok(warm<3,'actual render resources must converge');before=after;
    }
   }
-  const themeConfig=require(path.resolve(__dirname,'../../../project-cache/wp-content/themes/natural-rose/tests/visual.config.js'));const config=path.join(out,'development-visual.config.cjs');
+  const themeConfig=require(PJ.visualConfigPath());const config=path.join(out,'development-visual.config.cjs');
   fs.writeFileSync(config,`const {createVisualConfig}=require(${JSON.stringify(path.join(framework,'tests/visual/config.js'))});module.exports=createVisualConfig(${JSON.stringify({baseUrl:base,targets:themeConfig.targets,loadOrder:themeConfig.loadOrder,baselineDir:path.join(out,'unused-baselines')})});`);
   const before=await inputs();const queue=spawnSync(process.execPath,[path.join(framework,'tests/visual/run-generated.mjs'),'--queue','--limit','10','--json'],{cwd:framework,encoding:'utf8',maxBuffer:16*1024*1024,timeout:600000,env:{...process.env,TIMBERLAND_VISUAL_CONFIG:config,WP_AUTH_USER:fixture.user,WP_AUTH_APP_PASSWORD:fixture.password,TAIPB_CHROMIUM_EXECUTABLE:process.env.PHASE2_BROWSER_EXECUTABLE,TAIPB_ISOLATED_PROXY:base,TAIPB_ISOLATED_EVIDENCE_DIR:path.join(out,'playwright')}});
   fs.writeFileSync(path.join(out,'development-queue.stdout'),queue.stdout||'');fs.writeFileSync(path.join(out,'development-queue.stderr'),queue.stderr||'');assert.equal(queue.status,0,queue.stdout+queue.stderr);const report=JSON.parse(queue.stdout);

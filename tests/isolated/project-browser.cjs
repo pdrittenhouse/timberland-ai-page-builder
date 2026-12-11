@@ -1,3 +1,4 @@
+const PJ=require('./project-descriptor.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -25,8 +26,8 @@ const auth = `Basic ${Buffer.from(`${fixture.user}:${fixture.password}`).toStrin
       assert.ok(await page.locator('img[src*="fixture"]').count() > 0, 'real image block must emit its intended image');
       const provenance=await page.locator('#phase2-provenance').textContent();
       const owners=JSON.parse(provenance);
-      assert.match(owners.controller,/themes\/timberland-starter\/page\.php$/);
-      assert.match(owners.blocks['acf/image'],/plugins\/timberland-extended\/src\/templates\/blocks\/image\/image\.twig$/);
+      assert.match(owners.controller,new RegExp('themes/'+PJ.parent+'/page\\.php$'));
+      assert.match(owners.blocks['acf/image'],new RegExp('plugins/'+PJ.image_block_plugin+'/src/templates/blocks/image/image\\.twig$'));
       console.log(`PASS: actual ${mode} Twig/ACF rendering and page/plugin template provenance`);
       await context.close();
 
@@ -86,7 +87,7 @@ const auth = `Basic ${Buffer.from(`${fixture.user}:${fixture.password}`).toStrin
         assert.ok(warm<2,'project render inputs must converge before acceptance');before=after;
       }
     }
-    const themeConfig = require(path.resolve(__dirname, '../../../project-cache/wp-content/themes/natural-rose/tests/visual.config.js'));
+    const themeConfig = require(PJ.visualConfigPath());
     const framework = path.resolve(__dirname, '../../../framework');
     const config = path.join(output, 'project-visual.config.cjs');
     fs.writeFileSync(config, `const {createVisualConfig}=require(${JSON.stringify(path.join(framework,'tests/visual/config.js'))});module.exports=createVisualConfig(${JSON.stringify({baseUrl:base,targets:themeConfig.targets,loadOrder:themeConfig.loadOrder,baselineDir:path.join(output,'unused-baselines')})});`);
@@ -96,7 +97,7 @@ const auth = `Basic ${Buffer.from(`${fixture.user}:${fixture.password}`).toStrin
       const walk=(relative)=>{const file=path.join(root,relative);if(!fs.existsSync(file))return;const stat=fs.lstatSync(file);if(stat.isSymbolicLink())return;
         if(stat.isDirectory()){for(const name of fs.readdirSync(file))walk(path.join(relative,name));}
         else records[relative]={sha256:require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex'),mtime:stat.mtimeMs,size:stat.size};};
-      for(const dir of ['wp-content/uploads','wp-content/themes/timberland-starter/dist','wp-content/themes/natural-rose/dist'])walk(dir);return records;
+      for(const dir of ['wp-content/uploads','wp-content/themes/'+PJ.parent+'/dist','wp-content/themes/'+PJ.child+'/dist'])walk(dir);return records;
     };
     const beforeQueue={inputs:await inputs(),assets:assetSnapshot()};
     const result=spawnSync(process.execPath,[path.join(framework,'tests/visual/run-generated.mjs'),'--queue','--limit','10','--json'],{
@@ -118,8 +119,8 @@ const auth = `Basic ${Buffer.from(`${fixture.user}:${fixture.password}`).toStrin
     const report={exit_code:0,ok:true,covered_nothing:[],specs:['canary.spec.js','css-complement.spec.js','accessibility.spec.js','load-order.spec.js','css-budget.spec.js','generated-media.spec.js'].map(spec=>({spec,ran:1,failed:0}))};
     const staleEvidence=[];
     const resources=[
-      ['source',path.join(process.env.PHASE2_PROJECT_WEB,'wp-content/themes/timberland-starter/functions.php'),'\n// isolated freshness probe\n'],
-      ['build',path.join(process.env.PHASE2_PROJECT_WEB,'wp-content/themes/natural-rose/dist/styles.css'),'\n/* isolated freshness probe */\n'],
+      ['source',path.join(process.env.PHASE2_PROJECT_WEB,'wp-content/themes/'+PJ.parent+'/functions.php'),'\n// isolated freshness probe\n'],
+      ['build',path.join(process.env.PHASE2_PROJECT_WEB,'wp-content/themes/'+PJ.child+'/dist/styles.css'),'\n/* isolated freshness probe */\n'],
       ['media',path.join(process.env.PHASE2_PROJECT_WEB,...new URL((await (await fetch(base+'/?rest_route=/wp/v2/media/'+fixture.attachment,{headers:{Authorization:auth}})).json()).source_url).pathname.split('/').filter(Boolean)),'isolated-trailing-image-data'],
       ['reference',path.join(process.env.PHASE2_PROJECT_REFERENCES,'design.json'),'\n '],
     ];

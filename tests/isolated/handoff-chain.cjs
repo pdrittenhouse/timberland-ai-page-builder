@@ -1,3 +1,4 @@
+const PJ=require('./project-descriptor.cjs');
 // Native producer-to-application handoff chain, in a disposable WordPress. No model calls, no mocked producer, no hand-signed record:
 //   prepare (sealed effective catalogue) -> REAL production build of the developed component -> stage + register -> capture the fresh effective
 //   catalogue -> REAL checks (framework visual queue specs + screenshots) -> REAL producer CLI (provisioned root, authenticated record in the options table)
@@ -53,7 +54,7 @@ const {pngDiff}=require('./png-diff.cjs');
  const receipt=JSON.parse(fs.readFileSync(path.join(root,'evidence/build-network-control.json')));check(receipt.exit===0&&receipt.network==='none',reuse?'DEBUG ONLY: a previous run\'s build receipt is reused (not evidence)':'the real isolated production build ran after the handoff, offline, and exited 0');
  fs.copyFileSync(path.join(root,'evidence/build-network-control.json'),path.join(hostCh,'art/build-receipt.json'));fs.copyFileSync(path.join(root,'evidence/development-container-build.log'),path.join(hostCh,'art/build.log'));
  // ---- S3 stage the built component, register (manifest regeneration), capture the FRESH effective catalogue
- const child='wp-content/themes/natural-rose',parent='wp-content/themes/timberland-starter';
+ const child='wp-content/themes/'+PJ.child,parent='wp-content/themes/'+PJ.parent;
  for(const relative of [child+'/src/design-system/patterns/02-molecules/design-notice',child+'/src/design-system/patterns/03-organisms/collapse',child+'/src/templates/blocks/design-notice',child+'/src/acf-json/group_phase4_notice.json',child+'/dist',child+'/tests/icons',child+'/tests/safelist',parent+'/tests/icons',parent+'/tests/safelist',parent+'/src/manifests',parent+'/dist',parent+'/webpack.config.mjs',child+'/webpack.config.mjs']){
   const source=path.join(dev,relative),dest=path.join(web,relative);assert.ok(fs.existsSync(source),source);fs.cpSync(source,dest,{recursive:true,force:true});
  }
@@ -80,7 +81,7 @@ const realChecks=async(TR,sfx)=>{
  const {beginCheck}=await import('../../../framework/tests/visual/wp-queue.mjs');
  const inputs=()=>api('/phase2-fixture/v1/inputs');
  for(const id of (sfx?[scratch]:[...Object.values(fixture.pages),seeded.id,scratch])){let before=await inputs();for(let warm=0;warm<4;warm++){const t=await beginCheck(base,auth,id),b0=await chromium.launch({headless:true,proxy:{server:base,bypass:'<-loopback>'},executablePath:process.env.PHASE2_BROWSER_EXECUTABLE}),c=await b0.newContext();await c.addCookies([t.cookie]);const p=await c.newPage();await p.goto(base+t.path);await p.waitForLoadState('networkidle');await b0.close();const after=await inputs();if(JSON.stringify(before)===JSON.stringify(after))break;assert.ok(warm<3,'render inputs converge');before=after;}}
- const themeConfig=require(path.resolve(__dirname,'../../../project-cache/wp-content/themes/natural-rose/tests/visual.config.js'));const config=path.join(out,'chain-visual'+sfx+'.config.cjs');
+ const themeConfig=require(PJ.visualConfigPath());const config=path.join(out,'chain-visual'+sfx+'.config.cjs');
  fs.writeFileSync(config,`const {createVisualConfig}=require(${JSON.stringify(path.join(framework,'tests/visual/config.js'))});module.exports=createVisualConfig(${JSON.stringify({baseUrl:base,targets:themeConfig.targets,loadOrder:themeConfig.loadOrder,baselineDir:path.join(out,'unused-baselines')})});`);
  const queue=spawnSync(process.execPath,[path.join(framework,'tests/visual/run-generated.mjs'),'--queue','--limit','10','--json'],{cwd:framework,encoding:'utf8',maxBuffer:16*1024*1024,timeout:600000,env:{...process.env,TIMBERLAND_VISUAL_CONFIG:config,WP_AUTH_USER:fixture.user,WP_AUTH_APP_PASSWORD:fixture.password,TAIPB_CHROMIUM_EXECUTABLE:process.env.PHASE2_BROWSER_EXECUTABLE,TAIPB_ISOLATED_PROXY:base,TAIPB_ISOLATED_EVIDENCE_DIR:path.join(out,'playwright')}});
  save('chain-queue'+sfx+'.stdout',queue.stdout||'');save('chain-queue'+sfx+'.stderr',queue.stderr||'');assert.equal(queue.status,0,(queue.stdout||'')+(queue.stderr||''));

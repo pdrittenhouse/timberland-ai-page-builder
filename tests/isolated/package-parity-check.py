@@ -11,7 +11,12 @@ Checks (each fails the run; no assert statements, so it survives python -O):
      (derive.json, from independently replayed Git objects, never from this installation);
   4. controls on a scratch copy of the install: a changed byte, an extra file, a missing file, a mode change and a symlink in place of the directory are each refused.
 """
-import argparse, hashlib, io, json, os, pathlib, shutil, subprocess, sys, tarfile, zipfile
+import sys
+if sys.version_info < (3, 9):
+    raise SystemExit('Python 3.9 or newer is required')
+import argparse, hashlib, io, json, os, pathlib, shutil, subprocess, tarfile, zipfile
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import project_descriptor as pdesc
 
 
 def fail(message):
@@ -47,12 +52,17 @@ def main():
     for name in ('distribution', 'derived', 'plugin', 'scratch', 'out'):
         ap.add_argument('--' + name, required=True)
     ap.add_argument('--report', help='package-fixture report (distribution.json); default: <distribution>/../evidence/distribution.json')
+    pdesc.add_arguments(ap)
     a = ap.parse_args()
+    try:
+        desc = pdesc.from_args(a)
+    except pdesc.DescriptorError as error:
+        fail('project descriptor refused [%s]: %s' % (error.code, error))
     dist, plugin, scratch = pathlib.Path(a.distribution).resolve(), pathlib.Path(a.plugin).resolve(), pathlib.Path(a.scratch).resolve()
     if scratch.exists() and any(scratch.iterdir()):
         fail('--scratch must be empty')
     scratch.mkdir(parents=True, exist_ok=True)
-    installed = dist / 'composer-project/vendor/pdrittenhouse/timberland'
+    installed = dist / 'composer-project' / desc.vendor_path
     report = {'kind': 'physical-package-parity', 'checks': []}
 
     def ok(name, detail=''):

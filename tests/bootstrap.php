@@ -63,14 +63,15 @@ require_once __DIR__ . '/Fixture/RestDoubles.php';
  * shadow the theme's -- a divergence hazard strictly worse than the duplication this relocation
  * exists to remove.
  *
- * The theme directory is discovered rather than named: this plugin runs under `timberland-starter`
- * here and would run under a differently-named parent elsewhere.
+ * The selected framework is the one named by TAIPB_TEST_FRAMEWORK_ROOT; without it the theme and vendor
+ * directories are discovered rather than named (`themes/<any>/vendor/<vendor>/<package>/src`), so no particular
+ * parent theme name is assumed.
  */
 $taipb_framework_src = null;
 $taipb_test_framework = getenv('TAIPB_TEST_FRAMEWORK_ROOT');
 if ($taipb_test_framework && is_file($taipb_test_framework . '/src/FigmaStructure.php')) { $taipb_framework_src = realpath($taipb_test_framework . '/src'); }
 
-foreach ( (array) glob( dirname( __DIR__, 3 ) . '/themes/*/vendor/*/timberland/src', GLOB_ONLYDIR ) as $candidate ) {
+foreach ( (array) glob( dirname( __DIR__, 3 ) . '/themes/*/vendor/*/*/src', GLOB_ONLYDIR ) as $candidate ) {
 	if ( null === $taipb_framework_src && is_file( $candidate . '/FigmaStructure.php' ) ) {
 		$taipb_framework_src = $candidate;
 		break;
@@ -97,7 +98,7 @@ if ( null !== $taipb_framework_src ) {
 	// quietly skipped would report green while covering none of it.
 	fwrite(
 		STDERR,
-		"The framework's Figma classes could not be found under wp-content/themes/*/vendor/*/timberland/src.\n"
+		"The framework's Figma classes could not be found under wp-content/themes/*/vendor/*/*/src (or TAIPB_TEST_FRAMEWORK_ROOT).\n"
 		. "This plugin's Figma layer lives there now; the suite cannot run without it.\n"
 	);
 	exit( 1 );

@@ -1,24 +1,32 @@
 <?php
 $_SERVER['HTTP_HOST'] = parse_url(getenv('FIXTURE_BASE'), PHP_URL_HOST) . ':' . parse_url(getenv('FIXTURE_BASE'), PHP_URL_PORT);
 require '/web/wp-load.php';
+$project = json_decode(file_get_contents('/web/project-runtime.json'), true, 512, JSON_THROW_ON_ERROR); // runner-generated project descriptor runtime view; no theme name is assumed
 if (DB_HOST !== 'db' || DB_NAME !== 'phase2_test' || !defined('TAIPB_DISPOSABLE_JOB') || get_option('taipb_disposable_job') !== TAIPB_DISPOSABLE_JOB) { throw new RuntimeException('Wrong disposable project identity.'); }
 wp_set_current_user(1);
 function project_check(bool $ok, string $label): void { if (!$ok) { fwrite(STDERR, 'ASSERTION_FAILED:' . $label . PHP_EOL); throw new RuntimeException($label); } echo 'PASS: ' . $label . PHP_EOL; }
 if (getenv('PROJECT_SEED') !== '1') {
     require_once ABSPATH . 'wp-admin/includes/plugin.php';
-    foreach (['acf-editor-palette/plugin.php', 'timberland-extended/timberland-extended.php', 'timberland-ai-page-builder/timberland-ai-page-builder.php'] as $plugin) {
+    $installed_plugins = array_keys(get_plugins());
+    $to_activate = [];
+    foreach (array_merge($project['plugins'], ['timberland-ai-page-builder']) as $slug) {
+        $main = array_values(array_filter($installed_plugins, static fn($file) => str_starts_with($file, $slug . '/')));
+        project_check(count($main) >= 1, 'project plugin ' . $slug . ' is installed');
+        $to_activate[] = in_array($slug . '/' . $slug . '.php', $main, true) ? $slug . '/' . $slug . '.php' : $main[0];
+    }
+    foreach ($to_activate as $plugin) {
         $result = activate_plugin($plugin);
         project_check(!is_wp_error($result), 'activate copied plugin ' . $plugin);
     }
-    update_option('theme_mods_natural-rose', ['nav_menu_locations' => []]);
-    switch_theme('natural-rose');
+    update_option('theme_mods_' . $project['child'], ['nav_menu_locations' => []]);
+    switch_theme($project['child']);
     update_option('taipb_settings', ['context_mode' => 'tools', 'expect_post_publish_checks' => true, 'token_budget' => 24000]);
     echo "PASS: copied project selected for fresh-process bootstrap\n";
     return;
 }
 $fixtureLoader=require TAIPB_PLUGIN_DIR.'vendor/autoload.php';$fixtureLoader->addPsr4('TimberlandAIPageBuilder\\Tests\\',TAIPB_PLUGIN_DIR.'tests/');
-project_check(get_stylesheet() === 'natural-rose' && get_template() === 'timberland-starter', 'actual child-parent relationship');
-$frameworkSource=(new ReflectionClass('Timberland\\Framework\\Framework'))->getFileName();$installed=defined('TAIPB_TEST_INSTALLED_PACKAGE')&&TAIPB_TEST_INSTALLED_PACKAGE;$frameworkDirectory=get_template_directory().'/vendor/pdrittenhouse/timberland';
+project_check(get_stylesheet() === $project['child'] && get_template() === $project['parent'], 'actual child-parent relationship');
+$frameworkSource=(new ReflectionClass('Timberland\\Framework\\Framework'))->getFileName();$installed=defined('TAIPB_TEST_INSTALLED_PACKAGE')&&TAIPB_TEST_INSTALLED_PACKAGE;$frameworkDirectory=get_template_directory().'/'.$project['vendor_path'];
 project_check(class_exists('Timberland\\Framework\\Framework')&&($installed?(!is_link($frameworkDirectory)&&str_starts_with($frameworkSource,$frameworkDirectory.'/src/')):str_starts_with($frameworkSource,'/framework/')), $installed?'framework is actual physical vendored package':'framework is private copied candidate');
 project_check(class_exists('Timber\\Timber') && function_exists('acf_get_field_groups'), 'real Timber and ACF runtime loaded');
 // Configure source-declared scalar option defaults, never values exported from a site DB.

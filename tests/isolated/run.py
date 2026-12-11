@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Offline synthetic WordPress integration. Only runner-created containers/DB/files are mutable."""
 import sys
+if sys.version_info<(3,9):raise SystemExit('Python 3.9 or newer is required')
 sys.dont_write_bytecode=True
 import argparse, json, os, pathlib, secrets, shutil, subprocess, tempfile, time, http.server, threading, base64, urllib.parse
 import build_budget  # the one shared end-to-end budget for contained builds (build-budget.json)
+import project_descriptor as pdesc  # the one validated project descriptor: theme slugs, vendoring, projections
 parser=argparse.ArgumentParser()
 parser.add_argument('--core-cache', required=True, type=pathlib.Path)
 parser.add_argument('--output', required=True, type=pathlib.Path)
@@ -25,8 +27,16 @@ parser.add_argument('--template-lock',action='store_true',help='Developer-declar
 parser.add_argument('--review',action='store_true')
 parser.add_argument('--performance',action='store_true')
 parser.add_argument('--promotion-control',type=pathlib.Path)
+pdesc.add_arguments(parser)
 parser.add_argument('--development-project',type=pathlib.Path)
 a=parser.parse_args()
+try:desc=pdesc.from_args(a,required=bool(a.project_cache))
+except pdesc.DescriptorError as error:raise SystemExit('Project descriptor refused ['+error.code+']: '+str(error))
+if desc:
+ if desc.workspace!=pathlib.Path(__file__).resolve().parents[3].resolve():raise SystemExit('The project descriptor workspace must be the runner workspace (the parent of plugin/)')
+ if not a.project_cache.resolve().is_relative_to(desc.workspace):raise SystemExit('The project cache must live inside the descriptor workspace')
+ selected_layout='physical' if a.installed_framework else 'development-link'
+ if selected_layout not in desc.layouts:raise SystemExit('The descriptor supports framework layouts '+str(desc.layouts)+' but the selected framework input is '+('an installed package' if a.installed_framework else 'a development runtime projection'))
 if a.handoff_chain and(not a.development_project or not a.project_cache or a.editing or a.review or a.performance or a.build_development or a.handoff or a.catalogue_only or a.promotion_control or a.webp or a.layout_project):raise SystemExit('The handoff chain requires its own run: --development-project and --project-cache only')
 if a.handoff_chain and not(pathlib.Path(__file__).resolve().parents[3]/'.handoff-isolated').is_file():raise SystemExit('Private marked handoff workspace required')
 if a.performance and(a.editing or a.review or a.build_development):raise SystemExit('Performance, editing/review and standalone development-build runs require separate executions; no mode may mask another')
@@ -86,10 +96,11 @@ try:
  (theme/'style.css').write_text('/*\nTheme Name: Isolated Phase 2 Fixture\n*/\nbody{font-family:sans-serif}')
  (theme/'index.php').write_text('''<!doctype html><html lang="en"><head><meta charset="UTF-8"><title><?php echo esc_html(get_the_title()); ?></title><?php wp_head(); ?></head><body><main><?php while(have_posts()){the_post();the_content();} ?></main><?php wp_footer(); ?></body></html>''')
  if a.project_cache:
-  if not (a.project_cache/'wp-content/themes/natural-rose/functions.php').is_file():raise RuntimeError('Incomplete private project cache')
+  if not (a.project_cache/'wp-content/themes'/desc.child/'functions.php').is_file():raise RuntimeError('Incomplete private project cache')
   shutil.copytree(a.project_cache/'wp-content',content,symlinks=True,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git','node_modules','.webpack-cache'))
   shutil.copytree(a.project_cache/'references',references,dirs_exist_ok=True)
-  framework_link=content/'themes/timberland-starter/vendor/pdrittenhouse/timberland'
+  runtime_view=desc.write_runtime(web)  # names and relative layout only; PHP reads /web/project-runtime.json, node reads TAIPB_PROJECT_RUNTIME
+  framework_link=content/'themes'/desc.parent/desc.vendor_path
   if framework_link.is_symlink():framework_link.unlink()
   elif a.installed_framework and framework_link.is_dir():shutil.rmtree(framework_link)
   else:raise RuntimeError('Expected isolated development link or explicit installed package')
@@ -99,13 +110,13 @@ try:
   if a.runtime_parent_theme:
    # The destination parent/child are the REVIEWED themes (physical projections), not the stale project-cache copies, so their installed code can be bound to reviewed artifacts.
    private=plugin.parent.resolve()
-   for projection,name in [(a.runtime_parent_theme,'timberland-starter'),(a.runtime_child_theme,'natural-rose')]:
+   for projection,name in [(a.runtime_parent_theme,desc.parent),(a.runtime_child_theme,desc.child)]:
     projection=projection.resolve()
     if not projection.is_relative_to(private) or projection.is_symlink() or not(projection/'style.css').is_file():raise SystemExit('Private physical reviewed theme projection required')
     unused=scratch/'unused-project-cache-themes';unused.mkdir(exist_ok=True)
     (content/'themes'/name).rename(unused/name)
     shutil.copytree(projection,content/'themes'/name,symlinks=True)
-   framework_link=content/'themes/timberland-starter/vendor/pdrittenhouse/timberland'
+   framework_link=content/'themes'/desc.parent/desc.vendor_path
    if a.installed_framework:
     # INSTALLED layout: the framework is a real extracted package inside the parent's vendor/ (as Composer leaves it for a customer); there is no link at all.
     if framework_link.is_symlink() or not(framework_link/'composer.json').is_file():raise RuntimeError('The installed-layout parent projection must carry the framework as a real directory')
@@ -123,7 +134,7 @@ try:
   profile={'version':1,'job_id':job,'database':{'host':'db','name':'phase2_test','prefix':'p2_'},
    'roots':{'wordpress':'/web','framework':'/framework','reference':'/references'},
    'source':[{'root':'wordpress','path':''},{'root':'framework','path':''}],
-   'build':[{'root':'wordpress','path':'wp-content/themes/timberland-starter/dist'}, {'root':'wordpress','path':'wp-content/themes/natural-rose/dist'},
+   'build':[{'root':'wordpress','path':'wp-content/themes/'+desc.parent+'/dist'}, {'root':'wordpress','path':'wp-content/themes/'+desc.child+'/dist'},
      {'root':'framework','path':'dist'}, {'root':'wordpress','path':'wp-content/plugins/timberland-ai-page-builder/build'},
      {'root':'wordpress','path':'wp-content/uploads','optional':True}],
    'media':[{'root':'wordpress','path':'wp-content/uploads','optional':True}],
@@ -298,7 +309,7 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
   if a.build_development:
    scan_code="require '/web/wp-load.php';if(DB_HOST!=='db'||DB_NAME!=='phase2_test'||get_option('taipb_disposable_job')!==TAIPB_DISPOSABLE_JOB)throw new RuntimeException('Wrong development scan DB');echo wp_json_encode(Timberland\\Framework\\IconScan::scan());"
    scan=run(['docker','exec',app,'php','-r',scan_code]);json.loads(scan);scan_file=a.output/'development-icon-scan.json';scan_file.write_text(scan)
-   code,built_out,built_err,outer_hit=build_budget.supervised(['python3',str(plugin/'tests/isolated/build-development.py')],env={**os.environ,'TIMBERLAND_ICON_SCAN':str(scan_file.resolve())});built=built_out+built_err;(a.output/'development-build.log').write_text(built)
+   code,built_out,built_err,outer_hit=build_budget.supervised(['python3',str(plugin/'tests/isolated/build-development.py')],env={**os.environ,'TIMBERLAND_ICON_SCAN':str(scan_file.resolve()),pdesc.ENV:str(a.project_descriptor.resolve())});built=built_out+built_err;(a.output/'development-build.log').write_text(built)
    if code!=0 or outer_hit:raise RuntimeError('Development build failed (exit %s%s)\n'%(code,'; the OUTER budget was hit' if outer_hit else '')+built[-4000:])
   if os.environ.get('PHASE10_GENERATED_CHILD'):
    shutil.copy2(plugin/'tests/isolated/phase10-fixture.php',content/'mu-plugins/phase10-fixture.php')
@@ -307,7 +318,7 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
    import importlib.util
    build_spec=importlib.util.spec_from_file_location('isolated_build',framework/'src/tools/isolated-build.py');build_module=importlib.util.module_from_spec(build_spec);build_spec.loader.exec_module(build_module)
    build_root=child.parents[2]
-   parent_package=child.parent/'timberland-starter/package.json';package_bytes=parent_package.read_bytes();package_stat=parent_package.stat();package=json.loads(package_bytes);package.setdefault('timberland',{})['childTheme']=child.name;parent_package.write_text(json.dumps(package,indent=2)+'\n')
+   parent_package=child.parent/desc.parent/'package.json';package_bytes=parent_package.read_bytes();package_stat=parent_package.stat();package=json.loads(package_bytes);package.setdefault('timberland',{})['childTheme']=child.name;parent_package.write_text(json.dumps(package,indent=2)+'\n')
    # Stage the actual native scan at the supported per-theme scan paths.
    for generated_theme in [parent_package.parent,child]:
     icon_dir=generated_theme/'tests/icons';icon_dir.mkdir(parents=True,exist_ok=True);(icon_dir/'stored-values.json').write_text(scan)
@@ -315,14 +326,14 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
    from installed_build_input import prepared_framework
    framework_cache=(plugin.parent/'framework/node_modules').resolve(strict=True)
    try:
-    with prepared_framework(framework,parent_package.parent,framework_cache,'installed-package'if a.installed_framework else'runtime-projection'if a.runtime_framework else'source-checkout')as(build_framework,input_provenance):
+    with prepared_framework(framework,parent_package.parent,framework_cache,'installed-package'if a.installed_framework else'runtime-projection'if a.runtime_framework else'source-checkout',vendor_path=desc.vendor_path)as(build_framework,input_provenance):
      input_provenance['installed_package_selected']=a.installed_framework is not None
      (a.output/'generated-build-input.json').write_text(json.dumps(input_provenance,indent=2)+'\n')
      build_receipt=build_module.run_build(build_root,build_framework,build_root,['node','-e',generated_driver],environment={'TIMBERLAND_ICON_SCAN':str(scan_file.resolve()),'TIMBERLAND_ACTIVE_STYLESHEET':child.name},dependency_roots=[(parent_package.parent/'node_modules').resolve(strict=True),(child/'node_modules').resolve(strict=True),framework_cache],output=a.output/'generated-build.log',budget_seconds=build_budget.load()['end_to_end_seconds'])
      build_receipt['input_provenance']=input_provenance
    finally:parent_package.write_bytes(package_bytes);os.utime(parent_package,ns=(package_stat.st_atime_ns,package_stat.st_mtime_ns))
    (a.output/'generated-build-isolation.json').write_text(json.dumps(build_receipt,indent=2)+'\n')
-   built_parent=child.parent/'timberland-starter'
+   built_parent=child.parent/desc.parent
    # Generated-child artifacts stay in their own project until its separate smoke phase.
    shutil.copytree(child,content/'themes/phase10-child',dirs_exist_ok=True,ignore=shutil.ignore_patterns('node_modules','.git','.webpack-cache'))
   if not (a.catalogue_only or a.development_project or a.editing or a.handoff):
@@ -333,9 +344,9 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
    log+=run(['docker','exec',collector,'php','-r',sql_probe])
    (a.output/'project-install.log').write_text(log)
   if a.layout_project:
-   source=a.layout_project/'wp-content/themes/natural-rose'
+   source=a.layout_project/'wp-content/themes'/desc.child
    for name in ['page-template-phase-10-acceptance-layout.php', 'src/templates/pages/page-template-phase-10-acceptance-layout.twig', 'page-phase-acceptance-slug.php', 'single-acceptance-book.php', 'archive-acceptance-book.php', 'src/templates/pages/page-phase-acceptance-slug.twig', 'src/templates/pages/single-acceptance-book.twig', 'src/templates/pages/archive-acceptance-book.twig']:
-    target=content/'themes/natural-rose'/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source/name,target)
+    target=content/'themes'/desc.child/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source/name,target)
    shutil.copy2(plugin/'tests/isolated/layout-provenance.php',content/'mu-plugins/phase10-layout.php')
    shutil.copy2(plugin/'tests/isolated/layout-fixture.php',web/'layout-fixture.php')
    (a.output/'layout-native.json').write_text(run(['docker','exec',app,'php','/web/layout-fixture.php']))
@@ -381,13 +392,13 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
  if a.promotion_control:
   protected_fixture=a.promotion_control.parent/'host-fixture.json';shutil.move(web/'browser-fixture.json',protected_fixture);fixture=str(protected_fixture)
  (a.output/'wordpress-assertions.log').write_text(log)
- env={**os.environ,'PHASE2_BROWSER_EXECUTABLE':browser_executable,'CHROME_PATH':browser_executable,'PHASE2_RUNTIME_FRAMEWORK':str(framework)if a.runtime_framework else'','PHASE2_INSTALLED_FRAMEWORK':str(framework)if a.installed_framework else'','PHASE2_RUNTIME_PLUGIN_VENDOR':str(runtime_vendor)if runtime_vendor else'','PHASE9_DB':db,'PHASE9_APP':app,'PHASE9_COLLECTOR':collector,'PHASE9_JOB':job,'PHASE9_CONTROL':str(a.promotion_control.resolve())if a.promotion_control else'','PHASE6_REVIEW':'1'if a.review else '0','PHASE2_BASE':base,'PHASE2_FIXTURE':fixture,'PHASE2_OUTPUT':str(a.output.resolve()),'PHASE2_PROJECT_WEB':str(web), 'PHASE2_PROJECT_REFERENCES':str(references), 'TAIPB_ISOLATED_PROXY':base,'PHASE4_DEVELOPMENT_PROJECT':str(a.development_project.resolve()) if a.development_project else '','PHASE_CHAIN_SCAN':str((a.output/'chain-icon-scan.json').resolve()) if a.handoff_chain else ''}
+ env={**os.environ,'PHASE2_BROWSER_EXECUTABLE':browser_executable,'CHROME_PATH':browser_executable,'PHASE2_RUNTIME_FRAMEWORK':str(framework)if a.runtime_framework else'','PHASE2_INSTALLED_FRAMEWORK':str(framework)if a.installed_framework else'','PHASE2_RUNTIME_PLUGIN_VENDOR':str(runtime_vendor)if runtime_vendor else'','PHASE9_DB':db,'PHASE9_APP':app,'PHASE9_COLLECTOR':collector,'PHASE9_JOB':job,'PHASE9_CONTROL':str(a.promotion_control.resolve())if a.promotion_control else'','PHASE6_REVIEW':'1'if a.review else '0','PHASE2_BASE':base,'PHASE2_FIXTURE':fixture,'PHASE2_OUTPUT':str(a.output.resolve()),'TAIPB_PROJECT_RUNTIME':str(runtime_view)if desc else '','TAIPB_PROJECT_CACHE':str(a.project_cache.resolve())if a.project_cache else '','PHASE2_PROJECT_WEB':str(web), 'PHASE2_PROJECT_REFERENCES':str(references), 'TAIPB_ISOLATED_PROXY':base,'PHASE4_DEVELOPMENT_PROJECT':str(a.development_project.resolve()) if a.development_project else '','PHASE_CHAIN_SCAN':str((a.output/'chain-icon-scan.json').resolve()) if a.handoff_chain else ''}
  browser=run(['node',str(plugin/'tests/isolated'/browser_script)],env=env);(a.output/'browser.log').write_text(browser)
  if a.promotion_control and not os.environ.get('PHASE9_ADAPTER_ONLY'):
   adapter_browser=run(['node',str(plugin/'tests/isolated/promotion-adapters-entry.mjs')],env={**env,'PHASE9_SEEDED':'1'});(a.output/'adapters-browser.log').write_text(adapter_browser);browser+=adapter_browser
  if os.environ.get('PHASE10_GENERATED_CHILD'):
-  shutil.copytree(built_parent/'dist',content/'themes/timberland-starter/dist',dirs_exist_ok=True)
-  runtime_package=content/'themes/timberland-starter/package.json';selected=json.loads(runtime_package.read_text());selected.setdefault('timberland',{})['childTheme']='phase10-child';runtime_package.write_text(json.dumps(selected,indent=2)+'\n')
+  shutil.copytree(built_parent/'dist',content/'themes'/desc.parent/'dist',dirs_exist_ok=True)
+  runtime_package=content/'themes'/desc.parent/'package.json';selected=json.loads(runtime_package.read_text());selected.setdefault('timberland',{})['childTheme']='phase10-child';runtime_package.write_text(json.dumps(selected,indent=2)+'\n')
   scaffold=run(['node',str(plugin/'tests/isolated/phase10-generated-child.mjs')],env=env);(a.output/'generated-child.log').write_text(scaffold)
  logs=run(['docker','exec',app,'sh','-c','if [ -f /tmp/wordpress.log ]; then cat /tmp/wordpress.log; fi']);(a.output/'wordpress-errors.log').write_text(logs)
  import importlib.util

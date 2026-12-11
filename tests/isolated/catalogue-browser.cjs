@@ -1,3 +1,4 @@
+const PJ=require('./project-descriptor.cjs');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process');
 const base=process.env.PHASE2_BASE,web=process.env.PHASE2_PROJECT_WEB,out=process.env.PHASE2_OUTPUT;
 const fixture=JSON.parse(fs.readFileSync(process.env.PHASE2_FIXTURE));const auth=`Basic ${Buffer.from(`${fixture.user}:${fixture.password}`).toString('base64')}`;
@@ -22,14 +23,14 @@ const write=(relative,content)=>{const file=path.join(web,relative);fs.mkdirSync
  write('wp-content/plugins/phase3-active/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig','PLUGIN {{ badge_content }}');
  const created=await api('/phase3-fixture/v1/activate','POST',{});
  rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.includes('/plugins/phase3-active/')&&rendered.html.trim()==='PLUGIN fixture','actual active plugin template wins over framework');
- write('wp-content/themes/timberland-starter/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig','PARENT {{ badge_content }}');
- rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.includes('/themes/timberland-starter/')&&rendered.html.trim()==='PARENT fixture','actual parent template wins over active plugin');
- write('wp-content/themes/natural-rose/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig','CHILD {{ badge_content }}');
- rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.includes('/themes/natural-rose/')&&rendered.html.trim()==='CHILD fixture','actual child template wins over parent');
- write('wp-content/themes/natural-rose/.claude/pattern-index.json',JSON.stringify({patterns:[{template:'src/design-system/patterns/01-atoms/badge/_badge.tpl.twig',guidance:'Child-specific badge contract.'}]}));
- write('wp-content/themes/natural-rose/src/design-system/patterns/01-atoms/phase3-pill/_phase3-pill.tpl.twig',`{#\n * - pill_label [string] - Visible label.\n #}\n{% include '@atoms/badge/_badge.tpl.twig' with {badge_content:pill_label} %}`);
- write('wp-content/themes/natural-rose/src/templates/blocks/phase3-pill/block.json',JSON.stringify({apiVersion:3,name:'acf/phase3-pill',title:'Phase 3 Pill',category:'timberland',supports:{jsx:false,inserter:true},acf:{mode:'preview',renderCallback:'Timberland\\Framework\\Blocks::render'}}));
- write('wp-content/themes/natural-rose/src/templates/blocks/phase3-pill/phase3-pill.twig',`{% include '@atoms/phase3-pill/_phase3-pill.tpl.twig' with {pill_label:'New registered pill'} %}`);
+ write('wp-content/themes/'+PJ.parent+'/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig','PARENT {{ badge_content }}');
+ rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.includes('/themes/'+PJ.parent+'/')&&rendered.html.trim()==='PARENT fixture','actual parent template wins over active plugin');
+ write('wp-content/themes/'+PJ.child+'/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig','CHILD {{ badge_content }}');
+ rendered=await badge();fs.appendFileSync(path.join(out,'render-provenance.jsonl'),JSON.stringify(rendered)+'\n');check(rendered.source.includes('/themes/'+PJ.child+'/')&&rendered.html.trim()==='CHILD fixture','actual child template wins over parent');
+ write('wp-content/themes/'+PJ.child+'/.claude/pattern-index.json',JSON.stringify({patterns:[{template:'src/design-system/patterns/01-atoms/badge/_badge.tpl.twig',guidance:'Child-specific badge contract.'}]}));
+ write('wp-content/themes/'+PJ.child+'/src/design-system/patterns/01-atoms/phase3-pill/_phase3-pill.tpl.twig',`{#\n * - pill_label [string] - Visible label.\n #}\n{% include '@atoms/badge/_badge.tpl.twig' with {badge_content:pill_label} %}`);
+ write('wp-content/themes/'+PJ.child+'/src/templates/blocks/phase3-pill/block.json',JSON.stringify({apiVersion:3,name:'acf/phase3-pill',title:'Phase 3 Pill',category:'timberland',supports:{jsx:false,inserter:true},acf:{mode:'preview',renderCallback:'Timberland\\Framework\\Blocks::render'}}));
+ write('wp-content/themes/'+PJ.child+'/src/templates/blocks/phase3-pill/phase3-pill.twig',`{% include '@atoms/phase3-pill/_phase3-pill.tpl.twig' with {pill_label:'New registered pill'} %}`);
  await api('/taipb/v1/manifest/regenerate','POST',{});
  const fresh=await api('/taipb/v1/project/catalogue-snapshot');
  check(!fresh.editor.blocks['phase3/inactive'],'inactive plugin disk files do not invent registration');
@@ -66,7 +67,7 @@ const write=(relative,content)=>{const file=path.join(web,relative);fs.mkdirSync
   const plan=JSON.parse(fs.readFileSync(output));check(plan.authorization==='none'&&plan.requires_development===(label==='development'),'actual '+label+' matching plan has correct advisory handoff');
  }
  // On-disk source mutation must invalidate a build even when a caller reuses its old snapshot.
- const changed=path.join(web,'wp-content/themes/natural-rose/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig'),bytes=fs.readFileSync(changed);
+ const changed=path.join(web,'wp-content/themes/'+PJ.child+'/src/design-system/patterns/01-atoms/badge/_badge.tpl.twig'),bytes=fs.readFileSync(changed);
  try{fs.appendFileSync(changed,' changed');const control=spawnSync(process.execPath,final.args,{encoding:'utf8'});check(control.status!==0&&control.stderr.includes('Source changed'),'changed source refuses stale snapshot');}finally{fs.writeFileSync(changed,bytes);}
  fs.writeFileSync(path.join(out,'catalogue-acceptance.json'),JSON.stringify({ok:true,assertions,real_site_changes:false,paid_model_calls:0},null,2));
  console.log('PASS: '+assertions+' actual project catalogue and matching assertions');
