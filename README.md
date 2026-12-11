@@ -11,6 +11,12 @@ For isolated typed configuration and selected-block/section editing, see [config
 
 For actual browser/reference comparisons and target-bound feedback, see [rendered design review](docs/RENDERED-REVIEW.md). Plan/tree fidelity remains separate.
 
+## Testing and operator documentation
+
+For test entrypoints, mutation controls and open checks, see [plugin testing and operator entrypoints](docs/OPERATOR-TESTING.md). The shared operator procedures (readiness stages, frozen pilot matrix, backup and recovery, transition and rollback) live in the framework's operator manual, which that page links.
+
+Documentation map: [generation and verification](docs/GENERATION-VERIFICATION.md) | [project catalogue](docs/PROJECT-CATALOGUE.md) | [design development](docs/DESIGN-DEVELOPMENT.md) | [configuration and editing](docs/CONFIGURATION-EDITING.md) | [rendered review](docs/RENDERED-REVIEW.md) | [manual handoff](docs/manual-development-handoff.md) | [trusted build records](docs/handoff-trusted-build.md) | [isolated verification tools](docs/isolated-verification.md) | [testing and operator entrypoints](docs/OPERATOR-TESTING.md)
+
 ## Design and native assembly skills
 
 Discover `design-to-site` and `page-assembly` through this plugin's `.agents/skills` or `.claude/skills` entrypoints. Select the theme from trusted project identity and resolve its framework through Composer installed metadata. The shared framework guide `docs/guides/agent-execution.md` covers scoped development and execution limits. Plugin discovery does not grant writes or enable real-site operations.

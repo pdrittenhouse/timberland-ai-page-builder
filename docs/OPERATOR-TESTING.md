@@ -1,0 +1,79 @@
+# Plugin testing and operator entrypoints
+
+Plugin-specific test instructions. The long, shared procedures (readiness stages, environment setup, the complete check matrix, the frozen pilot matrix, backup and recovery, provisioning, transition and rollback, acceptance) are maintained once, in the framework's operator manual, and are not copied here:
+
+- [Operator testing and controlled-rollout manual](https://pdrittenhouse.github.io/timberland/operations)
+- [Readiness stages](https://pdrittenhouse.github.io/timberland/operations/readiness-stages)
+- [Test environment setup](https://pdrittenhouse.github.io/timberland/operations/test-environment-setup)
+- [Automated check matrix](https://pdrittenhouse.github.io/timberland/operations/check-matrix)
+- [Frozen pilot matrix](https://pdrittenhouse.github.io/timberland/operations/frozen-pilot-matrix)
+- [Backup and recovery](https://pdrittenhouse.github.io/timberland/operations/backup-and-recovery)
+- [Pilot provisioning and authorization](https://pdrittenhouse.github.io/timberland/operations/pilot-provisioning)
+- [Controlled transition and rollback](https://pdrittenhouse.github.io/timberland/operations/controlled-transition-and-rollback)
+- [Human acceptance and known checks](https://pdrittenhouse.github.io/timberland/operations/human-acceptance)
+
+This plugin has no documentation site of its own; the pages above are served by the framework's. Nothing on this page authorizes a pilot, a release or a change to any real site. Passing these tests proves only what each entry below says.
+
+## Unit and static checks (fast)
+
+Prerequisites: PHP 8.1 or newer, Composer, and the Node range required by the framework. Use independent clones; never run against a live site.
+
+```sh
+composer install
+TAIPB_TEST_FRAMEWORK_ROOT="$FRAMEWORK_CLONE" composer test    # PHPUnit unit suite
+npm ci --include=dev
+npm run test:handoff                                          # node --test tests/js/*.test.mjs
+npm run build                                                 # run twice; hashes must match and build/ must not change
+```
+
+- `TAIPB_TEST_FRAMEWORK_ROOT` points the tests at a framework clone (the directory containing `src/`). If unset, the bootstrap searches for a vendored framework next to a theme and stops with an error if it finds none. The unit suite is pure logic and never loads WordPress.
+- The PHPUnit configuration fails on warnings, notices, deprecations and risky tests.
+- `composer analyse` (PHPStan, level 5, with a ratchet baseline) and `composer sniff` (PHPCS) exist, but **their results are unverified**: no passing run is recorded for this plugin, and the PHPStan configuration scans a framework path relative to a theme directory of a fixed name. Do not report them as passing until someone runs them in a prepared layout and records the result.
+
+## Redaction and manual handoff controls
+
+- The shared corpus `tests/fixtures/handoff-redaction-corpus.json` is read by both `tests/js/handoff-redaction-corpus.test.mjs` and `tests/unit/HandoffRedactionCorpusTest.php`; they must produce the same exact outputs, leave no secret, and be idempotent.
+- Redaction is best-effort pattern matching, not secret detection. Never put real secrets into a handoff.
+- Export tests: `tests/unit/HandoffExportTest.php` and the `tests/js/handoff-*.test.mjs` files. Browser coverage: the `--handoff` mode below.
+
+## Isolated end-to-end runner (Docker and browser)
+
+`tests/isolated/run.py` is the single integration runner. It always needs `--core-cache` (a verified clean WordPress core copy) and `--output` (an empty directory outside every repository). Docker with the locally cached pinned images and a local Chrome or Chromium (`PHASE2_BROWSER_EXECUTABLE` or `CHROME_PATH`) are required; nothing is pulled or downloaded. Every mode uses synthetic data, scripted model responses and no paid calls.
+
+| Mode flags | What it covers |
+|---|---|
+| (none) | Synthetic core with the REST and template pipeline |
+| `--project-cache` | Copied project code with synthetic data, signed read-only collector, project smoke test |
+| `--project-cache --catalogue-only` | Effective-project catalogue |
+| `--development-project` | Design intake and development |
+| `--editing` | Scoped configuration and content editing, including human-lock refusals |
+| `--review` | Rendered design review |
+| `--performance` | Sequential Lighthouse runs; the result is deliberately "not accepted" |
+| `--promotion-control` | Synthetic controlled promotion with a host public key |
+| `--handoff`, `--handoff-chain` | Manual handoff editor in the real block editor; trusted producer-to-application chain |
+| `--build-development`, `--layout-project`, `--webp`, `--image-editor` | Build, generated layout, WebP and image-editor fixtures |
+
+Mode prerequisites and exclusions (some modes cannot be combined) are enforced by the script's argument checks. Each mode requires marker files in its workspace root and a workspace under the system temporary directory; prepare it with `prepare-project.py` and `prepare-development.py`, which copy only code (never `wp-config.php`, dumps, uploads, `.env` files or credentials). Output goes to the directory you give; scratch directories and the run's containers are removed afterwards.
+
+**Implementation gap:** the runner and its helpers hard-code a particular site-owned child theme directory and a starter theme directory name. They are not yet generic, and no maintained entrypoint runs every mode in sequence for a frozen matrix.
+
+Disk needs, the public image tags behind the pinned digests and the portability of pixel baselines between macOS and Linux are not documented. Measure and record them for your environment.
+
+## Negative and mutation controls
+
+Break the guard in a disposable copy and confirm the intended test fails, with the production source unchanged:
+
+- `tests/isolated/guard-mutations.py --out DIR` (copies the plugin; needs `TAIPB_TEST_FRAMEWORK_ROOT`)
+- `mutations.py`, `mutations-integration.py`, `catalogue-mutations.py`, `development-mutations.py`, `editing-mutations.py` (each requires its marker file in a private temporary workspace)
+- Docker controls: `docker_build_timeout_control.py`; unit controls: `test_build_output_policy.py`, `test_cleanup_preserves_unowned.py`, `test_installed_build_input.py`; package controls: `package-parity-check.py`, `skill-entrypoints-check.py`.
+
+A run that stops before any assertion is blocked, not a result.
+
+## Open checks
+
+- The `acf/button` and `acf/table` `templateLock` question: see [Human acceptance and known checks](https://pdrittenhouse.github.io/timberland/operations/human-acceptance#outstanding-check-developer-declared-innerblocks-templatelock). The scoped editor enforces only locks saved in a block's comment attributes.
+- Plugin PHPStan and PHPCS status: unverified, as above.
+
+## Related plugin documents
+
+[Generation and verification contracts](GENERATION-VERIFICATION.md), [Isolated verification tools](isolated-verification.md), [Manual development handoff](manual-development-handoff.md), [Trusted build records](handoff-trusted-build.md), [Configuration and editing](CONFIGURATION-EDITING.md), [Project catalogue](PROJECT-CATALOGUE.md), [Design development](DESIGN-DEVELOPMENT.md), [Rendered review](RENDERED-REVIEW.md).
