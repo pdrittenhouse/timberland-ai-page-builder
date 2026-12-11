@@ -24,3 +24,17 @@ Discover `design-to-site` and `page-assembly` through this plugin's `.agents/ski
 ## Manual design-help requests
 
 Editors can prepare a self-contained copy/download request for a developer without a running agent or an additional model call. See [manual development handoff](docs/manual-development-handoff.md) for usage, context/privacy limits and tests. This does not launch a worker or change the original site.
+
+## Documentation site (local)
+
+The `docs/` folder is also the content of a local Docusaurus site in `site/`, with its own `package.json` and lockfile (the plugin's root `package.json` and editor build are unaffected). It is built and browsed on your machine; there is no publishing workflow for it.
+
+```sh
+cd site
+npm ci
+npm run docs:start   # local development server
+npm run docs:build   # static build into site/build; broken links and anchors fail the build
+npm run docs:check   # same build into site/build-check, for verification only
+```
+
+Shared operator procedures live in the framework's operator manual (`docs/operations/` in the framework repository). The plugin pages reference them by source path; any hosted address is published from the framework's main branch when its docs workflow runs and may not be live.

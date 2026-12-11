@@ -2,17 +2,19 @@
 
 Plugin-specific test instructions. The long, shared procedures (readiness stages, environment setup, the complete check matrix, the frozen pilot matrix, backup and recovery, provisioning, transition and rollback, acceptance) are maintained once, in the framework's operator manual, and are not copied here:
 
-- [Operator testing and controlled-rollout manual](https://pdrittenhouse.github.io/timberland/operations)
-- [Readiness stages](https://pdrittenhouse.github.io/timberland/operations/readiness-stages)
-- [Test environment setup](https://pdrittenhouse.github.io/timberland/operations/test-environment-setup)
-- [Automated check matrix](https://pdrittenhouse.github.io/timberland/operations/check-matrix)
-- [Frozen pilot matrix](https://pdrittenhouse.github.io/timberland/operations/frozen-pilot-matrix)
-- [Backup and recovery](https://pdrittenhouse.github.io/timberland/operations/backup-and-recovery)
-- [Pilot provisioning and authorization](https://pdrittenhouse.github.io/timberland/operations/pilot-provisioning)
-- [Controlled transition and rollback](https://pdrittenhouse.github.io/timberland/operations/controlled-transition-and-rollback)
-- [Human acceptance and known checks](https://pdrittenhouse.github.io/timberland/operations/human-acceptance)
+Each procedure is identified by its source path in the framework repository. A hosted copy, when available, is published from the framework's main branch when its docs workflow runs; that address may not be live.
 
-This plugin has no documentation site of its own; the pages above are served by the framework's. Nothing on this page authorizes a pilot, a release or a change to any real site. Passing these tests proves only what each entry below says.
+- Operator testing and controlled-rollout manual: framework `docs/operations/index.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations>)
+- Readiness stages: framework `docs/operations/readiness-stages.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/readiness-stages>)
+- Test environment setup: framework `docs/operations/test-environment-setup.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/test-environment-setup>)
+- Automated check matrix: framework `docs/operations/check-matrix.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/check-matrix>)
+- Frozen pilot matrix: framework `docs/operations/frozen-pilot-matrix.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/frozen-pilot-matrix>)
+- Backup and recovery: framework `docs/operations/backup-and-recovery.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/backup-and-recovery>)
+- Pilot provisioning and authorization: framework `docs/operations/pilot-provisioning.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/pilot-provisioning>)
+- Controlled transition and rollback: framework `docs/operations/controlled-transition-and-rollback.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/controlled-transition-and-rollback>)
+- Human acceptance and known checks: framework `docs/operations/human-acceptance.md` (hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/human-acceptance>)
+
+The plugin's own documentation is built locally from its `site/` folder (see the plugin `README.md`); it has no publishing workflow. Nothing on this page authorizes a pilot, a release or a change to any real site. Passing these tests proves only what each entry below says.
 
 ## Unit and static checks (fast)
 
@@ -71,7 +73,7 @@ A run that stops before any assertion is blocked, not a result.
 
 ## Open checks
 
-- The `acf/button` and `acf/table` `templateLock` question: see [Human acceptance and known checks](https://pdrittenhouse.github.io/timberland/operations/human-acceptance#outstanding-check-developer-declared-innerblocks-templatelock). The scoped editor enforces only locks saved in a block's comment attributes.
+- The `acf/button` and `acf/table` `templateLock` question: see "Human acceptance and known checks" (framework `docs/operations/human-acceptance.md`, section "Outstanding check: developer-declared InnerBlocks templateLock"; hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/human-acceptance#outstanding-check-developer-declared-innerblocks-templatelock>). The scoped editor enforces only locks saved in a block's comment attributes.
 - Plugin PHPStan and PHPCS status: unverified, as above.
 
 ## Related plugin documents
