@@ -7,6 +7,10 @@ namespace TimberlandAIPageBuilder;
 final class ScopedContent
 {
     public const ID = 'taipbId';
+    /** Exception code of every refusal caused by a human lock. No override exists; a human removes the lock in the editor. */
+    public const LOCK_REFUSED = 4101;
+    /** templateLock values that forbid inserting and removing children. */
+    private const INSERT_LOCKS = ['all', 'insert', 'contentOnly'];
 
     public static function hash(array $value): string { return hash('sha256', serialize($value)); }
 
@@ -43,7 +47,7 @@ final class ScopedContent
         $op=$operation['op']??'';
         if(!in_array($op,['identify','replace','update','append','insert-before','insert-after','replace-page','append-page'],true))throw new \RuntimeException('Unsupported content operation.');
         $index=self::index($blocks);
-        if($op==='replace-page')return $replacement;
+        if($op==='replace-page'){self::assertNoRemoveLocks($blocks,'The page contains a block locked against removal; replacing the page would remove it.');return $replacement;}
         if($op==='append-page')return array_merge($blocks,$replacement);
         $path=null;
         foreach($index as $row) {
@@ -53,6 +57,7 @@ final class ScopedContent
             }
         }
         if($path===null)throw new \RuntimeException('Missing durable target in this post. Legacy blocks require explicit adoption.');
+        self::assertLocksAllow($blocks,$path,$op);
         $mutate=static function(array &$nodes,array $at)use(&$mutate,$op,$replacement):void {
             $i=array_shift($at);
             if($at){
@@ -96,6 +101,65 @@ final class ScopedContent
         $mutate($blocks,$path);self::index($blocks);return $blocks;
     }
 
+
+    // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- lockRefusal() takes only fixed internal reason strings and escapes them itself.
+    private static function lockRefusal(string $why): \RuntimeException
+    {
+        return new \RuntimeException('Human block lock: '.esc_html($why),self::LOCK_REFUSED);
+    }
+
+    /** The templateLock a block's children are under: its own setting, else the nearest ancestor's. */
+    private static function childLock(array $block,mixed $inherited): mixed
+    {
+        $own=$block['attrs']['templateLock']??null;
+        return $own!==null?$own:$inherited;
+    }
+
+    private static function locksInserts(mixed $lock): bool
+    {
+        return is_string($lock)&&in_array($lock,self::INSERT_LOCKS,true);
+    }
+
+    /** Explicit lock.remove, else removal is forbidden by the inherited templateLock. */
+    private static function removeLocked(array $block,mixed $inherited): bool
+    {
+        $lock=$block['attrs']['lock']??null;
+        if(is_array($lock)&&array_key_exists('remove',$lock))return $lock['remove']===true;
+        return self::locksInserts($inherited);
+    }
+
+    /** Any block in the subtrees that a destructive operation would drop together with its wrapper. */
+    private static function assertNoRemoveLocks(array $nodes,string $why): void
+    {
+        foreach($nodes as $node){
+            $lock=$node['attrs']['lock']??null;
+            if(is_array($lock)&&($lock['remove']??false)===true)throw self::lockRefusal($why);
+            self::assertNoRemoveLocks($node['innerBlocks']??[],$why);
+        }
+    }
+
+    /** Runs before any mutation: a locked structure is refused, never rewritten. */
+    private static function assertLocksAllow(array $blocks,array $path,string $op): void
+    {
+        if($op==='identify'||$op==='update')return;
+        $inherited=null;$nodes=$blocks;$parentLock=null;$target=null;
+        foreach($path as $depth=>$i){
+            $target=$nodes[$i];$parentLock=$inherited;
+            if($depth<count($path)-1){$inherited=self::childLock($target,$inherited);$nodes=$target['innerBlocks']??[];}
+        }
+        $ownLock=self::childLock($target,$parentLock);
+        if($op==='append'){
+            if(self::locksInserts($ownLock))throw self::lockRefusal('the target block has a template lock that forbids inserting blocks.');
+            return;
+        }
+        if(self::locksInserts($parentLock))throw self::lockRefusal('the containing block has a template lock that forbids inserting or removing blocks.');
+        if($op==='replace'){
+            if(self::removeLocked($target,$parentLock))throw self::lockRefusal('the selected block is locked against removal.');
+            self::assertNoRemoveLocks($target['innerBlocks']??[],'the replaced subtree contains a block locked against removal.');
+        }
+    }
+
+    // phpcs:enable WordPress.Security.EscapeOutput.ExceptionNotEscaped
 
     /** Patch only the selected byte span. WordPress's own tokenizer supplies offsets. */
     public static function editMarkup(string $markup,array $operation,array $replacement=[]): string
