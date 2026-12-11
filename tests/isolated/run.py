@@ -21,6 +21,7 @@ parser.add_argument('--layout-project',type=pathlib.Path,help='Private generated
 parser.add_argument('--image-editor',action='store_true',help='Image-capable controlled-promotion fixture with host-owned runtime pins')
 parser.add_argument('--webp',action='store_true',help='Real GD/WebP acceptance in the fixed disposable image')
 parser.add_argument('--editing',action='store_true')
+parser.add_argument('--template-lock',action='store_true',help='Developer-declared InnerBlocks lock control against the real acf/button and acf/table (needs --project-cache)')
 parser.add_argument('--review',action='store_true')
 parser.add_argument('--performance',action='store_true')
 parser.add_argument('--promotion-control',type=pathlib.Path)
@@ -44,6 +45,8 @@ framework=(a.installed_framework or a.runtime_framework).resolve()if(a.installed
 if a.runtime_framework and(not framework.is_relative_to(pathlib.Path(__file__).resolve().parents[3])or framework.is_symlink()or not(framework/'composer.json').is_file()):raise SystemExit('Private physical runtime projection required')
 if a.installed_framework and(not (framework/'composer.json').is_file()or not (framework/'docs/agent-skills/design-to-site/SKILL.md').is_file()or not framework.is_relative_to(pathlib.Path(__file__).resolve().parents[3])):raise SystemExit('Private installed package required')
 if bool(a.runtime_parent_theme)!=bool(a.runtime_child_theme) or((a.runtime_parent_theme or a.runtime_child_theme)and not a.promotion_control):raise SystemExit('Reviewed theme projections are a pair and belong to the controlled-promotion run')
+if a.template_lock and(not a.project_cache or a.editing or a.review or a.performance or a.promotion_control or a.handoff or a.handoff_chain or a.webp or a.layout_project or a.catalogue_only or a.development_project or a.build_development):raise SystemExit('The template-lock control runs alone and needs the private project cache')
+if a.template_lock and not any((pathlib.Path(__file__).resolve().parents[3]/n).is_file()for n in ['.phase5-isolated','.phase6-isolated','.phase9-isolated']):raise SystemExit('Template-lock control requires a marked private workspace')
 if a.review or a.promotion_control:a.editing=True
 if a.performance and (not a.project_cache or not a.development_project):raise SystemExit('Performance acceptance requires private project/build caches')
 if (a.catalogue_only or a.development_project or a.editing) and not a.project_cache:raise SystemExit("Catalogue acceptance requires the private project cache")
@@ -354,6 +357,9 @@ echo json_encode(['headers'=>$http_response_header??[],'body'=>base64_encode($bo
     scan=run(['docker','exec',app,'php','-r',scan_code]);json.loads(scan);(a.output/'chain-icon-scan.json').write_text(scan)
     shutil.copy2(plugin/'tests/isolated/handoff-chain-fixture.php',web/'wp-content/mu-plugins/handoff-chain-fixture.php')
     browser_script='handoff-chain.cjs'
+  if a.template_lock:
+   shutil.copy2(plugin/'tests/isolated/template-lock-fixture.php',web/'wp-content/mu-plugins/template-lock-fixture.php')
+   browser_script='template-lock-entry.cjs'
   if a.editing:
    shutil.copy2(plugin/'tests/isolated/editing-fixture.php',web/'wp-content/mu-plugins/editing-fixture.php')
    browser_script='review-entry.cjs'if a.review else'editing-browser.cjs'

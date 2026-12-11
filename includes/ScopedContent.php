@@ -57,7 +57,7 @@ final class ScopedContent
             }
         }
         if($path===null)throw new \RuntimeException('Missing durable target in this post. Legacy blocks require explicit adoption.');
-        self::assertLocksAllow($blocks,$path,$op);
+        self::assertLocksAllow($blocks,$path,$op,$replacement);
         $mutate=static function(array &$nodes,array $at)use(&$mutate,$op,$replacement):void {
             $i=array_shift($at);
             if($at){
@@ -108,9 +108,33 @@ final class ScopedContent
         return new \RuntimeException('Human block lock: '.esc_html($why),self::LOCK_REFUSED);
     }
 
-    /** The templateLock a block's children are under: its own setting, else the nearest ancestor's. */
+    /** @var (callable(string):mixed)|null Test seam: resolves a block type's declared InnerBlocks lock without WordPress. */
+    private static $declaredLockResolver=null;
+
+    public static function useDeclaredLockResolver(?callable $resolver): void { self::$declaredLockResolver=$resolver; }
+
+    /**
+     * The InnerBlocks lock a block TYPE declares in its canonical machine-readable definition
+     * (block.json supports.timberlandInnerBlocks.templateLock, read from the registered block type).
+     * Only a value that forbids inserting/removing counts. Saved block markup can never loosen it.
+     */
+    public static function declaredLock(?string $blockName): ?string
+    {
+        if(!is_string($blockName)||$blockName==='')return null;
+        if(self::$declaredLockResolver!==null)$value=(self::$declaredLockResolver)($blockName);
+        elseif(class_exists('\\WP_Block_Type_Registry')){
+            $registry=\WP_Block_Type_Registry::get_instance();
+            $type=method_exists($registry,'get_registered')?$registry->get_registered($blockName):null;
+            $supports=is_object($type)?($type->supports??null):null;$value=is_array($supports)?($supports['timberlandInnerBlocks']['templateLock']??null):null;
+        } else $value=null;
+        return is_string($value)&&in_array($value,self::INSERT_LOCKS,true)?$value:null;
+    }
+
+    /** The templateLock a block's children are under: the type's declared lock, else its own saved setting, else the nearest ancestor's. */
     private static function childLock(array $block,mixed $inherited): mixed
     {
+        $declared=self::declaredLock($block['blockName']??null);
+        if($declared!==null)return $declared;
         $own=$block['attrs']['templateLock']??null;
         return $own!==null?$own:$inherited;
     }
@@ -139,7 +163,7 @@ final class ScopedContent
     }
 
     /** Runs before any mutation: a locked structure is refused, never rewritten. */
-    private static function assertLocksAllow(array $blocks,array $path,string $op): void
+    private static function assertLocksAllow(array $blocks,array $path,string $op,array $replacement=[]): void
     {
         if($op==='identify'||$op==='update')return;
         $inherited=null;$nodes=$blocks;$parentLock=null;$target=null;
@@ -156,6 +180,10 @@ final class ScopedContent
         if($op==='replace'){
             if(self::removeLocked($target,$parentLock))throw self::lockRefusal('the selected block is locked against removal.');
             self::assertNoRemoveLocks($target['innerBlocks']??[],'the replaced subtree contains a block locked against removal.');
+            if(self::declaredLock($target['blockName']??null)!==null&&count($replacement)===1&&($replacement[0]['blockName']??null)===($target['blockName']??null)){
+                $names=static fn(array $nodes):array=>array_values(array_map(static fn($n)=>$n['blockName'],array_filter($nodes,static fn($n)=>!empty($n['blockName']))));
+                if($names($target['innerBlocks']??[])!==$names($replacement[0]['innerBlocks']??[]))throw self::lockRefusal('the block type declares a template lock, so its child blocks cannot be added, removed or reordered.');
+            }
         }
     }
 
