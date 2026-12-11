@@ -30,7 +30,7 @@ npm run build                                                 # run twice; hashe
 
 - `TAIPB_TEST_FRAMEWORK_ROOT` points the tests at a framework clone (the directory containing `src/`). If unset, the bootstrap searches for a vendored framework next to a theme and stops with an error if it finds none. The unit suite is pure logic and never loads WordPress.
 - The PHPUnit configuration fails on warnings, notices, deprecations and risky tests.
-- `composer analyse` (PHPStan, level 5, with a ratchet baseline) and `composer sniff` (PHPCS) exist, but **their results are unverified**: no passing run is recorded for this plugin, and the PHPStan configuration scans a framework path relative to a theme directory of a fixed name. Do not report them as passing until someone runs them in a prepared layout and records the result.
+- `TAIPB_TEST_FRAMEWORK_ROOT=<framework> composer analyse` (PHPStan, level 5, with a ratchet baseline) and `composer sniff` (PHPCS) run from a plain clone once Composer dependencies are installed. At the tested commit they are **not clean**: 19 PHPStan errors and 32 PHPCS errors plus 49 warnings, identical at the preceding commit and not baselined. Report the counts, not a pass.
 
 ## Redaction and manual handoff controls
 
@@ -49,6 +49,7 @@ npm run build                                                 # run twice; hashe
 | `--project-cache --catalogue-only` | Effective-project catalogue |
 | `--development-project` | Design intake and development |
 | `--editing` | Scoped configuration and content editing, including human-lock refusals |
+| `--template-lock` | Developer-declared InnerBlocks locks on the real `acf/button` and `acf/table` through the scoped-edit route; needs the private project cache and a marked private workspace; runs alone |
 | `--review` | Rendered design review |
 | `--performance` | Sequential Lighthouse runs; the result is deliberately "not accepted" |
 | `--promotion-control` | Synthetic controlled promotion with a host public key |
@@ -73,8 +74,8 @@ A run that stops before any assertion is blocked, not a result.
 
 ## Open checks
 
-- The `acf/button` and `acf/table` `templateLock` question: see "Human acceptance and known checks" (framework `docs/operations/human-acceptance.md`, section "Outstanding check: developer-declared InnerBlocks templateLock"; hosted, may not be live: <https://pdrittenhouse.github.io/timberland/operations/human-acceptance#outstanding-check-developer-declared-innerblocks-templatelock>). The scoped editor enforces only locks saved in a block's comment attributes.
-- Plugin PHPStan and PHPCS status: unverified, as above.
+- The `acf/button` and `acf/table` declared InnerBlocks lock is enforced and verified in a disposable run (`tests/isolated/run.py --template-lock`); a person still has to confirm the editor behaviour. See framework `docs/operations/human-acceptance.md`, section "Developer-declared InnerBlocks locks".
+- Plugin PHPStan and PHPCS are not clean: 19 PHPStan errors and 32 PHPCS errors plus 49 warnings, identical at the preceding commit and not baselined (framework selected with `TAIPB_TEST_FRAMEWORK_ROOT`).
 
 ## Related plugin documents
 
