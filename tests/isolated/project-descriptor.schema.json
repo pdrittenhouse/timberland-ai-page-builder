@@ -52,6 +52,11 @@
       "required": ["project_cache", "development_project", "evidence"],
       "properties": {"project_cache": {"$ref": "#/$defs/relative_path"}, "development_project": {"$ref": "#/$defs/relative_path"}, "evidence": {"$ref": "#/$defs/relative_path"}}
     },
+    "inventory_roles": {
+      "type": "object", "additionalProperties": false,
+      "description": "Optional locations of the reviewed material the full-matrix source inventory binds. Defaults: runtime/parent-vendor, runtime/parent-vendor-installed, reviewed-inputs.",
+      "properties": {"parent_vendor": {"$ref": "#/$defs/relative_path"}, "parent_vendor_installed": {"$ref": "#/$defs/relative_path"}, "reviewed_inputs": {"$ref": "#/$defs/relative_path"}}
+    },
     "visual_config": {"$ref": "#/$defs/relative_path", "default": "tests/visual.config.js", "description": "Relative to the child theme."}
   },
   "$defs": {

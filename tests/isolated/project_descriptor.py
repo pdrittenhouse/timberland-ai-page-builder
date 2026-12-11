@@ -21,8 +21,15 @@ ROOT_KEYS = ('framework', 'plugin', 'parent', 'child')
 OPTIONAL_ROOT_KEYS = ('spare',)  # the second child theme repository, when the project has one
 PROJECTION_KEYS = ('framework', 'plugin_vendor', 'parent_theme', 'child_theme', 'parent_theme_installed')
 OUTPUT_KEYS = ('project_cache', 'development_project', 'evidence')
+# Reviewed material the full-matrix source inventory binds besides the five repositories and the five projections: the parent theme's production vendor tree in both framework layouts and the
+# directory of reviewed-identity inputs (build receipts and reviewed specs). Optional; the defaults are used when absent. The packet role names stay the stable identifiers below.
+INVENTORY_ROLE_KEYS = ('parent_vendor', 'parent_vendor_installed', 'reviewed_inputs')
+INVENTORY_ROLE_DEFAULTS = {'parent_vendor': 'runtime/parent-vendor', 'parent_vendor_installed': 'runtime/parent-vendor-installed', 'reviewed_inputs': 'reviewed-inputs'}
+# packet role name (stable identifier recorded in every inventory) for each descriptor location
+PACKET_ROLE_NAMES = {'framework': 'runtime/framework', 'plugin_vendor': 'runtime/plugin/vendor', 'parent_theme': 'runtime/parent-theme', 'child_theme': 'runtime/child-theme',
+                     'parent_theme_installed': 'runtime/parent-theme-installed', 'parent_vendor': 'runtime/parent', 'parent_vendor_installed': 'runtime/parent-installed', 'reviewed_inputs': 'work/C/final'}
 ENV = 'TAIPB_PROJECT_DESCRIPTOR'
-TOP_KEYS = ('descriptor_version', 'project', 'roots', 'themes', 'plugins', 'image_block_plugin', 'framework_install', 'projections', 'outputs', 'visual_config')
+TOP_KEYS = ('descriptor_version', 'project', 'roots', 'themes', 'plugins', 'image_block_plugin', 'framework_install', 'projections', 'outputs', 'inventory_roles', 'visual_config')
 PROTECTED_HOME_PARTS = ('Local Sites', 'Documents', 'Desktop', 'Library', 'Downloads')
 
 
@@ -118,8 +125,11 @@ def validate(raw, workspace, verify_sources=True):
     _need(isinstance(outputs, dict) and set(outputs) == set(OUTPUT_KEYS), 'missing-input', 'outputs must name exactly %s' % (OUTPUT_KEYS,))
     visual = raw.get('visual_config', 'tests/visual.config.js')
     _relative(visual, 'visual_config')
-    resolved = {'roots': {}, 'projections': {}, 'outputs': {}}
-    for group, source in (('roots', roots), ('projections', projections), ('outputs', outputs)):
+    declared_roles = raw.get('inventory_roles', {})
+    _need(isinstance(declared_roles, dict) and set(declared_roles) <= set(INVENTORY_ROLE_KEYS), 'malformed', 'inventory_roles may only name %s' % (INVENTORY_ROLE_KEYS,))
+    inventory_roles = dict(INVENTORY_ROLE_DEFAULTS, **declared_roles)
+    resolved = {'roots': {}, 'projections': {}, 'outputs': {}, 'inventory_roles': {}}
+    for group, source in (('roots', roots), ('projections', projections), ('outputs', outputs), ('inventory_roles', inventory_roles)):
         for key, rel in source.items():
             code = 'path-escape' if group == 'roots' else 'forbidden-destination'
             _relative(rel, group + '.' + key, code)
@@ -149,6 +159,15 @@ class Descriptor:
         self.layouts = list(raw['framework_install'].get('layouts', [self.layout]))
         self.visual_config = raw.get('visual_config', 'tests/visual.config.js')
         self.roots, self.projections, self.outputs = resolved['roots'], resolved['projections'], resolved['outputs']
+        self.inventory_roles = resolved['inventory_roles']
+
+    def role_paths(self):
+        """{packet role name: workspace-relative POSIX path} for the eight non-repository roles of the full-matrix source inventory."""
+        found = {}
+        for key, name in PACKET_ROLE_NAMES.items():
+            location = self.projections[key] if key in self.projections else self.inventory_roles[key]
+            found[name] = location.relative_to(self.workspace).as_posix()
+        return found
 
     def verify_sources(self):
         """The declared parent/child source roots must really be those themes, and the child's Template header must name the parent."""

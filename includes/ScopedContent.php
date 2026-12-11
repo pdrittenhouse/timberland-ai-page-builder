@@ -162,6 +162,43 @@ final class ScopedContent
         }
     }
 
+    /** Child blocks that count structurally (whitespace freeform nodes carry no block name). */
+    private static function structuralChildren(array $block): array
+    {
+        return array_values(array_filter($block['innerBlocks']??[],static fn($n)=>!empty($n['blockName'])));
+    }
+
+    /**
+     * A same-type replacement may change content and attributes anywhere, but it must not add, remove or (where the lock forbids moving) reorder children of ANY container
+     * whose lock applies, at every depth of the replaced subtree. The OLD tree decides which lock applies: a declared type lock first (a saved attribute cannot loosen it),
+     * else the container's own saved templateLock (false unlocks it and its descendants), else the inherited one. The replaced block's own SAVED lock is not applied here
+     * (a replace of that block is governed by its parent, as before); a nested saved lock is.
+     * 'all' and 'contentOnly' forbid insertion, removal and reordering; 'insert' forbids insertion and removal but allows moving.
+     */
+    private static function assertReplacementStructure(array $old,array $new,mixed $inherited,bool $isTarget): void
+    {
+        $declared=self::declaredLock($old['blockName']??null);
+        $own=$old['attrs']['templateLock']??null;
+        $lock=$declared!==null?$declared:($isTarget?$inherited:($own!==null?$own:$inherited));
+        $oldKids=self::structuralChildren($old);$newKids=self::structuralChildren($new);
+        $names=static fn(array $nodes):array=>array_map(static fn($n)=>$n['blockName'],$nodes);
+        if(self::locksInserts($lock)){
+            $a=$names($oldKids);$b=$names($newKids);
+            if($lock==='insert'){sort($a);sort($b);}
+            if($a!==$b)throw self::lockRefusal(sprintf('the container %s is under the %s template lock (%s), so its child blocks cannot be added, removed%s.',(string)($old['blockName']??''),(string)$lock,$declared!==null?'declared by the block type':'saved on the block',$lock==='insert'?'':' or reordered'));
+        }
+        // pair children: by index while the order is fixed or the container is free, by k-th occurrence of the name when moving is allowed
+        $seen=[];$pool=[];
+        foreach($newKids as $k=>$n)$pool[$n['blockName']][]=$k;
+        foreach($oldKids as $k=>$child){
+            $name=$child['blockName'];
+            if($lock==='insert'){$seen[$name]=($seen[$name]??-1)+1;$match=$pool[$name][$seen[$name]]??null;}
+            else $match=(isset($newKids[$k])&&$newKids[$k]['blockName']===$name)?$k:null;
+            if($match===null)continue;
+            self::assertReplacementStructure($child,$newKids[$match],$lock,false);
+        }
+    }
+
     /** Runs before any mutation: a locked structure is refused, never rewritten. */
     private static function assertLocksAllow(array $blocks,array $path,string $op,array $replacement=[]): void
     {
@@ -180,10 +217,7 @@ final class ScopedContent
         if($op==='replace'){
             if(self::removeLocked($target,$parentLock))throw self::lockRefusal('the selected block is locked against removal.');
             self::assertNoRemoveLocks($target['innerBlocks']??[],'the replaced subtree contains a block locked against removal.');
-            if(self::declaredLock($target['blockName']??null)!==null&&count($replacement)===1&&($replacement[0]['blockName']??null)===($target['blockName']??null)){
-                $names=static fn(array $nodes):array=>array_values(array_map(static fn($n)=>$n['blockName'],array_filter($nodes,static fn($n)=>!empty($n['blockName']))));
-                if($names($target['innerBlocks']??[])!==$names($replacement[0]['innerBlocks']??[]))throw self::lockRefusal('the block type declares a template lock, so its child blocks cannot be added, removed or reordered.');
-            }
+            if(count($replacement)===1&&($replacement[0]['blockName']??null)===($target['blockName']??null))self::assertReplacementStructure($target,$replacement[0],null,true);
         }
     }
 

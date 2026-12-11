@@ -58,6 +58,20 @@ async function probe(id,label,page,pick,op,tree,expectation){
  }
  fs.writeFileSync(path.join(out,'template-lock-survey.json'),JSON.stringify(survey,null,2)+'\n');
  for(const r of results){console.log(JSON.stringify(r));}
+ // Nested declared locks (the reproduction for same-type replacement): a declared-lock container whose descendant is ANOTHER declared-lock block, and an unlocked container that holds one.
+ const nestedTable=(label,extraText)=>({block:'acf/table',data:{},children:[section('acf/table-head'),{block:'acf/table-body',children:[{block:'acf/table-row',children:[{block:'acf/table-cell',data:{},children:[extraText?{block:'acf/button',data:{hide_label:false},children:[{block:'acf/button-text',data:{button_text:label}},{block:'acf/button-text',data:{button_text:extraText}}]}:button(label)]},cell()]}]},section('acf/table-foot')]});
+ const group=b=>({block:'acf/button-group',data:{},children:[b]});
+ const nested=[
+  ['nested-table-button-gains-child','replace acf/table (declared) whose nested acf/button (declared) gains a second child',()=>[nestedTable('Go')],ts=>ts.find(t=>t.block==='acf/table'),{blocks:[nestedTable('Go','Second')]}],
+  ['nested-table-button-loses-child','replace acf/table (declared) whose nested acf/button loses its only child',()=>[nestedTable('Go')],ts=>ts.find(t=>t.block==='acf/table'),{blocks:[{...nestedTable('Go'),children:nestedTable('Go').children.map(c=>c.block==='acf/table-body'?{block:'acf/table-body',children:[{block:'acf/table-row',children:[{block:'acf/table-cell',data:{},children:[{block:'acf/button',data:{hide_label:false},children:[]}]},cell()]}]}:c)}]}],
+  ['nested-group-button-gains-child','replace an UNLOCKED acf/button-group whose nested declared acf/button gains a second child',()=>[group(button('Go'))],ts=>ts.find(t=>t.block==='acf/button-group'),{blocks:[group({block:'acf/button',data:{hide_label:false},children:[{block:'acf/button-text',data:{button_text:'Go'}},{block:'acf/button-text',data:{button_text:'Second'}}]})]}],
+ ];
+ for(const [id,label,mk,pick,tree] of nested){const fresh=await makePage('Fresh '+id,mk());results.push(await probe(id,label,fresh,pick,'replace',tree,'refused'));}
+ // The same nested pages still accept a same-structure replacement that only changes content, and the change is stored.
+ const nestedOk=await makePage('Nested allowed',[nestedTable('Go')]);let nc=await context(nestedOk);const nt=nc.targets.find(t=>t.block==='acf/table');
+ await api('prepare',{context_id:nc.context_id,changes:[],content:{op:'replace',target_id:nt.id,expected_tree_sha256:nt.tree_sha256,block_tree:{blocks:[nestedTable('Renamed label')]}}}).then(async pr=>{await api('apply',{plan_id:pr.plan_id});});
+ const nestedStored=(await inspect(nestedOk)).content;fs.writeFileSync(path.join(out,'stored-nested-table.html'),nestedStored);
+ check(/Renamed label/.test(nestedStored)&&(nestedStored.match(/<!-- wp:acf\/button-text /g)||[]).length===1&&/<!-- wp:acf\/table /.test(nestedStored),'ALLOWED: replacing the declared acf/table with the SAME nested structure and new content is accepted and stored');
  // Allowed edits: data-only updates and a same-structure replacement are still accepted, and are applied to the stored markup.
  const okPage=await makePage('Allowed edits',[button('Go'),table()]);
  let c=await context(okPage);const btn=byName(c,'acf/button')[0],bt=byName(c,'acf/button-text')[0],tb=byName(c,'acf/table')[0];

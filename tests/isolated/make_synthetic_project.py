@@ -13,7 +13,7 @@ sources are read-only. The output must live under the private temporary director
 import sys
 if sys.version_info < (3, 9):
     raise SystemExit('Python 3.9 or newer is required')
-import argparse, json, os, pathlib, re, shutil, tempfile
+import argparse, json, os, pathlib, re, shutil, subprocess, tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -75,6 +75,7 @@ def main(argv=None):
     ap.add_argument('--layout', choices=pd.LAYOUTS, default='physical')
     ap.add_argument('--plugins', default='timberland-extended,acf-editor-palette')
     ap.add_argument('--image-block-plugin', default='timberland-extended')
+    ap.add_argument('--source-reviewed', type=pathlib.Path, help='directory holding parent-build-receipt.json and child-build-receipt.json (existing private synthetic build records); copied as the reviewed-inputs example')
     ap.add_argument('--output', type=pathlib.Path, required=True)
     a = ap.parse_args(argv)
     out = a.output.resolve()
@@ -135,8 +136,33 @@ def main(argv=None):
     for rel in ('framework', 'plugin/vendor'):
         (out / 'runtime' / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(runtime_src / rel, out / 'runtime' / rel, symlinks=True)
-    for key, rel in (('parent_theme', 'parent-theme'), ('child_theme', 'child-theme'), ('parent_theme_installed', 'parent-theme-installed')):
-        (out / 'runtime' / rel).mkdir(parents=True, exist_ok=True)
+    # reviewed projections and production vendors: REAL copies of existing private synthetic material (renamed), never empty placeholder directories. A role whose source is missing is
+    # simply not created, and the full-matrix inventory then reports exactly which role is missing.
+    framework_links = {'runtime/parent-theme': out / 'runtime/framework', 'runtime/parent-vendor': out / 'framework'}   # the one declared development link each linked tree may hold
+    created = []
+    for src_name, dest_rel in (('parent-theme', 'runtime/parent-theme'), ('child-theme', 'runtime/child-theme'), ('parent-theme-installed', 'runtime/parent-theme-installed'),
+                               ('parent', 'runtime/parent-vendor'), ('parent-installed', 'runtime/parent-vendor-installed')):
+        src = runtime_src / src_name
+        if not src.is_dir():
+            continue
+        dest = out / dest_rel
+        clone(src, dest)
+        rename_tree(dest, mapping)
+        declared = dest / a.vendor_path if dest_rel in framework_links else None
+        for found in [x for x in dest.rglob('*') if x.is_symlink()]:
+            if declared is not None and found == declared:
+                found.unlink()
+                found.symlink_to(framework_links[dest_rel], target_is_directory=True)
+            else:
+                raise SystemExit('Refusing an undeclared symlink in the synthetic projection %s: %s' % (dest_rel, found))
+        created.append(dest_rel)
+    if a.source_reviewed:
+        reviewed = out / 'reviewed-inputs'
+        reviewed.mkdir()
+        for name in ('parent-build-receipt.json', 'child-build-receipt.json'):
+            shutil.copy2(a.source_reviewed / name, reviewed / name)
+        rename_tree(reviewed, mapping)
+        created.append('reviewed-inputs')
     descriptor = {
         'descriptor_version': pd.VERSION, 'project': a.name,
         'roots': dict({'framework': 'framework', 'plugin': 'plugin', 'parent': 'parent', 'child': 'child'}, **({'spare': 'spare'} if a.spare_from else {})),
@@ -151,7 +177,12 @@ def main(argv=None):
     for marker in ('.phase5-isolated',):
         (out / marker).write_text('')
     pd.load(out / 'project-descriptor.json')  # the generated descriptor must validate
-    print(json.dumps({'workspace': str(out), 'parent': parent, 'child': child, 'spare': spare if a.spare_from else None, 'layout': a.layout, 'files_rewritten': changed}))
+    # the source roots are fresh LOCAL repositories (no remote, one synthetic commit) so the maintained projection producers, which read git-visible files, work unchanged
+    for name in ('framework', 'plugin', 'parent', 'child') + (('spare',) if a.spare_from else ()):
+        for cmd in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '-q', '-m', 'synthetic fixture']):
+            subprocess.run(['git', '-C', str(out / name)] + cmd, check=True, capture_output=True)
+    (out / 'SYNTHETIC.md').write_text('Synthetic fixture workspace derived by make_synthetic_project.py from private synthetic material. Not a real project. No approvals, credentials or accounts.\n')
+    print(json.dumps({'created_roles': created, 'workspace': str(out), 'parent': parent, 'child': child, 'spare': spare if a.spare_from else None, 'layout': a.layout, 'files_rewritten': changed}))
     return 0
 
 
