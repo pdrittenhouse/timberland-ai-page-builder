@@ -1,0 +1,31 @@
+{
+  "_note": "Synthetic values only. Shared by tests/js/handoff-redaction-corpus.test.mjs and tests/unit/HandoffRedactionCorpusTest.php so developmentHandoff.mjs and HandoffExport.php are pinned to the same exact output. Best-effort sanitisation, not guaranteed secret detection. URL handling is browser-only and deliberately absent from this corpus.",
+  "cases": [
+    { "id": "wp-app-password-labelled", "input": "application password: abcd EFGH ijkl MNOP qrst UVWX", "expected": "application password: [redacted]", "secrets": ["abcd EFGH", "ijkl", "MNOP", "qrst", "UVWX"] },
+    { "id": "wp-app-password-mixed-case-labelled-in-sentence", "input": "Use app password: aB3d Ef6h Ij9k Lm2n Op5q Rs8t for the bot", "expected": "Use app password: [redacted]", "secrets": ["aB3d", "Ef6h", "Ij9k", "Lm2n", "Op5q", "Rs8t"] },
+    { "id": "wp-app-password-unlabelled-random", "input": "paste Zq4x Wm7p Ke2n Vb9c Hy5t Ju8r here", "expected": "paste [redacted] here", "secrets": ["Zq4x", "Wm7p", "Ke2n", "Vb9c", "Hy5t", "Ju8r"] },
+    { "id": "six-ordinary-short-words-kept", "input": "this that with have from your", "expected": "this that with have from your", "secrets": [] },
+    { "id": "password-with-spaces", "input": "password: correct horse battery staple", "expected": "password: [redacted]", "secrets": ["correct", "horse", "battery", "staple"] },
+    { "id": "password-with-spaces-stops-at-delimiter", "input": "password=alpha beta gamma, user=demo", "expected": "password=[redacted], user=demo", "secrets": ["alpha", "beta", "gamma"] },
+    { "id": "password-is", "input": "the admin password is hunter2", "expected": "the admin password is [redacted]", "secrets": ["hunter2"] },
+    { "id": "password-is-with-spaces", "input": "the admin password is purple monkey dishwasher", "expected": "the admin password is [redacted]", "secrets": ["purple", "monkey", "dishwasher"] },
+    { "id": "secret-label-no-separator-aws", "input": "AKIAIOSFODNN7EXAMPLE secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "expected": "[redacted] secret [redacted]", "secrets": ["AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "bPxRfiCYEXAMPLEKEY"] },
+    { "id": "aws-secret-access-key-label", "input": "aws secret access key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "expected": "aws secret access key [redacted]", "secrets": ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"] },
+    { "id": "aws-secret-access-key-assignment", "input": "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "expected": "aws_secret_access_key = [redacted]", "secrets": ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"] },
+    { "id": "secret-in-prose-kept", "input": "a secret garden with a path", "expected": "a secret garden with a path", "secrets": [] },
+    { "id": "json-api-key", "input": "{\"api_key\": \"canary-json-1\"}", "expected": "{\"api_key\": \"[redacted]\"}", "secrets": ["canary-json-1"] },
+    { "id": "single-quoted-password", "input": "{'password': 'canary-json-2'}", "expected": "{'password': \"[redacted]\"}", "secrets": ["canary-json-2"] },
+    { "id": "client-secret", "input": "client_secret=canary-3", "expected": "client_secret=[redacted]", "secrets": ["canary-3"] },
+    { "id": "private-key-label", "input": "private_key: canary-4", "expected": "private_key: [redacted]", "secrets": ["canary-4"] },
+    { "id": "token-pair", "input": "token=canary-5 and \"token\": \"canary-6\"", "expected": "token=[redacted] and \"token\": \"[redacted]\"", "secrets": ["canary-5", "canary-6"] },
+    { "id": "api-key-header", "input": "x-api-key: canary-7", "expected": "x-api-key: [redacted]", "secrets": ["canary-7"] },
+    { "id": "bearer", "input": "Authorization: Bearer canary8.canary9.canary10", "expected": "Authorization: [redacted] [redacted]", "secrets": ["canary8", "canary9", "canary10"] },
+    { "id": "basic-authorization", "input": "authorization: Basic Y2FuYXJ5OjgxMw", "expected": "authorization=[redacted]", "secrets": ["Y2FuYXJ5OjgxMw"] },
+    { "id": "pem-block", "input": "-----BEGIN PRIVATE KEY-----\nMIIcanary8\n-----END PRIVATE KEY-----", "expected": "[redacted private key]", "secrets": ["MIIcanary8"] },
+    { "id": "known-token-shapes", "input": "AKIAIOSFODNN7EXAMPLE ghp_a1B2c3D4e5F6g7H8i9J0k1 github_pat_11AAAAAAA0abcdefghijkl figd_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX", "expected": "[redacted] [redacted] [redacted] [redacted] [redacted]", "secrets": ["AKIAIOSFODNN7EXAMPLE", "ghp_a1B2c3D4e5F6g7H8i9J0k1", "11AAAAAAA0abcdefghijkl", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "ABCDEFGHIJKLMNOPQRSTUVWX"] },
+    { "id": "jwt", "input": "eyJhbGciOiJIUzI1.eyJzdWIiOiJjYW5hcnk5.c2lnbmF0dXJl", "expected": "[redacted]", "secrets": ["c2lnbmF0dXJl"] },
+    { "id": "ordinary-design-token-text-kept", "input": "Use the design token: color-primary and a token budget", "expected": "Use the design token: color-primary and a token budget", "secrets": [] },
+    { "id": "multiline-each-line-independent", "input": "password: alpha beta\nnext line stays\nsecret: gamma delta", "expected": "password: [redacted]\nnext line stays\nsecret: [redacted]", "secrets": ["alpha", "beta", "gamma", "delta"] },
+    { "id": "already-redacted-is-stable", "input": "api_key=[redacted] password: [redacted]", "expected": "api_key=[redacted] password: [redacted]", "secrets": [] }
+  ]
+}

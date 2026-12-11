@@ -30,9 +30,27 @@ export function safeReferenceUrl(value) {
 }
 
 const credentialKeys = '(?:[a-z0-9]+[_-])*(?:api[_-]?key|apikey|password|passwd|secret|client[_-]?secret|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|figma[_-]?token|nonce|authorization|signature)';
-const valueForm = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\s,;&}\\]]+)`;
+const valueForm = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|\\[redacted(?: private key)?\\]|[^\\s,;&}\\]]+)`;
 const credentialPair = new RegExp(`(["']?)\\b(${credentialKeys})\\1(\\s*[:=]\\s*)${valueForm}`, 'gi');
 const bareTokenPair = new RegExp(`(?:"token"\\s*:\\s*${valueForm}|\\btoken=${valueForm})`, 'gi');
+
+// Keys whose value is free text (a passphrase, a WordPress application password): an unquoted value runs
+// through its space-separated words up to a delimiter, so no tail of the credential survives.
+// The PHP mirror (HandoffExport::sanitize) must stay byte-for-byte equivalent; tests/fixtures/handoff-redaction-corpus.json pins both.
+const phraseKeys = '(?:[a-z0-9]+[_-])*(?:password|passwd|passphrase|secret|client[_-]?secret|private[_-]?key|secret[_-]?access[_-]?key)';
+const phraseValue = `("(?:[^"\\\\]|\\\\.)*"|'[^']*'|\\[redacted(?: private key)?\\]|[^\\s,;&}\\]]+(?:[ \\t]+[^\\s,;&}\\]]+)*)`;
+const phrasePair = new RegExp(`(["']?)\\b(${phraseKeys})\\1(\\s*[:=][ \\t]*)${phraseValue}`, 'gi');
+const spokenPair = new RegExp(`(\\b(?:password|passwd|passphrase|passcode|secret|api[ _-]?key)[ \\t]+(?:is|was)[ \\t]+)${phraseValue}`, 'gi');
+const secretLike = '[A-Za-z0-9/+=_-]';
+// Case-sensitive on purpose (no `i` flag): the lookaheads need real upper/lower letters. Spelled-out label cases keep PHP identical.
+const labelledSecret = new RegExp(`(\\b(?:(?:[Ss]ecret|SECRET)(?:[ _-](?:(?:[Aa]ccess|ACCESS)[ _-])?(?:[Kk]ey|KEY))?|[Pp]assword|PASSWORD|[Pp]asswd|PASSWD)[ \\t]+)(?=${secretLike}*[A-Z])(?=${secretLike}*[a-z])(?=${secretLike}*[0-9/+=])${secretLike}{20,}(?!${secretLike})`, 'g');
+const appPassword = /\b[A-Za-z0-9]{4}(?: [A-Za-z0-9]{4}){5}\b/g;
+/** Six 4-character groups only count as a WordPress application password when they look random, not like six short words. */
+function looksLikeAppPassword(match) {
+    const groups = match.split(' ');
+    return groups.some((g) => /[0-9]/.test(g) || /[a-z][A-Z]/.test(g))
+        || (groups.some((g) => /^[A-Z]{4}$/.test(g)) && groups.some((g) => /^[a-z]{4}$/.test(g)));
+}
 
 /** The one canonical sanitizer. Compare descriptions only after BOTH sides pass through it. */
 export function sanitizeText(value) {
@@ -42,7 +60,11 @@ export function sanitizeText(value) {
         .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [redacted]')
         .replace(/\bauthorization\s*[:=]\s*(?:basic|token)\s+\S+/gi, 'authorization=[redacted]')
         .replace(/\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|figd_[A-Za-z0-9_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b/g, '[redacted]')
-        .replace(credentialPair, (_m, quote, key, sep) => `${quote}${key}${quote}${sep}${quote ? '"[redacted]"' : '[redacted]'}`)
+        .replace(phrasePair, (_m, quote, key, sep) => `${quote}${key}${quote}${sep}${quote ? '"[redacted]"' : '[redacted]'}`)
+        .replace(credentialPair, (_m, quote, key, sep, value) => value.startsWith('[redacted') ? _m : `${quote}${key}${quote}${sep}${quote ? '"[redacted]"' : '[redacted]'}`)
+        .replace(spokenPair, (_m, lead) => `${lead}[redacted]`)
+        .replace(labelledSecret, (_m, lead) => `${lead}[redacted]`)
+        .replace(appPassword, (match) => looksLikeAppPassword(match) ? '[redacted]' : match)
         .replace(bareTokenPair, (match) => match.startsWith('"') ? '"token": "[redacted]"' : 'token=[redacted]');
 }
 const text = sanitizeText;
