@@ -17,7 +17,7 @@ class PromptBuilder
      *
      * Every other ceiling here is derived from this one at runtime rather than fixed, because
      * fixed per-section numbers cannot add up when one of the sections is operator input.
-     * Measured on natural-rose after activation: the site's `custom_system_prompt` is 6,107
+     * Measured on the first reference site after activation: the site's `custom_system_prompt` is 6,107
      * characters (~1,533 tokens) of site-analysis prose, appended as SITE-SPECIFIC INSTRUCTIONS
      * and previously unbudgeted, which took an otherwise-compliant prompt to 8,024. The option
      * was empty every time this was measured through a probe harness, so the gap only appeared
@@ -39,8 +39,8 @@ class PromptBuilder
      * Token ceiling for the REFERENCE PATTERNS section.
      *
      * These are few-shot examples: a saved editor pattern's FULL markup, and a saved pattern can
-     * be arbitrarily long. Measured on updater-starter, two of them cost 3,655 tokens and pushed
-     * an otherwise-compliant prompt to 9,792 -- natural-rose has no saved patterns at all, so
+     * be arbitrarily long. Measured on the second reference site, two of them cost 3,655 tokens and pushed
+     * an otherwise-compliant prompt to 9,792 -- the first reference site has no saved patterns at all, so
      * the same code produced 6,449 there and the overage was invisible until both were measured.
      *
      * Budgeted lower than the blocks section deliberately. Blocks are the CONTRACT the model
@@ -325,7 +325,7 @@ RULES;
         $dropped = [];
 
         // Reserve for the dropped-block notice BEFORE filling, at its worst case: every
-        // non-core candidate named. Measured at 132 tokens for 29 blocks on natural-rose, which
+        // non-core candidate named. Measured at 132 tokens for 29 blocks on the first reference site, which
         // is what pushed an otherwise-exact budget 48 over -- the notice was emitted after the
         // ceiling had already been reached and was never counted against it. The worst case is
         // computable here, so it is reserved rather than estimated.
@@ -348,7 +348,7 @@ RULES;
             // Each block's text is built first and MEASURED before being appended. Testing
             // `$spent >= budget` on entry was the first attempt and let one oversized block
             // overshoot by however large it happened to be -- measured at 598 tokens over on
-            // updater-starter. The cost has to be known before the decision, not after.
+            // the second reference site. The cost has to be known before the decision, not after.
             $entry = $this->render_block_entry($name, $block);
 
             $cost = intdiv(strlen($entry), 4);
@@ -493,7 +493,7 @@ RULES;
         // with the authoritative keys." So every key sent to the model was discarded and
         // recomputed server-side.
         //
-        // Measured on natural-rose's real 48-block manifest before this change: the
+        // Measured on the first reference site's real 48-block manifest before this change: the
         // `name => key` pairs were **97% of the entire per-block prompt cost** -- 10,060
         // non-clone fields, ~143,000 tokens if every block were described, against a
         // 3,000-8,000 token allowance for all component context. A single request for "a
@@ -1034,7 +1034,7 @@ RULES;
             }
 
             // TRUNCATE rather than skip. Exempting "at least one example" from the ceiling was
-            // the first attempt and did nothing: a single saved pattern on updater-starter is
+            // the first attempt and did nothing: a single saved pattern on the second reference site is
             // ~3,655 tokens on its own, so the exemption let the whole overage through. A
             // truncated example still shows the block nesting, which is the only thing this
             // section is for -- the content inside it is throwaway sample copy.

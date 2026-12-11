@@ -68,8 +68,8 @@ class ManifestBuilder
      * Collect ACF blocks from WordPress's own block registry.
      *
      * This used to walk `block.json` files across directories it had hardcoded per tier, and it
-     * was wrong in two ways at once on any install that is not natural-rose. Measured
-     * 2026-11-09 against updater-starter: the framework path it looked under was
+     * was wrong in two ways at once on any install that is not the first reference site. Measured
+     * 2026-11-09 against the second reference site: the framework path it looked under was
      * `vendor/pdrittenhouse/timberland`, but that install's vendor namespace is
      * `vendor/updater/updater-framework`, so **all 41 framework blocks were invisible**; and it
      * included `timberland-extended`, which is present on disk there but NOT ACTIVE, so 7
@@ -80,7 +80,7 @@ class ManifestBuilder
      * blocks that are actually registered — resolved across framework, plugin, parent and child
      * by the tier machinery itself, and filtered by plugin activation, which no build-time
      * artifact and no directory scan can see. Counts match the framework build exactly: 48 on
-     * natural-rose, 53 on updater-starter.
+     * the first reference site, 53 on the second reference site.
      *
      * `WP_Block_Type` carries everything the old scan read out of `block.json` — `title`,
      * `description`, `category`, `keywords`, `parent`, `supports`, context — so nothing is

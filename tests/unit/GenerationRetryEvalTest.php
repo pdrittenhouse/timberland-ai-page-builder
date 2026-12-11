@@ -146,7 +146,7 @@ final class GenerationRetryEvalTest extends TestCase {
         // the field key map" as a WARNING, so a generation looked successful while producing
         // repeater rows ACF cannot resolve -- column widths that silently do not apply.
         //
-        // Verified against a real editor-saved acf/column on natural-rose, which carries
+        // Verified against a real editor-saved acf/column on the first reference site, which carries
         // `col_width_0_width = '10'` alongside `_col_width_0_width = 'field_62394838a64ef'`.
         // The key map holds the sub-field WITHOUT the row index, so stripping it is the fix.
         $manifest = $this->manifest();

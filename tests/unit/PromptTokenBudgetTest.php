@@ -155,7 +155,7 @@ final class PromptTokenBudgetTest extends TestCase {
     }
 
     public function test_the_worst_case_does_not_get_worse(): void {
-        // 48 relevant blocks: the size of the real library on natural-rose, with the filter
+        // 48 relevant blocks: the size of the real library on the first reference site, with the filter
         // unable to discard any of them.
         $tokens = $this->tokensFor( $this->manifestWithRelevantBlocks( 45 ) );
 
@@ -265,7 +265,7 @@ final class PromptTokenBudgetTest extends TestCase {
     }
 
     public function test_a_long_operator_custom_prompt_does_not_blow_the_budget(): void {
-        // Found only after activating on a configured site: natural-rose's
+        // Found only after activating on a configured site: the first reference site's
         // `custom_system_prompt` is 6,107 characters of site-analysis prose (~1,526 tokens),
         // appended as SITE-SPECIFIC INSTRUCTIONS and previously unbudgeted. It took an
         // otherwise-compliant prompt to 8,024. The option was empty in every probe-harness

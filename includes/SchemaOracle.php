@@ -33,7 +33,7 @@ if (!defined('ABSPATH')) {
  * 1. **`ai-block-schemas.json`** in the parent theme's `src/manifests/`. This is the
  *    INSTALL-RESOLVED contract: the blocks a later tier overrode or introduced, so the schema
  *    reflects what this install actually renders rather than the framework baseline. 15 of 48 on
- *    natural-rose. No path resolution needed — it sits in a known location.
+ *    the first reference site. No path resolution needed — it sits in a known location.
  * 2. **`schema_index` in `ai-manifest.json`**, for the remaining blocks, whose committed schema
  *    sits beside the component and is identical to the baseline. Each entry records a path
  *    RELATIVE TO ITS TIER ROOT plus the tier's package directory name.
@@ -41,7 +41,7 @@ if (!defined('ABSPATH')) {
  * Resolving (2) means finding where a named tier lives. That is deliberately done by looking up
  * the name the BUILD recorded rather than by hardcoding tier paths — which is the mistake this
  * stack has shipped twice, most recently a hardcoded `vendor/pdrittenhouse/timberland` that made
- * all 41 framework blocks invisible on updater-starter. Verified on both installs: 41 of 41
+ * all 41 framework blocks invisible on the second reference site. Verified on both installs: 41 of 41
  * schemas resolve, through the vendor path rather than a symlink target.
  *
  * A schema that cannot be resolved is reported, never silently skipped: validation that quietly
