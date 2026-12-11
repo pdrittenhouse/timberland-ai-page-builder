@@ -3,7 +3,7 @@
 import sys
 if sys.version_info<(3,9):raise SystemExit('Python 3.9 or newer is required')
 sys.dont_write_bytecode=True
-import argparse, json, os, pathlib, secrets, shutil, subprocess, tempfile, time, http.server, threading, base64, urllib.parse
+import argparse, json, os, pathlib, re, secrets, shutil, subprocess, tempfile, time, http.server, threading, base64, urllib.parse
 import build_budget  # the one shared end-to-end budget for contained builds (build-budget.json)
 import project_descriptor as pdesc  # the one validated project descriptor: theme slugs, vendoring, projections
 parser=argparse.ArgumentParser()
@@ -75,7 +75,8 @@ a.output.mkdir(parents=True,exist_ok=True)
 if not (a.core_cache/'wp-load.php').is_file() or not (plugin/'vendor/autoload.php').is_file(): raise SystemExit('Core and cached Composer dependencies are required; no download/install is attempted.')
 scratch=pathlib.Path(tempfile.mkdtemp(prefix='taipb-phase2-')).resolve()
 web=scratch/'web';web.mkdir()
-job='p2-'+secrets.token_hex(6); net=job+'-net'; db=job+'-db'; app=job+'-php'; collector=job+'-collector'
+job='p2-'+secrets.token_hex(6); invocation=os.environ.get('TAIPB_INVOCATION_ID'); inv_label=['--label','taipb.invocation='+invocation] if invocation and re.fullmatch(r'[0-9a-f]{24}',invocation) else []
+net=job+'-net'; db=job+'-db'; app=job+'-php'; collector=job+'-collector'
 control=scratch/'control';control.mkdir(mode=0o700)
 references=scratch/'references';references.mkdir()
 def run(args, **kwargs):
@@ -228,8 +229,8 @@ wp_install('Phase 2 Fixture','fixture-admin','fixture@example.test',true,'',bin2
 update_option('taipb_disposable_job',TAIPB_DISPOSABLE_JOB);switch_theme('phase2-fixture');
 update_option('home',getenv('FIXTURE_BASE'));update_option('siteurl',getenv('FIXTURE_BASE'));update_option('permalink_structure','/%postname%/');flush_rewrite_rules(false);
 ''')
- run(['docker','network','create','--internal','--label','taipb.phase2='+job,net])
- run(['docker','run','-d','--name',db,'--label','taipb.phase2='+job,'--network',net,'--network-alias','db',*security,'--user','999:999','--read-only','--tmpfs','/var/lib/mysql:rw,uid=999,gid=999,size=512m','--tmpfs','/var/run/mysqld:rw,uid=999,gid=999,size=16m','--tmpfs','/tmp:rw,size=64m','-e','MYSQL_ROOT_PASSWORD='+password,'-e','MYSQL_DATABASE=phase2_test',mysql_image])
+ run(['docker','network','create','--internal','--label','taipb.phase2='+job,*inv_label,net])
+ run(['docker','run','-d','--name',db,'--label','taipb.phase2='+job,*inv_label,'--network',net,'--network-alias','db',*security,'--user','999:999','--read-only','--tmpfs','/var/lib/mysql:rw,uid=999,gid=999,size=512m','--tmpfs','/var/run/mysqld:rw,uid=999,gid=999,size=16m','--tmpfs','/tmp:rw,size=64m','-e','MYSQL_ROOT_PASSWORD='+password,'-e','MYSQL_DATABASE=phase2_test',mysql_image])
  for attempt in range(60):
   result=subprocess.run(['docker','exec',db,'mysqladmin','ping','-h127.0.0.1','-uroot','-p'+password],capture_output=True)
   if result.returncode==0:break
@@ -237,7 +238,7 @@ update_option('home',getenv('FIXTURE_BASE'));update_option('siteurl',getenv('FIX
  else:raise RuntimeError('Disposable DB not healthy')
  if a.project_cache:
   run(['docker','exec',db,'mysql','-uroot','-p'+password,'-e',"CREATE USER 'collector'@'%' IDENTIFIED BY '"+collector_password+"'; GRANT SELECT ON phase2_test.* TO 'collector'@'%';"])
-  run(['docker','run','-d','--name',collector,'--label','taipb.phase2='+job,'--network',net,'--network-alias','collector',*security,'--user',str(os.getuid())+':'+str(os.getgid()),'--read-only','--tmpfs','/tmp:rw,size=64m',
+  run(['docker','run','-d','--name',collector,'--label','taipb.phase2='+job,*inv_label,'--network',net,'--network-alias','collector',*security,'--user',str(os.getuid())+':'+str(os.getgid()),'--read-only','--tmpfs','/tmp:rw,size=64m',
    '--mount','type=bind,src='+str(web)+',dst=/web,readonly',
    '--mount','type=bind,src='+str(control)+',dst=/control,readonly',
    '--mount','type=bind,src='+str(plugin)+',dst=/web/wp-content/plugins/timberland-ai-page-builder,readonly',
@@ -249,7 +250,7 @@ update_option('home',getenv('FIXTURE_BASE'));update_option('siteurl',getenv('FIX
  if a.project_cache:
   extra_mounts+=['--mount','type=bind,src='+str(plugin)+',dst=/web/wp-content/plugins/timberland-ai-page-builder,readonly',
    '--mount','type=bind,src='+str(framework)+',dst=/framework,readonly']
- run(['docker','run','-d','--name',app,'--label','taipb.phase2='+job,'--network',net,*security,'--memory','1g','--user',str(os.getuid())+':'+str(os.getgid()),'--read-only','--tmpfs','/tmp:rw,size=128m','--mount','type=bind,src='+str(web)+',dst=/web','--mount','type=bind,src='+str(plugin)+',dst=/plugin,readonly',*extra_mounts,*vendor_mounts('/plugin/vendor',*(['/web/wp-content/plugins/timberland-ai-page-builder/vendor']if a.project_cache else[])),php_image,'php','-d','memory_limit=768M','-S','0.0.0.0:8080','-t','/web'])
+ run(['docker','run','-d','--name',app,'--label','taipb.phase2='+job,*inv_label,'--network',net,*security,'--memory','1g','--user',str(os.getuid())+':'+str(os.getgid()),'--read-only','--tmpfs','/tmp:rw,size=128m','--mount','type=bind,src='+str(web)+',dst=/web','--mount','type=bind,src='+str(plugin)+',dst=/plugin,readonly',*extra_mounts,*vendor_mounts('/plugin/vendor',*(['/web/wp-content/plugins/timberland-ai-page-builder/vendor']if a.project_cache else[])),php_image,'php','-d','memory_limit=768M','-S','0.0.0.0:8080','-t','/web'])
  # Docker's internal network deliberately has no host-published ports. Forward only
  # this loopback fixture server through docker exec; neither container can reach the host.
  (web/'request.php').write_text('''<?php
