@@ -45,11 +45,12 @@ parameters:
     # SCANNED, not analysed — these files are the framework's to check, and it checks them. Without
     # this every `$ref->file_key()` in the Figma layer reports as a call on an unknown class.
     #
-    # The path is relative and names the theme, which is the one brittle thing here: a differently
-    # named parent theme needs it changed. `tests/bootstrap.php` discovers the same directory by
-    # glob instead, because it can; neon cannot.
+    # The framework is selected explicitly with the environment variable TAIPB_TEST_FRAMEWORK_ROOT
+    # (the same selector `tests/bootstrap.php` honours): the root of the framework whose `src/` is to
+    # be scanned. No theme directory name is assumed. PHPStan fails to start when it is unset, rather
+    # than analysing against a different framework by accident.
     scanDirectories:
-        - ../../themes/timberland-starter/vendor/pdrittenhouse/timberland/src
+        - %env.TAIPB_TEST_FRAMEWORK_ROOT%/src
 
     # This codebase is heavily docblocked. Trusting annotations over inference would suppress
     # exactly the mismatches worth finding.
