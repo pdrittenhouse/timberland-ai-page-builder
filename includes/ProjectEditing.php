@@ -175,7 +175,7 @@ final class ProjectEditing
             if(($content['op']??'')==='replace-page'&&$id&&empty($p['allow_replace_page']))throw new \RuntimeException('Whole-page replacement exceeds scope.');
             $replacement=[];$handoffTree=null;
             if(($content['op']??'')!=='identify'){
-                $tree=$content['block_tree']??[];$manifest=self::manifest($p);StructureContract::assert_tree($tree,$manifest);HandoffWorkflow::current()->assert_tree_approved((int)$id,HandoffWorkflow::tree_sha256($tree));$handoffTree=HandoffWorkflow::tree_sha256($tree);self::resolveMedia($tree,$p);$replacement=ScopedContent::generated((new MarkupAssembler($manifest))->assemble($tree));
+                $tree=$content['block_tree']??[];$manifest=self::manifest($p);StructureContract::assert_tree($tree,$manifest);HandoffWorkflow::current()->assert_tree_approved((int)$id,HandoffWorkflow::tree_sha256($tree));$handoffTree=HandoffWorkflow::tree_sha256($tree);self::resolveMedia($tree,$p);$replacement=ScopedContent::generated((new MarkupAssembler($manifest))->assemble($tree,($content['op']??'')!=='update'));
             }
             $markup=ScopedContent::editMarkup($markup,$content,$replacement);StructureContract::markup_blocks($markup);
             $validation=(new MarkupValidator(self::manifest($p),Plugin::get_schema_oracle()))->validate($markup);
@@ -211,7 +211,7 @@ final class ProjectEditing
                     foreach(['content','text','url','alt']as $field)if(isset($node[$field])&&(!is_string($node[$field])||wp_kses_post($node[$field])!==$node[$field]))throw new \RuntimeException('Core input is not safe typed content.');
                     if(isset($node['level'])){ConfigurationValue::validate($node['level'],\WP_Block_Type_Registry::get_instance()->get_registered($node['block'])->attributes['level']);if($node['level']<1||$node['level']>6)throw new \RuntimeException('Invalid heading level.');}
                 }
-                if(isset($node['attributes'])&&(!is_array($node['attributes'])||!block_has_support(\WP_Block_Type_Registry::get_instance()->get_registered($node['block']),['customClassName'],true)))throw new \RuntimeException('Editor attributes are unsupported at this block.');
+                if(isset($node['attributes'])&&(!is_array($node['attributes'])||(array_diff_key($node['attributes'],MarkupAssembler::ALIGNMENT_VALUES)&&!block_has_support(\WP_Block_Type_Registry::get_instance()->get_registered($node['block']),['customClassName'],true))))throw new \RuntimeException('Editor attributes are unsupported at this block.');
                 foreach($node['data']??[]as $key=>$value)if(PromotionGrant::current()&&in_array($manifest['blocks'][$node['block']]['field_type_map'][$key]??'',['image','file'],true)&&$value&&(!is_array($value)||array_keys($value)!==['media_ref']))throw new \RuntimeException('Promotion media requires a logical mapping.');
                 foreach($node['data']??[]as $key=>$value)if(is_array($value)&&array_keys($value)===['media_ref']){
                     if(!in_array($manifest['blocks'][$node['block']]['field_type_map'][$key]??'', ['image','file'],true)||!isset($p['media'][$value['media_ref']]))throw new \RuntimeException('Logical media does not match an actual image/file field.');
