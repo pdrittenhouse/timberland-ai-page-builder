@@ -76,6 +76,7 @@ def main(argv=None):
     ap.add_argument('--plugins', default='timberland-extended,acf-editor-palette')
     ap.add_argument('--image-block-plugin', default='timberland-extended')
     ap.add_argument('--source-reviewed', type=pathlib.Path, help='directory holding parent-build-receipt.json and child-build-receipt.json (existing private synthetic build records); copied as the reviewed-inputs example')
+    ap.add_argument('--source-generated-child', type=pathlib.Path, help='an existing themegen-generated child theme directory; copied and renamed as the generated-child example operator input')
     ap.add_argument('--output', type=pathlib.Path, required=True)
     a = ap.parse_args(argv)
     out = a.output.resolve()
@@ -156,6 +157,11 @@ def main(argv=None):
             else:
                 raise SystemExit('Refusing an undeclared symlink in the synthetic projection %s: %s' % (dest_rel, found))
         created.append(dest_rel)
+    if a.source_generated_child:
+        generated = out / 'generated-child'
+        clone(a.source_generated_child, generated)
+        rename_tree(generated, {**mapping, a.source_generated_child.name: child})
+        created.append('generated-child')
     if a.source_reviewed:
         reviewed = out / 'reviewed-inputs'
         reviewed.mkdir()
