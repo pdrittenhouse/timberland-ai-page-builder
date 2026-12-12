@@ -27,7 +27,7 @@ const auth = `Basic ${Buffer.from(`${fixture.user}:${fixture.password}`).toStrin
       const provenance=await page.locator('#phase2-provenance').textContent();
       const owners=JSON.parse(provenance);
       assert.match(owners.controller,new RegExp('themes/'+PJ.parent+'/page\\.php$'));
-      assert.match(owners.blocks['acf/image'],new RegExp('plugins/'+PJ.image_block_plugin+'/src/templates/blocks/image/image\\.twig$'));
+      require('./project-template-contract.cjs').assertImageTemplate(owners.blocks['acf/image'], fixture.expected_image_template);
       console.log(`PASS: actual ${mode} Twig/ACF rendering and page/plugin template provenance`);
       await context.close();
 

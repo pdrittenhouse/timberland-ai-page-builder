@@ -210,7 +210,7 @@ add_filter('taipb_verification_inputs',static function(){
 add_filter('acf/settings/show_updates','__return_false');
 // Preserve PHP E_ALL diagnostics while serving the real production-style asset graph.
 error_reporting(E_ALL);ini_set('log_errors','1');ini_set('error_log','/tmp/wordpress.log');
-add_filter('timberland/block/template_path',static function($path,$block){$GLOBALS['phase2_templates'][$block['name']]=$path;return $path;},PHP_INT_MAX,2);
+add_filter('timberland/block/template_path',static function($path,$block){$GLOBALS['phase2_templates'][$block['name']]=realpath($path)?:$path;return $path;},PHP_INT_MAX,2);
 add_filter('template_include',static function($path){$GLOBALS['phase2_controller']=$path;return $path;},PHP_INT_MAX);
 add_action('wp_footer',static function(){echo '<script type="application/json" id="phase2-provenance">'.wp_json_encode(['controller'=>$GLOBALS['phase2_controller']??null,'blocks'=>$GLOBALS['phase2_templates']??[]]).'</script>';});
 add_action('rest_api_init',static function(){register_rest_route('phase2-fixture/v1','/inputs',['methods'=>'GET','permission_callback'=>static fn()=>current_user_can('manage_options'),'callback'=>static fn()=>TimberlandAIPageBuilder\\VerificationInputAdapter::inputs(0)]);});

@@ -16,3 +16,8 @@ Refusals carry a stable code (`DescriptorError.code`), asserted by `test_project
 The runtime view handed to node (`TAIPB_PROJECT_RUNTIME`, generated inside the scratch tree) and PHP (`/web/project-runtime.json`) carries theme slugs, the vendor path, the supported layouts and plugin names only; it contains no host path.
 
 `--installed-framework` selects the physical layout and `--runtime-framework` (or the default) the development link; the runner refuses a selection the descriptor's `layouts` do not list.
+
+
+`image_block_plugin: null` declares no component-plugin image tier. The disposable installer independently finds the intended image template among child, parent, the explicitly declared component plugin (if any), and framework. It records the canonical expected path; browser checks require real rendered provenance to equal it. Missing/wrong provenance fails. Development ACF inputs include the component plugin only when it is declared; null never becomes a filesystem path. The shared AI page-builder remains an application plugin, not a required component tier.
+
+Focused controls: `python3 tests/isolated/test_project_template_contract.py` and `node --test tests/js/project-template-contract.test.mjs`. These tests are DB-free; a native browser pilot remains separate.

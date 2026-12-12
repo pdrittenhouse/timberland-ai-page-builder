@@ -29,6 +29,8 @@ project_check(get_stylesheet() === $project['child'] && get_template() === $proj
 $frameworkSource=(new ReflectionClass('Timberland\\Framework\\Framework'))->getFileName();$installed=defined('TAIPB_TEST_INSTALLED_PACKAGE')&&TAIPB_TEST_INSTALLED_PACKAGE;$frameworkDirectory=get_template_directory().'/'.$project['vendor_path'];
 project_check(class_exists('Timberland\\Framework\\Framework')&&($installed?(!is_link($frameworkDirectory)&&str_starts_with($frameworkSource,$frameworkDirectory.'/src/')):str_starts_with($frameworkSource,'/framework/')), $installed?'framework is actual physical vendored package':'framework is private copied candidate');
 project_check(class_exists('Timber\\Timber') && function_exists('acf_get_field_groups'), 'real Timber and ACF runtime loaded');
+require_once '/plugin/tests/isolated/project-template-contract.php';
+$expected_image_template = taipb_project_image_template($project, '/web', $installed ? $frameworkDirectory : '/framework');
 // Configure source-declared scalar option defaults, never values exported from a site DB.
 foreach (acf_get_field_groups() as $group) {
     if (!str_starts_with($group['title'], 'Settings:')) { continue; }
@@ -89,5 +91,5 @@ $cookies = [
     ['name' => LOGGED_IN_COOKIE, 'value' => wp_generate_auth_cookie(1, time() + 3600, 'logged_in', $session), 'domain' => '127.0.0.1', 'path' => '/', 'httpOnly' => true, 'secure' => false, 'sameSite' => 'Lax'],
 ];
 $password = WP_Application_Passwords::create_new_application_password(1, ['name' => 'isolated-project-verifier'])[0];
-file_put_contents('/web/browser-fixture.json', json_encode(['pages' => $pages, 'attachment' => $attachment, 'tree' => $tree, 'plan' => $plan, 'editor' => $editor, 'user' => 'fixture-admin', 'password' => $password, 'cookies' => $cookies]));
+file_put_contents('/web/browser-fixture.json', json_encode(['expected_image_template' => $expected_image_template, 'pages' => $pages, 'attachment' => $attachment, 'tree' => $tree, 'plan' => $plan, 'editor' => $editor, 'user' => 'fixture-admin', 'password' => $password, 'cookies' => $cookies]));
 echo 'CATALOGUE:' . json_encode(['blocks' => count($manifest['blocks']), 'parent' => get_template(), 'child' => get_stylesheet(), 'acf' => ACF_VERSION]) . PHP_EOL;
