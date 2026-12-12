@@ -115,7 +115,7 @@ class FigmaReviewForgetTest extends TestCase
         foreach ([0, 1, 2] as $depth) {
             $this->assertIsArray(FigmaReview::inspect($ref, $depth, $this->client()));
         }
-        $this->assertCount(3, $this->transients, 'three depths should be three entries');
+        $this->assertCount(4, $this->transients, 'three projections plus their single shared fetched resource');
 
         $this->assertSame(3, FigmaReview::forget($ref));
         $this->assertSame([], $this->transients, 'every depth of the frame must be gone');

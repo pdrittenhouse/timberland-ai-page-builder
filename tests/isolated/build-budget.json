@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "end_to_end_seconds": 1800,
+  "outer_slack_seconds": 120,
+  "interrupt_grace_seconds": 60,
+  "note": "ONE end-to-end budget for a contained development build: staging, dependency projection, isolation controls, schema generation and both production builds, donor verification, output audit/copy-back and cleanup. The contained worker keeps its own 900 s limit (framework/src/tools/isolated-build.py). The outer caller waits end_to_end_seconds + outer_slack_seconds so the builder's own timeout (with phase diagnostics and owned-resource cleanup) always fires first; if the wrapper still has not exited it is sent SIGTERM (the builder cleans only its own labelled resources on it) and, after interrupt_grace_seconds, SIGKILL. The queue runner (a different operation) keeps its own limit. Both the Python callers (build_budget.supervised) and the Node callers (build-budget.cjs: asynchronous spawn in its own process group, SIGTERM to the group at the outer deadline, SIGKILL of whatever is left after interrupt_grace_seconds) enforce BOTH deadlines themselves. A run that reached the outer deadline is a failure even when the wrapper then exits 0 (the actual child exit is kept separately). After a forced stop the resources carrying this invocation's ownership label are looked up, removed and looked up again; anything left is reported, never assumed gone."
+}

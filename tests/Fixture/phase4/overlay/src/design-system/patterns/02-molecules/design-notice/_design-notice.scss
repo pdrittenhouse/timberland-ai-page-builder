@@ -1,0 +1,14 @@
+.design-notice {
+  --notice-gap: 0.5rem;
+
+  display: grid;
+  gap: var(--notice-gap);
+  padding: 1rem;
+  border: 2px solid currentcolor;
+  max-width: 40rem;
+
+  &--emerald { border-color: #12694a; }
+  &--amber { border-color: #946200; }
+
+  &__details { margin: 0; }
+}

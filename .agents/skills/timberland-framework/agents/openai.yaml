@@ -1,0 +1,6 @@
+interface:
+  display_name: "Timberland Framework"
+  short_description: "Use the shared timberland-framework workflow"
+  default_prompt: "Use $timberland-framework for this task within its approved scope."
+policy:
+  allow_implicit_invocation: true

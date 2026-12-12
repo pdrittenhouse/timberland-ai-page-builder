@@ -1,0 +1,6 @@
+interface:
+  display_name: "Page Assembly"
+  short_description: "Use the shared page-assembly workflow"
+  default_prompt: "Use $page-assembly for this task within its approved scope."
+policy:
+  allow_implicit_invocation: true

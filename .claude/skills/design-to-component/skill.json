@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "skill": "design-to-component",
+  "provider": "claude",
+  "context": "plugin",
+  "canonical": "docs/agent-skills/design-to-component/SKILL.md"
+}

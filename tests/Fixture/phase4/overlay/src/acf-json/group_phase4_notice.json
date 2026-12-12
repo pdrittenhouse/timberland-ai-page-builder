@@ -1,0 +1,41 @@
+{
+  "key": "group_phase4_notice",
+  "title": "Block: Design Notice",
+  "fields": [
+    {
+      "key": "field_phase4_notice_label",
+      "name": "notice_label",
+      "label": "Label",
+      "type": "text",
+      "required": 1
+    },
+    {
+      "key": "field_phase4_notice_details",
+      "name": "notice_details",
+      "label": "Details",
+      "type": "textarea",
+      "required": 1
+    },
+    {
+      "key": "field_phase4_notice_tone",
+      "name": "notice_tone",
+      "label": "Tone",
+      "type": "select",
+      "choices": {
+        "emerald": "Emerald",
+        "amber": "Amber"
+      },
+      "default_value": "emerald"
+    }
+  ],
+  "location": [
+    [
+      {
+        "param": "block",
+        "operator": "==",
+        "value": "acf/design-notice"
+      }
+    ]
+  ],
+  "active": true
+}

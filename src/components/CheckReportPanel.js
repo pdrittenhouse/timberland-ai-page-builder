@@ -54,6 +54,12 @@ function CheckReportPanelInner() {
 
     const [ status, setStatus ] = useState( null );
     const [ error, setError ] = useState( null );
+    const [revision, setRevision] = useState(0);
+    useEffect(() => {
+        const refresh = () => setRevision((value) => value + 1);
+        window.addEventListener('taipb-verification-enrolled', refresh);
+        return () => window.removeEventListener('taipb-verification-enrolled', refresh);
+    }, []);
 
     useEffect( () => {
         if ( ! postId || isSaving ) {
@@ -80,7 +86,7 @@ function CheckReportPanelInner() {
         return () => {
             cancelled = true;
         };
-    }, [ postId, isSaving ] );
+    }, [ postId, isSaving, revision ] );
 
     // Nothing to say about a page this plugin never generated.
     if ( ! postId || ( status && ! status.generated ) ) {
@@ -99,15 +105,11 @@ function CheckReportPanelInner() {
         if ( ! status.expected ) {
             return (
                 <p>
-                    Post-publish checks are not enabled for this site, so no report will arrive.
+                    Verification is not configured. Isolated drafts/private pages can be checked with a disposable preview ticket; publishing is not required.
                     Turn on <em>Expect post-publish checks</em> in the plugin settings if someone
                     runs <code>gate:generated --queue</code> here.
                 </p>
             );
-        }
-
-        if ( ! status.published ) {
-            return <p>Checks run against a published URL. This page is not published yet.</p>;
         }
 
         const { report } = status;
@@ -157,7 +159,7 @@ function CheckReportPanelInner() {
     };
 
     return (
-        <PluginDocumentSettingPanel name="taipb-check-report" title="Post-Publish Checks">
+        <PluginDocumentSettingPanel name="taipb-check-report" title="Generated Content Checks">
             { body() }
         </PluginDocumentSettingPanel>
     );

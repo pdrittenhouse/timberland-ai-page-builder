@@ -1,0 +1,1 @@
+These three parser classes are copied unchanged from the installed WordPress core solely for standalone tests. They parse real block markup; no WordPress bootstrap or database is loaded. WordPress is GPL v2 or later; see COPYING.txt. Refresh the fixture deliberately when changing the supported parser contract.

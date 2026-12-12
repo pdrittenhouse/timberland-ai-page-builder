@@ -1,5 +1,6 @@
-import { createReduxStore, register } from '@wordpress/data';
+import { createReduxStore, register, select as selectData } from '@wordpress/data';
 import apiFetch from '@wordpress/api-fetch';
+import { captureCompactHandoffRequest, captureHandoffRequest, generationFailureMeta } from '../utils/developmentHandoff.mjs';
 
 const STORE_NAME = 'timberland-ai-page-builder';
 
@@ -22,6 +23,12 @@ const DEFAULT_STATE = {
     generatedMarkup: '',
     validationResult: null,
     fidelityReport: null,
+    generationMeta: null,
+    handoffRequest: null,
+    handoffPlanSource: null,
+    handoffImage: null,
+    handoffCaptureIssue: '',
+    developerResult: null,
     apiResponse: null,
     error: null,
     history: [],
@@ -38,7 +45,47 @@ const DEFAULT_STATE = {
     figmaError: null,
 };
 
+function handoffInput(store, postType, postId, prompt, details = {}) {
+    const editor = selectData('core/editor'), settings = window.taipbSettings || {};
+    return ({ userPrompt: store.getPrompt(), prompt: prompt ?? store.getPrompt(), decomposition: store.getDecomposition(), blockTree: store.getBlockTree(),
+        selectedPatterns: details.patterns ?? store.getSelectedPatterns(), generationPath: details.path, clarifications: details.answers || null, figmaUrl: store.getFigmaUrl(), figmaMeta: store.getFigmaMeta(), imageReference: store.getHandoffImage(), imageFidelity: { notice: store.getImageFidelityNotice(), vision_verified: store.isImageVisionVerified() }, mode: store.getGenerationMode(),
+        postId, postType, title: editor?.getEditedPostAttribute?.('title') || '', pageUrl: editor?.getCurrentPostLink?.() || '',
+        siteUrl: settings.siteUrl, siteName: settings.siteName, blogId: settings.blogId, parentTheme: settings.parentTheme, childTheme: settings.childTheme });
+}
+
+function recordHandoff(dispatch, store, postType, postId, prompt, details = {}) {
+    const input = handoffInput(store, postType, postId, prompt, details);
+    // The plan stays reachable BY REFERENCE (never copied or re-serialized) so a scoped export can narrow it later.
+    dispatch.setHandoffPlanSource(input.decomposition || null);
+    try { dispatch.setHandoffRequest(captureHandoffRequest(input)); dispatch.setHandoffCaptureIssue(''); }
+    catch {
+        // Oversize is not a dead end: keep a compact request (plan omitted explicitly) and the plan reference for scoped export.
+        try {
+            dispatch.setHandoffRequest(captureCompactHandoffRequest(input));
+            dispatch.setHandoffCaptureIssue('The full plan could not be included in this request because it is too large. A compact request is available, or choose one section or component to export that part in full detail.');
+        } catch {
+            dispatch.setHandoffPlanSource(null); dispatch.setHandoffRequest(null);
+            dispatch.setHandoffCaptureIssue('The full plan could not be included in this request. Supply the original design and describe the selected area; no shortened plan is being presented as complete.');
+        }
+    }
+}
+
 const actions = {
+    setHandoffPlanSource(plan) { return { type: 'SET_HANDOFF_PLAN_SOURCE', plan }; },
+    /** Read-only server matching for the export. Sends only the already-narrowed sections; never saves or calls a model. */
+    fetchHandoffAnalysis(payload) {
+        return async () => apiFetch({ path: '/taipb/v1/handoff/prepare', method: 'POST', data: payload });
+    },
+    /** Explicit, nonce-protected abandonment of the server's pending development handoff. Never implied by omitting a result. */
+    cancelHandoff({ postId, nonce, reason = '' }) {
+        return async () => apiFetch({ path: '/taipb/v1/handoff/cancel', method: 'POST', data: { post_id: postId, nonce, reason } });
+    },
+    /** The developer's returned manifest (bounded data, no code). Sent with /assemble as evidence; the server's pending record is the authority. */
+    setDeveloperResult(result) { return { type: 'SET_DEVELOPER_RESULT', result }; },
+    setHandoffCaptureIssue(issue) { return { type: 'SET_HANDOFF_CAPTURE_ISSUE', issue }; },
+    setHandoffRequest(request) { return { type: 'SET_HANDOFF_REQUEST', request }; },
+    setHandoffImage(image) { return { type: 'SET_HANDOFF_IMAGE', image }; },
+    setGenerationMeta(meta) { return { type: 'SET_GENERATION_META', meta }; },
     setPrompt(prompt) {
         return { type: 'SET_PROMPT', prompt };
     },
@@ -142,6 +189,7 @@ const actions = {
      */
     inspectFigma(url, depth, refresh = false) {
         return async ({ dispatch }) => {
+            dispatch.setHandoffImage(null); dispatch.setHandoffRequest(null); dispatch.setGenerationMeta(null); dispatch.setHandoffCaptureIssue('');
             dispatch({ type: 'SET_INSPECTING_FIGMA', isInspectingFigma: true });
             dispatch({ type: 'SET_FIGMA_ERROR', figmaError: null });
             dispatch.clearDecomposition();
@@ -306,6 +354,11 @@ const actions = {
      */
     decomposeImage(attachmentId, attachmentName) {
         return async ({ dispatch, select: storeSelect }) => {
+            dispatch.clearDecomposition(); dispatch.clearBlockTree();
+            dispatch.setHandoffImage({ attachment_id: attachmentId, name: attachmentName || '' });
+            dispatch({ type: 'SET_IMAGE_FIDELITY', notice: 'Image reading has not completed for this reference.', visionVerified: false });
+            dispatch.setFigmaUrl(''); dispatch.setGenerationMeta(null); dispatch.setHandoffCaptureIssue('');
+            dispatch.setHandoffRequest(null);
             dispatch({ type: 'SET_INSPECTING_FIGMA', isInspectingFigma: true });
             dispatch.setError(null);
 
@@ -641,8 +694,10 @@ const actions = {
             const model = storeSelect.getModel();
 
             try {
+                recordHandoff(dispatch, storeSelect, postType, postId, finalPrompt, { path: 'direct', patterns: usePatterns || [], answers });
                 const data = {
                     prompt: finalPrompt,
+                    decomposition: storeSelect.getDecomposition() || {},
                     post_type: postType || 'page',
                     post_id: postId || null,
                 };
@@ -662,6 +717,7 @@ const actions = {
                 if (result.error) {
                     dispatch.setError(result.error);
                 } else {
+                    dispatch.setGenerationMeta(result);
                     dispatch.setResult(
                         result.markup,
                         result.validation,
@@ -676,6 +732,7 @@ const actions = {
                     (typeof err === 'string'
                         ? err
                         : 'Generation failed. Please try again.');
+                dispatch.setGenerationMeta(generationFailureMeta(err));
                 dispatch.setError(message);
             } finally {
                 dispatch.setGenerating(false);
@@ -703,6 +760,8 @@ const actions = {
                 return;
             }
 
+            recordHandoff(dispatch, storeSelect, postType, postId, prompt, { path: 'structured', patterns: decomposition.suggested_pattern_ids || [] });
+
             const usePatterns = decomposition.suggested_pattern_ids || [];
             const model = storeSelect.getModel();
 
@@ -723,21 +782,13 @@ const actions = {
                 });
 
                 if (result.block_tree?.blocks?.length > 0) {
+                    dispatch.setGenerationMeta(result);
                     dispatch.setBlockTree(result.block_tree);
                     if (result.api_response) {
                         dispatch.setStructureApiResponse(result.api_response);
                     }
                 } else {
-                    // Structure call returned empty — fall back to direct generation
-                    dispatch.setError(
-                        'Structure generation returned no blocks. Falling back to direct generation...'
-                    );
-                    dispatch.generateWithPatterns(
-                        prompt,
-                        postType,
-                        postId,
-                        usePatterns
-                    );
+                    throw new Error('Structure generation returned no blocks. Review the plan or budget before retrying.');
                 }
             } catch (err) {
                 const message =
@@ -745,16 +796,8 @@ const actions = {
                     err?.data?.message ||
                     'Structure generation failed.';
 
-                // Fall back to direct generation
-                dispatch.setError(
-                    `${message} Falling back to direct generation...`
-                );
-                dispatch.generateWithPatterns(
-                    prompt,
-                    postType,
-                    postId,
-                    usePatterns
-                );
+                dispatch.setGenerationMeta(generationFailureMeta(err));
+                dispatch.setError(message);
             } finally {
                 dispatch.setStructuring(false);
             }
@@ -785,6 +828,8 @@ const actions = {
                     method: 'POST',
                     data: {
                         block_tree: blockTree,
+                        gaps: storeSelect.getGenerationMeta()?.gaps?.reported || [],
+                        withheld: storeSelect.getGenerationMeta()?.context?.withheld || [],
                         prompt,
                         post_id: postId || null,
                         post_type: postType || 'page',
@@ -793,6 +838,8 @@ const actions = {
                         // question of whether the page resembles what was confirmed, and the two
                         // are shown side by side rather than merged.
                         decomposition: storeSelect.getDecomposition() || null,
+                        // Evidence only. Whether a developer result is REQUIRED is decided by the server's pending record, not by sending or omitting this.
+                        developer_result: storeSelect.getDeveloperResult() || undefined,
                     },
                 });
 
@@ -806,6 +853,7 @@ const actions = {
                       }
                     : { model: 'assembled', input_tokens: 0, output_tokens: 0 };
 
+                dispatch.setGenerationMeta({ ...storeSelect.getGenerationMeta(), generation: result.generation });
                 dispatch.setResult(
                     result.markup,
                     result.validation,
@@ -851,6 +899,16 @@ const actions = {
 
 const reducer = (state = DEFAULT_STATE, action) => {
     switch (action.type) {
+        case 'SET_DEVELOPER_RESULT':
+            return { ...state, developerResult: action.result };
+        case 'SET_HANDOFF_CAPTURE_ISSUE':
+            return { ...state, handoffCaptureIssue: action.issue };
+        case 'SET_HANDOFF_PLAN_SOURCE':
+            return { ...state, handoffPlanSource: action.plan };
+        case 'SET_HANDOFF_REQUEST':
+            return { ...state, handoffRequest: action.request, ...(action.request ? {} : { handoffPlanSource: null }) };
+        case 'SET_HANDOFF_IMAGE':
+            return { ...state, handoffImage: action.image };
         case 'SET_PROMPT':
             return { ...state, prompt: action.prompt };
 
@@ -858,10 +916,10 @@ const reducer = (state = DEFAULT_STATE, action) => {
             return { ...state, selectedModel: action.model };
 
         case 'SET_GENERATING':
-            return { ...state, isGenerating: action.isGenerating };
+            return { ...state, isGenerating: action.isGenerating, ...(action.isGenerating ? { generationMeta: null, generatedMarkup: '', validationResult: null } : {}) };
 
         case 'SET_MATCHING':
-            return { ...state, isMatching: action.isMatching };
+            return { ...state, isMatching: action.isMatching, ...(action.isMatching ? { generationMeta: null, handoffRequest: null, handoffPlanSource: null, handoffCaptureIssue: '' } : {}) };
 
         case 'SET_ANALYZING':
             return { ...state, isAnalyzing: action.isAnalyzing };
@@ -956,13 +1014,16 @@ const reducer = (state = DEFAULT_STATE, action) => {
             return { ...state, blockTree: null, structureApiResponse: null };
 
         case 'SET_STRUCTURING':
-            return { ...state, isStructuring: action.isStructuring };
+            return { ...state, isStructuring: action.isStructuring, ...(action.isStructuring ? { blockTree: null, generationMeta: null, generatedMarkup: '', validationResult: null } : {}) };
 
         case 'SET_ASSEMBLING':
             return { ...state, isAssembling: action.isAssembling };
 
         case 'SET_STRUCTURE_API_RESPONSE':
             return { ...state, structureApiResponse: action.apiResponse };
+
+        case 'SET_GENERATION_META':
+            return { ...state, generationMeta: action.meta };
 
         case 'SET_RESULT':
             return {
@@ -999,8 +1060,14 @@ const reducer = (state = DEFAULT_STATE, action) => {
 };
 
 const selectors = {
+    getHandoffCaptureIssue: (state) => state.handoffCaptureIssue,
+    getDeveloperResult: (state) => state.developerResult,
+    getHandoffRequest: (state) => state.handoffRequest,
+    getHandoffPlanSource: (state) => state.handoffPlanSource,
+    getHandoffImage: (state) => state.handoffImage,
     getPrompt: (state) => state.prompt,
     getFigmaUrl: (state) => state.figmaUrl,
+    getGenerationMeta: (state) => state.generationMeta,
     getFidelityReport: (state) => state.fidelityReport,
     getFigmaCandidates: (state) => state.figmaCandidates,
     getFigmaMeta: (state) => state.figmaMeta,

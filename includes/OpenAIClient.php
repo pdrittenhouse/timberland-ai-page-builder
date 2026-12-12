@@ -149,10 +149,11 @@ class OpenAIClient implements LLMClientInterface
 
                 $response = $this->client->chat()->create($payload);
 
-                // No `?? 0`: both are declared non-nullable on CreateResponseUsage, and the
-                // coalesce in generate() above only survives because it predates the baseline.
+                // The SDK reports prompt tokens directly; a nullable completion count contributes
+                // zero when unreported, rather than claiming an independently measured count.
                 $input_tokens += $response->usage->promptTokens;
-                $output_tokens += $response->usage->completionTokens;
+                $output_tokens += (int) $response->usage->completionTokens;
+                $cache_read += (int)($response->usage->promptTokensDetails->cachedTokens??0);
                 $model = $response->model;
 
                 $message = $response->choices[0]->message ?? null;
@@ -276,7 +277,7 @@ class OpenAIClient implements LLMClientInterface
             'input_tokens' => (int) $response->usage->promptTokens,
             'output_tokens' => (int) $response->usage->completionTokens,
             'model' => (string) $response->model,
-            'stop_reason' => null === $choice ? '' : (string) $choice->finishReason,
+            'stop_reason' => null === $choice ? '' : match((string)$choice->finishReason){'stop'=>'end_turn','length'=>'max_tokens',default=>(string)$choice->finishReason},
         ];
     }
 

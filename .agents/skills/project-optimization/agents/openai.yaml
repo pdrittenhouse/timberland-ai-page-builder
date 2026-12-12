@@ -1,0 +1,6 @@
+interface:
+  display_name: "Project Optimization"
+  short_description: "Use the shared project-optimization workflow"
+  default_prompt: "Use $project-optimization for this task within its approved scope."
+policy:
+  allow_implicit_invocation: true

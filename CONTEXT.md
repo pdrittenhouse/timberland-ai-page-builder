@@ -1,7 +1,7 @@
 # Context
 
 Vocabulary specific to the AI page builder. **Terms only — no decisions.** Decisions live in
-`timberland-starter/AI-INTEGRATION.html` and `timberland-plugin-ai-plan.md`.
+the parent theme's `AI-INTEGRATION.html` and `timberland-plugin-ai-plan.md`.
 
 **This file does not define the stack's vocabulary.** The words *pattern* (five senses), *block*,
 *template*, *page*, *component*, *manifest* (seven), *critical*, *baseline*, *variant*, *fixture*,

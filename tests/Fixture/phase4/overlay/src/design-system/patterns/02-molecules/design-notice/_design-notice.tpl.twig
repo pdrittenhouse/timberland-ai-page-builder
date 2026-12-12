@@ -1,0 +1,18 @@
+{#
+/**
+ * Design Notice — synthetic Phase 4 acceptance component.
+ * - notice_id [string]: Unique instance identity.
+ * - notice_label [string]: Visible toggle label.
+ * - notice_details [string]: Detail text.
+ * - notice_tone [string]: emerald|amber Colour modifier selected through ACF.
+ */
+#}
+{% set notice_id = notice_id|default('design-notice') %}
+{% set notice_tone = notice_tone|default('emerald') %}
+<div class="design-notice design-notice--{{ notice_tone }}" data-pattern="timberland/design-notice">
+  {% include '@atoms/badge/_badge.tpl.twig' with {badge_text:'Notice',badge_color:'dark'} only %}
+  {% include '@organisms/collapse/_collapse.tpl.twig' with {
+    buttons:[{button_text:notice_label|e,button_toggle:'collapse',button_controls:notice_id,button_target:'#' ~ notice_id,button_other_classes:'design-notice__toggle'}],
+    content:[{collapse_id:notice_id,collapse_content:notice_details|e,collapse_other_classes:'design-notice__details'}]
+  } only %}
+</div>

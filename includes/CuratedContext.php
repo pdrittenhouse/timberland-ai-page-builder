@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
  * The division of labour, decided deliberately:
  *
  * **WordPress is the authority on what EXISTS.** `WP_Block_Type_Registry` returns exactly the
- * blocks that will render — 48 on natural-rose, 53 on updater-starter, matching the framework
+ * blocks that will render — 48 on the first reference site, 53 on the second reference site, matching the framework
  * build's own counts — already resolved across framework, plugin, parent and child, and already
  * filtered by plugin activation. ACF is the authority on field shapes, read through
  * `FieldKeyMap`. Neither needs a manifest, and re-deriving either from one is how this stack has

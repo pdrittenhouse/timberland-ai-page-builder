@@ -44,6 +44,7 @@ class StructurePromptBuilder
         $sections[] = $this->build_block_catalog($relevant_blocks);
         $sections[] = $this->build_nesting_section();
         $sections[] = $this->build_layout_plan_section($decomposition);
+        $sections[] = DesignContext::prompt($decomposition);
 
         if (!empty($use_patterns)) {
             $sections[] = $this->build_pattern_reference_section($use_patterns);
@@ -91,6 +92,7 @@ class StructurePromptBuilder
         $sections[] = $this->build_vocabulary_section();
         $sections[] = $this->build_nesting_section();
         $sections[] = $this->build_layout_plan_section($decomposition);
+        $sections[] = DesignContext::prompt($decomposition);
 
         $custom = $this->build_custom_prompt_section();
 
@@ -187,7 +189,7 @@ class StructurePromptBuilder
         $out .= "site's fields or styling, so they are an invisible downgrade rather than a choice.\n";
         $out .= "A heading or a paragraph is a FIELD on a block above, not a block of its own.\n";
         $out .= "You do NOT yet know their field names. Call `" . BlockContextTool::NAME . "` with\n";
-        $out .= "every block you intend to use, in ONE call, before writing any block tree.\n";
+        $out .= "every block you intend to use, in ONE call before writing any block tree; fetch additional fields/categories/pages as needed.\n";
         $out .= "Field names are never guessable: a plausible name that is not in a block's field\n";
         $out .= "list is rejected by validation, and the value is lost.\n\n";
 
@@ -223,7 +225,7 @@ class StructurePromptBuilder
         return <<<'RULES'
 # RULES
 
-You are a layout structure assistant. Given a confirmed layout plan, output a JSON block tree that describes the page structure.
+Output a JSON block tree implementing the confirmed plan.
 
 ## Output Format
 - Output ONLY valid JSON. No explanation, no markdown fences, no commentary.
@@ -231,24 +233,20 @@ You are a layout structure assistant. Given a confirmed layout plan, output a JS
 
 ## Block Tree Format
 Each block node is an object with:
-- `block`: the block name (e.g., "acf/section", "acf/hero-unit", "core/heading")
+- `block`: the block name (e.g., "acf/section", "acf/hero-unit", "acf/image")
 - `data`: an object of field name → value pairs (ACF blocks only, omit for core blocks)
 - `children`: array of child block nodes (for container blocks that use InnerBlocks for layout structure like section, row, column)
-- `inner_blocks`: array of core block nodes (for container blocks that accept content InnerBlocks like headings/paragraphs inside hero-unit)
+- `inner_blocks`: listed blocks accepted by a content container.
 
-## Core Block Format
-For WordPress core blocks, use:
-- `{"block": "core/heading", "level": 2, "content": "The heading text"}`
-- `{"block": "core/paragraph", "content": "The paragraph text"}`
-- `{"block": "core/list", "items": ["Item 1", "Item 2"]}`
-- `{"block": "core/button", "text": "Click me", "url": "#"}`
+## Allowed Blocks
+Use only blocks listed in this project's catalogue. Core block examples are not permission to use unlisted blocks. Fetch the fields/categories needed to express confirmed design values; report a gap when the catalogue cannot express them.
 
 ## ACF Data Fields
 - Use field NAMES (not field keys). The system handles key mapping automatically.
 - For boolean/toggle fields, use "1" (true) or "0" (false) as strings.
 - For select/radio fields, use the choice value (not label).
 - For color fields, use: `{"name":"primary","slug":"primary","color":"var(--primary)"}`.
-- Leave styling fields (padding, margin, bg_color) empty unless the user requests specific styling.
+- A confirmed design is a request for its styling. Fetch the relevant fields; never guess their names.
 - For image fields, use the value "keep" to preserve existing pattern images, or provide a filename/URL string.
 
 ## Container vs Leaf Blocks
@@ -273,42 +271,11 @@ RULES;
     {
         $output = "# AVAILABLE BLOCKS\n\n";
 
+        $builder = new PromptBuilder($this->manifest);
         foreach ($blocks as $name => $block) {
-            $type_label = ($block['is_container'] ?? false) ? 'container' : 'leaf';
-            $output .= "## {$block['title']} (`{$name}`) — {$type_label}\n";
-
-            if (!empty($block['description'])) {
-                $output .= "{$block['description']}\n";
-            }
-
-            if (!empty($block['parent'])) {
-                $output .= "Parent restriction: " . implode(', ', $block['parent']) . "\n";
-            }
-
-            if (!empty($block['usage_notes'])) {
-                $output .= "Notes: {$block['usage_notes']}\n";
-            }
-
-            // Field catalog: name → type (no field keys)
-            $type_map = $block['field_type_map'] ?? [];
-            $key_map = $block['field_key_map'] ?? [];
-
-            if (!empty($key_map)) {
-                $output .= "\nFields:\n";
-                foreach ($key_map as $field_name => $field_key) {
-                    $field_type = $type_map[$field_name] ?? 'text';
-
-                    // Skip clone-type fields (internal ACF scaffolding)
-                    if ($field_type === 'clone') {
-                        continue;
-                    }
-
-                    $annotation = $this->get_field_annotation($field_name, $field_type, $type_map);
-                    $output .= "  - `{$field_name}` ({$field_type}){$annotation}\n";
-                }
-            }
-
-            $output .= "\n";
+            $description = $builder->describe_block($name);
+            $description = str_replace("`)\n", "`) — " . (!empty($block['is_container']) ? 'container' : 'leaf') . "\n", $description);
+            $output .= $description . "\n";
         }
 
         return $output;
@@ -577,30 +544,6 @@ RULES;
             }
         }
         return null;
-    }
-
-    /**
-     * Get a human-readable annotation for a field.
-     */
-    private function get_field_annotation(string $field_name, string $field_type, array $type_map): string
-    {
-        if ($field_type === 'image') {
-            return ' — attachment ID or filename';
-        }
-        if ($field_type === 'select' && str_ends_with($field_name, '_image_type')) {
-            return ' — "file" or "url"';
-        }
-        if ($field_type === 'url' && str_ends_with($field_name, '_image_url')) {
-            return ' — full URL string';
-        }
-        if ($field_type === 'wysiwyg') {
-            return ' — HTML content';
-        }
-        if ($field_type === 'true_false') {
-            return ' — "1" or "0"';
-        }
-
-        return '';
     }
 
     /**

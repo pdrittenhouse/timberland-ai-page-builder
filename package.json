@@ -5,7 +5,8 @@
     "author": "P.D. Rittenhouse",
     "scripts": {
         "build": "wp-scripts build",
-        "start": "wp-scripts start"
+        "start": "wp-scripts start",
+        "test:handoff": "node --test tests/js/*.test.mjs"
     },
     "devDependencies": {
         "@wordpress/scripts": "^27.0.0"

@@ -85,7 +85,7 @@ class ManifestStore
 
         $known = is_array($stored['blocks'] ?? null) ? $stored['blocks'] : [];
 
-        foreach (array_keys(\WP_Block_Type_Registry::get_instance()->get_all_registered()) as $name) {
+        foreach (\WP_Block_Type_Registry::get_instance()->get_all_registered() as $name => $registered) {
             // Same filter `ManifestBuilder::collect_blocks()` applies, or every core block would
             // read as missing and rebuild forever.
             if (!str_starts_with((string) $name, 'acf/')) {
@@ -94,6 +94,13 @@ class ManifestStore
 
             if (!isset($known[$name])) {
                 return true;
+            }
+            // Cached catalogues from before alignment supports were carried must refresh.
+            // Compare only blocks already registered; partial bootstrap still never removes entries.
+            foreach (['alignText', 'alignContent'] as $attribute) {
+                if (!empty($registered->supports[$attribute]) !== in_array($attribute, $known[$name]['supports'] ?? [], true)) {
+                    return true;
+                }
             }
         }
 

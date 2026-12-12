@@ -22,7 +22,16 @@ if (!defined('ABSPATH')) {
  */
 class MarkupAssembler
 {
+    /** Core structures whose named inputs this assembler implements (not generic HTML passthrough). */
+    public const CORE_STRUCTURE_TYPES=['core/heading','core/paragraph','core/list','core/button','core/buttons','core/image'];
+    /** Explicit editor alignment values a tree node may request; anything else is refused. */
+    public const ALIGNMENT_VALUES = [
+        'alignText'    => ['left', 'center', 'right'],
+        'alignContent' => ['top', 'center', 'bottom'],
+    ];
     private array $manifest;
+    /** False for a scoped `update`: omitted alignment is then left out so the stored human value survives. */
+    private bool $emit_alignment_defaults = true;
 
     public function __construct(array $manifest)
     {
@@ -36,8 +45,9 @@ class MarkupAssembler
      *                          Expected format: {"blocks": [{block node}, ...]}
      * @return string Valid WordPress block markup.
      */
-    public function assemble(array $block_tree): string
+    public function assemble(array $block_tree, bool $emit_alignment_defaults = true): string
     {
+        $this->emit_alignment_defaults = $emit_alignment_defaults;
         $blocks = $block_tree['blocks'] ?? [];
         $lines = [];
 
@@ -134,10 +144,20 @@ class MarkupAssembler
             'name' => $block_name,
             'data' => (object) $data,
             'mode' => 'preview',
-            'alignText' => 'left',
-            'alignContent' => 'top',
         ];
+        if ($this->emit_alignment_defaults) {
+            // New blocks start from the inert defaults; a scoped update omits them so a human's stored alignment survives.
+            $block_attrs['alignText'] = 'left';
+            $block_attrs['alignContent'] = 'top';
+        }
 
+        foreach($node['attributes']??[]as $attribute=>$value){
+            if(isset(self::ALIGNMENT_VALUES[$attribute])){
+                if(!is_string($value)||!in_array($value,self::ALIGNMENT_VALUES[$attribute],true))throw new \RuntimeException('Unsupported explicit editor alignment value.');
+            } elseif(!in_array($attribute,['className','anchor'],true)||!is_string($value)||strlen($value)>4000||preg_match('/[<>\x00-\x1f"\']/', $value))throw new \RuntimeException('Unsupported or unsafe explicit editor attribute.');
+            $block_attrs[$attribute]=$value;
+        }
+        $block_attrs = EditorAttributes::normalize($block_attrs, $block_def ?? []);
         $json = wp_json_encode($block_attrs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         // Assemble children (structural nesting) and inner_blocks (content InnerBlocks)

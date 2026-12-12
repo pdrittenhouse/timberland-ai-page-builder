@@ -39,6 +39,11 @@ final class FakeLLMClient implements LLMClientInterface {
         $this->script = $script;
     }
 
+    /** Test scripts must fetch the context required by the production generation contract. */
+    public function requestFieldsFirst(array $slugs): void {
+        array_unshift($this->script, [['name' => 'get_block_fields', 'input' => ['slugs' => $slugs]]]);
+    }
+
     /** Make the next call throw, for the no-key and API-error paths. */
     public static function throwing( string $message ): self {
         $client = new self();

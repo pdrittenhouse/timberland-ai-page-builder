@@ -1,0 +1,6 @@
+interface:
+  display_name: "Design To Site"
+  short_description: "Use the shared design-to-site workflow"
+  default_prompt: "Use $design-to-site for this task within its approved scope."
+policy:
+  allow_implicit_invocation: true

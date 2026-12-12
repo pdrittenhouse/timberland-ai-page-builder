@@ -13,10 +13,47 @@ use Timberland\Framework\FigmaUrl;
  */
 class RestController
 {
+    /** @var callable(?string): LLMClientInterface */
+    private $client_factory;
+
+    private HandoffRuntime $handoff;
+    private HandoffWorkflow $workflow;
+
+    public function __construct(?callable $client_factory = null, ?HandoffRuntime $handoff = null)
+    {
+        $this->client_factory = $client_factory ?? static fn(?string $model): LLMClientInterface => LLMClientFactory::create($model);
+        $this->handoff = $handoff ?? new HandoffRuntime();
+        if ($handoff !== null) {
+            // An injected runtime (tests, harnesses) must also govern the static enforcement points (receipt enrollment, scoped edits).
+            HandoffWorkflow::use(new HandoffWorkflow($handoff));
+        }
+        $this->workflow = HandoffWorkflow::current();
+    }
+
     private const NAMESPACE = 'taipb/v1';
 
     public function register_routes(): void
     {
+        foreach (['inspect','prepare','apply','status','recover'] as $operation) {
+            register_rest_route(self::NAMESPACE, '/project/promotion/'.$operation, [
+                'methods'=>'POST','permission_callback'=>[$this,'can_manage'],
+                'callback'=>static function(\WP_REST_Request $request)use($operation){
+                    try{$body=$request->get_json_params();if(!is_array($body))throw new \RuntimeException('JSON object required.');$result=$operation==='inspect'?ProjectPromotion::inspect($body):ProjectPromotion::execute($operation,$body);$response=new \WP_REST_Response($result,200);$response->header('Cache-Control','private, no-store');return $response;}
+                    catch(\Throwable $error){return new \WP_Error('taipb_project_promotion',$error->getMessage(),['status'=>409]);}
+                }
+            ]);
+        }
+        foreach (['context','prepare','apply','recover','status','binding'] as $operation) {
+            register_rest_route(self::NAMESPACE, '/project/edits/'.$operation, [
+                'methods'=>'POST', 'permission_callback'=>[$this,'can_manage'],
+                'callback'=>static function(\WP_REST_Request $request)use($operation){
+                    try { $body=$request->get_json_params();if(!is_array($body))throw new \RuntimeException('JSON edit body required.');
+                        $result=ProjectEditing::$operation($body);$response=new \WP_REST_Response($result,200);$response->header('Cache-Control','private, no-store');return $response;
+                    } catch(\Throwable $error){return new \WP_Error('taipb_project_edit',$error->getMessage(),['status'=>409]);}
+                }
+            ]);
+        }
+
         register_rest_route(self::NAMESPACE, '/generate', [
             'methods' => 'POST',
             'callback' => [$this, 'handle_generate'],
@@ -108,6 +145,27 @@ class RestController
             ],
         ]);
 
+        register_rest_route(self::NAMESPACE, '/project/design-spec', ['methods'=>'POST','permission_callback'=>[$this,'can_manage'],'callback'=>[DesignIntakeRuntime::class,'handle']]);
+
+        register_rest_route(self::NAMESPACE, '/project/catalogue-snapshot', [
+            'methods'=>'GET', 'callback'=>[$this,'handle_project_catalogue_snapshot'],
+            'permission_callback'=>[$this,'can_manage'],
+            'args'=>['post_id'=>['type'=>'integer','default'=>0,'minimum'=>0]],
+        ]);
+
+        // Read-only preparation for the manual handoff: derives matching from the site's own catalogue. Writes nothing, calls no model.
+        register_rest_route(self::NAMESPACE, '/handoff/prepare', [
+            'methods'=>'POST', 'callback'=>[$this,'handle_handoff_prepare'], 'permission_callback'=>[$this,'can_edit'],
+        ]);
+        // Evaluates a returned developer result against the SERVER's pending record. Read-only: it decides, it never applies content or installs anything.
+        register_rest_route(self::NAMESPACE, '/handoff/developer-result', [
+            'methods'=>'POST', 'callback'=>[$this,'handle_handoff_developer_result'], 'permission_callback'=>[$this,'can_manage'],
+        ]);
+        // Explicit abandonment of a pending handoff: server-issued nonce + edit capability; distinct from silently omitting a result.
+        register_rest_route(self::NAMESPACE, '/handoff/cancel', [
+            'methods'=>'POST', 'callback'=>[$this,'handle_handoff_cancel'], 'permission_callback'=>[$this,'can_edit'],
+        ]);
+
         register_rest_route(self::NAMESPACE, '/manifest', [
             'methods' => 'GET',
             'callback' => [$this, 'handle_get_manifest'],
@@ -152,11 +210,25 @@ class RestController
             ],
         ]);
 
+        register_rest_route(self::NAMESPACE, '/generation/applied', [
+            'methods' => 'POST', 'callback' => [$this, 'handle_generation_applied'],
+            'permission_callback' => [$this, 'can_edit'],
+            'args' => ['post_id' => ['required' => true, 'type' => 'integer', 'minimum' => 1],
+                'receipt' => ['required' => true, 'type' => 'string']],
+        ]);
+
+        register_rest_route(self::NAMESPACE, '/checks/start', [
+            'methods' => 'POST', 'callback' => [$this, 'handle_check_start'],
+            'permission_callback' => [$this, 'can_edit'],
+            'args' => ['post_id' => ['required' => true, 'type' => 'integer', 'minimum' => 1]],
+        ]);
+
         register_rest_route(self::NAMESPACE, '/checks/report', [
             'methods' => 'POST',
             'callback' => [$this, 'handle_check_report'],
             'permission_callback' => [$this, 'can_edit'],
             'args' => [
+                'run_id' => ['required' => true, 'type' => 'string', 'pattern' => '^[a-f0-9]{32}$'],
                 'post_id' => [
                     'type' => 'integer',
                     'required' => true,
@@ -419,13 +491,21 @@ class RestController
             return new \WP_Error('taipb_empty_prompt', 'Prompt cannot be empty.', ['status' => 400]);
         }
 
+        // B2: direct generation returns markup with no block tree a developer result could bind to, so a pending handoff for this target
+        // (or an untargeted request while any is pending) refuses it BEFORE the model is called. The state is the server's, not a request flag.
+        try {
+            $this->workflow->assert_no_pending((int) $post_id, 'direct generation');
+        } catch (\RuntimeException $e) {
+            return new \WP_Error('taipb_handoff_pending', $e->getMessage(), ['status' => 409]);
+        }
+
         try {
             $store = Plugin::get_manifest_store();
             $rate_limiter = new RateLimiter();
             $generator = new MarkupGenerator($store, $rate_limiter);
 
             $model = $request->get_param('model');
-            $result = $generator->generate($prompt, $post_type, $post_id, $use_patterns, $model);
+            $result = $generator->generate($prompt, $post_type, $post_id, $use_patterns, $model, (array) ($request->get_param('decomposition') ?? []));
 
             return new \WP_REST_Response($result, 200);
         } catch (\RuntimeException $e) {
@@ -764,6 +844,87 @@ class RestController
         $validator = new MarkupValidator($manifest, Plugin::get_schema_oracle());
 
         return new \WP_REST_Response($validator->validate($markup), 200);
+    }
+
+    /** Read-only developer export. Explicitly disabled outside identified disposable environments. */
+    public function handle_project_catalogue_snapshot(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        try {
+            VerificationRun::require_isolation();
+            $snapshot=(new ProjectCatalogueRuntime())->capture((int)$request->get_param('post_id'));
+            return new \WP_REST_Response($snapshot,200,['Cache-Control'=>'private, no-store']);
+        } catch (\Throwable $error) {
+            return new \WP_Error('taipb_project_catalogue_unavailable',$error->getMessage(),['status'=>409]);
+        }
+    }
+
+    public function handle_handoff_prepare(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $input = $request->get_json_params();
+        if (!is_array($input) || strlen((string) wp_json_encode($input)) > 400000) {
+            return new \WP_Error('taipb_handoff_invalid', 'The handoff payload is missing or too large.', ['status' => 400]);
+        }
+        try {
+            $postId = (int) ($input['post_id'] ?? 0);
+            if ($postId > 0 && !$this->handoff->can_edit($postId)) {
+                return new \WP_Error('taipb_handoff_forbidden', 'You may not prepare a handoff for this page.', ['status' => 403]);
+            }
+            $content = $this->handoff->post_content_sha256($postId);
+            // B1: the ACTUAL project/registry snapshot, sealed and verified, is the authority for editor AND developer candidates.
+            $live = $this->handoff->effective($postId);
+            if ($live !== null) {
+                $analysis = HandoffExport::prepare_from_catalogue($input, $live['catalogue'], ['post_id' => $postId, 'post_type' => $this->handoff->post_type($postId), 'page_content_sha256' => $content]);
+            } else {
+                // No authoritative catalogue can be captured here (not an identified disposable environment, or a source changed): the manual
+                // export still works from the generation manifest, labelled as such, and creates no mandatory development gate.
+                $entries = HandoffExport::entries_from_manifest($this->handoff->manifest_store()->get());
+                $identity = HandoffExport::manifest_identity($entries);
+                $identity['page_content_sha256'] = $content;
+                $analysis = HandoffExport::prepare($input, $entries, $identity);
+            }
+            $workflow = $this->workflow->record_prepared($analysis, $postId);
+            return new \WP_REST_Response($analysis + ['workflow' => $workflow], 200, ['Cache-Control' => 'private, no-store']);
+        } catch (\InvalidArgumentException $error) {
+            return new \WP_Error('taipb_handoff_invalid', $error->getMessage(), ['status' => 400]);
+        } catch (\Throwable $error) {
+            return new \WP_Error('taipb_handoff_unavailable', $error->getMessage(), ['status' => 409]);
+        }
+    }
+
+    /**
+     * Evaluates a developer result against the SERVER's pending record for the page. The client's analysis, if sent at all, is only
+     * compared with that record. A block tree is required: approval is bound to the exact tree, never to the result alone.
+     */
+    public function handle_handoff_developer_result(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $manifest = $request->get_param('manifest');
+        $tree = $request->get_param('block_tree');
+        $postId = (int) $request->get_param('post_id');
+        if (!is_array($manifest) || !is_array($tree) || empty($tree['blocks'])) {
+            return new \WP_Error('taipb_handoff_invalid', 'A developer result manifest and the block tree it applies to are required.', ['status' => 400]);
+        }
+        if (!$this->workflow->pending($postId)) {
+            return new \WP_Error('taipb_handoff_none_pending', 'No pending handoff exists for this page; prepare one first.', ['status' => 409]);
+        }
+        $decision = $this->workflow->check($postId, ['tree_sha256' => HandoffWorkflow::tree_sha256($tree), 'markup_sha256' => str_repeat('0', 64)], $manifest, $request->get_param('analysis'), false);
+        return new \WP_REST_Response(['permitted' => $decision['permitted'], 'reasons' => $decision['reasons'], 'state' => $decision['state'], 'authorization' => 'none',
+            'note' => 'A decision only. Approval is recorded when the exact tree is assembled; nothing was applied.'], $decision['permitted'] ? 200 : 409, ['Cache-Control' => 'private, no-store']);
+    }
+
+    /** Explicit, nonce-protected abandonment of the pending handoff for a page. Nothing is saved or published. */
+    public function handle_handoff_cancel(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $postId = (int) $request->get_param('post_id');
+        $nonce = $request->get_param('nonce');
+        if (!is_string($nonce) || $nonce === '') {
+            return new \WP_Error('taipb_handoff_invalid', 'The cancel confirmation is required.', ['status' => 400]);
+        }
+        try {
+            $result = $this->workflow->cancel($postId, $nonce, (string) ($request->get_param('reason') ?? ''));
+        } catch (\RuntimeException $error) {
+            return new \WP_Error('taipb_handoff_cancel_refused', $error->getMessage(), ['status' => 403]);
+        }
+        return new \WP_REST_Response($result, $result['cancelled'] ? 200 : 404, ['Cache-Control' => 'private, no-store']);
     }
 
     /**
@@ -1106,8 +1267,9 @@ class RestController
             'expected' => !empty($settings['expect_post_publish_checks']),
             'published' => 'publish' === get_post_status($post_id),
             'pending' => $generated
-                && CheckQueue::needs_check($report, (string) get_post_field('post_modified_gmt', $post_id)),
+                && CheckQueue::pending_for($post_id),
             'report' => $report,
+            'generation_state' => get_post_meta($post_id, GenerationReceipt::STATE, true),
         ], 200);
     }
 
@@ -1118,6 +1280,23 @@ class RestController
      * and reads `checked_modified` from the post itself rather than from the body -- a page edited
      * mid-run must stay pending rather than be marked checked against markup it no longer has.
      */
+    public function handle_check_start(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        try {
+            return new \WP_REST_Response(VerificationRun::begin((int) $request->get_param('post_id')), 200);
+        } catch (\RuntimeException $e) {
+            return new \WP_Error('taipb_check_unavailable', $e->getMessage(), ['status' => 409]);
+        }
+    }
+
+    public function handle_generation_applied(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        if (!GenerationReceipt::apply((int) $request->get_param('post_id'), (string) $request->get_param('receipt'))) {
+            return new \WP_Error('taipb_generation_not_saved', 'Saved content does not match an available receipt.', ['status' => 409]);
+        }
+        return new \WP_REST_Response(['enrolled' => true], 200);
+    }
+
     public function handle_check_report(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
         $post_id = (int) $request->get_param('post_id');
@@ -1133,7 +1312,11 @@ class RestController
             return new \WP_Error('taipb_forbidden', 'Not allowed to record a report for this post.', ['status' => 403]);
         }
 
-        CheckQueue::record_report($post_id, (array) $request->get_param('report'));
+        try {
+            VerificationRun::finish($post_id, (string) $request->get_param('run_id'), (array) $request->get_param('report'));
+        } catch (\RuntimeException $e) {
+            return new \WP_Error('taipb_stale_check', $e->getMessage(), ['status' => 409]);
+        }
 
         return new \WP_REST_Response(['stored' => true, 'report' => CheckQueue::report_for($post_id)], 200);
     }
@@ -1161,19 +1344,23 @@ class RestController
             );
         }
 
-        $types = $manifest['blocks'][$block]['field_type_map'] ?? [];
-        $fields = [];
-
-        foreach (array_keys($manifest['blocks'][$block]['field_key_map'] ?? []) as $field) {
-            // Clone fields are ACF scaffolding, always empty, and rebuilt server-side.
-            if ('clone' === ($types[$field] ?? '')) {
-                continue;
+        $selection = [];
+        foreach (['fields', 'categories', 'offset', 'limit'] as $key) {
+            $value = $request->get_param($key);
+            if (null !== $value) {
+                $selection[$key] = $value;
             }
-
-            $fields[] = (string) $field;
         }
-
-        return new \WP_REST_Response(['block' => $block, 'fields' => $fields], 200);
+        try {
+            $contract = FieldContext::select($manifest['blocks'][$block], $selection, Plugin::get_schema_oracle()->schema_for($block));
+        } catch (\RuntimeException $e) {
+            return new \WP_Error('taipb_invalid_field_selection', $e->getMessage(), ['status' => 400]);
+        }
+        return new \WP_REST_Response([
+            'block' => $block,
+            'fields' => array_column($contract['fields'], 'name'),
+            'contract' => $contract,
+        ], 200);
     }
 
     /**
@@ -1261,7 +1448,7 @@ class RestController
             $manifest = $store->get();
 
             $prompt_builder = new StructurePromptBuilder($manifest);
-            $client = LLMClientFactory::create($model);
+            $client = ($this->client_factory)($model);
 
             // Tool mode, matching what MarkupGenerator already does for direct mode.
             //
@@ -1319,6 +1506,8 @@ class RestController
                 $api_response = $client->generate($system_prompt, $prompt);
             }
 
+            GapLog::record($use_tools ? $gap_tool->gaps() : [], $prompt, get_current_user_id());
+
             // Parse the JSON block tree from the response
             $block_tree = $this->parse_block_tree($api_response['content']);
 
@@ -1345,11 +1534,31 @@ class RestController
                             strlen((string) $api_response['content']),
                             (string) ($api_response['stop_reason'] ?? 'unknown')
                         ),
-                    ['status' => 422, 'stop_reason' => $api_response['stop_reason'] ?? null]
+                    ['status' => 422, 'stop_reason' => $api_response['stop_reason'] ?? null,
+                        'gaps' => $use_tools ? $gap_tool->gaps() : [], 'withheld' => $use_tools ? $context_tool->withheld() : []]
                 );
             }
 
+            try {
+                StructureContract::assert_tree($block_tree, $manifest, $use_tools ? array_values(array_diff($context_tool->served(), $context_tool->withheld())) : null);
+            } catch (\RuntimeException $e) {
+                return new \WP_Error('taipb_invalid_structure', $e->getMessage(), ['status' => 422,
+                    'gaps' => $use_tools ? $gap_tool->gaps() : [],
+                    'withheld' => $use_tools ? $context_tool->withheld() : []]);
+            }
+            $gaps = $use_tools ? $gap_tool->gaps() : [];
+
             return new \WP_REST_Response([
+                'gaps' => [
+                    'reported' => $gaps,
+                    'unknown_blocks' => $use_tools ? $context_tool->unknown() : [],
+                    'has_gaps' => [] !== $gaps || ($use_tools && [] !== $context_tool->unknown()),
+                ],
+                'context' => $use_tools ? [
+                    'mode' => 'tools', 'budget' => $budget->report(),
+                    'served' => $context_tool->served(), 'withheld' => $context_tool->withheld(),
+                    'unknown' => $context_tool->unknown(),
+                ] : null,
                 'block_tree' => $block_tree,
                 'api_response' => [
                     'model' => $api_response['model'],
@@ -1389,15 +1598,25 @@ class RestController
         }
 
         try {
-            $store = Plugin::get_manifest_store();
+            $store = $this->handoff->manifest_store();
             $manifest = $store->get();
 
+            StructureContract::assert_tree($block_tree, $manifest);
             // Assemble markup from block tree
             $assembler = new MarkupAssembler($manifest);
             $markup = $assembler->assemble($block_tree);
 
+            // B2: the gate is mandatory whenever the SERVER holds a pending handoff covering this target. The decision derives from that
+            // record and the actual tree/markup/content; developer_result and handoff_analysis are only evidence offered for it. Omitting or
+            // nulling either cannot bypass a pending gate, and a caller's own analysis is only compared with the server's.
+            $decision = $this->workflow->check((int) $post_id, ['tree_sha256' => HandoffWorkflow::tree_sha256($block_tree), 'markup_sha256' => HandoffWorkflow::markup_sha256($markup)],
+                $request->get_param('developer_result'), $request->get_param('handoff_analysis'));
+            if (!$decision['permitted']) {
+                return new \WP_Error('taipb_developer_result_refused', 'Content application refused: ' . implode(' ', $decision['reasons']), ['status' => 409]);
+            }
+
             // Validate the assembled markup
-            $validator = new MarkupValidator($manifest, Plugin::get_schema_oracle());
+            $validator = new MarkupValidator($manifest, $this->handoff->schema_oracle());
             $validation = $validator->validate($markup);
 
             // Save to history if prompt is provided
@@ -1415,6 +1634,11 @@ class RestController
             $response = [
                 'markup' => $markup,
                 'validation' => $validation,
+                'generation' => $validation['valid'] ? GenerationReceipt::offer($post_id, $markup, 'structured', [
+                    'design' => (array) ($request->get_param('decomposition') ?? []),
+                    'gaps' => (array) ($request->get_param('gaps') ?? []),
+                    'withheld' => (array) ($request->get_param('withheld') ?? []),
+                ]) : null,
             ];
 
             // FG4 step 3. Validation says every field NAME is real; it says nothing about whether
@@ -1424,7 +1648,7 @@ class RestController
             $decomposition = $request->get_param('decomposition');
 
             if (is_array($decomposition) && !empty($decomposition['sections'])) {
-                $response['fidelity'] = FidelityReport::compare($decomposition, $block_tree);
+                $response['fidelity'] = FidelityReport::compare($decomposition, $block_tree, $manifest);
             }
 
             return new \WP_REST_Response($response, 200);

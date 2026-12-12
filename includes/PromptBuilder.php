@@ -12,49 +12,12 @@ if (!defined('ABSPATH')) {
  */
 class PromptBuilder
 {
-    /** Blocks that are always included (layout scaffolding). */
-    /**
-     * ACF field types that carry CONTENT rather than presentation.
-     *
-     * Only these are listed in the prompt. The rest -- `number`, `select`, `true_false`,
-     * `color_picker`, `editor_palette` and friends -- are the spacing, colour, alignment and
-     * visibility scaffolding that ACF clone expansion multiplies across every block, and the
-     * design system already has defaults for all of it.
-     *
-     * Measured on `acf/promo`, the worst case on natural-rose: 503 non-clone fields, of which
-     * **50 (10%) are content-bearing**. The remainder is 134 `number`, 115 `select`, 58 `group`,
-     * 57 `true_false`, 38 `editor_palette` and 38 `color_picker`. Listing all of them cost ~4,558
-     * tokens for that one block, against a 3,000-8,000 allowance for the whole of component
-     * context.
-     *
-     * A request that genuinely wants styling ("a hero with a blue background") is not served by
-     * this and is the obvious next step -- include the styling fields that match the request
-     * rather than all of them or none. Until then the omission is stated in the prompt so the
-     * model leaves those fields alone instead of inventing names for them.
-     */
-    private const CONTENT_FIELD_TYPES = [
-        'text',
-        'textarea',
-        'wysiwyg',
-        'image',
-        'link',
-        'url',
-        'email',
-        'post_object',
-        'relationship',
-        'page_link',
-        'gallery',
-        'file',
-        'oembed',
-        'repeater',
-    ];
-
     /**
      * The whole allowance for component context, from the cost model: 3,000-8,000 tokens.
      *
      * Every other ceiling here is derived from this one at runtime rather than fixed, because
      * fixed per-section numbers cannot add up when one of the sections is operator input.
-     * Measured on natural-rose after activation: the site's `custom_system_prompt` is 6,107
+     * Measured on the first reference site after activation: the site's `custom_system_prompt` is 6,107
      * characters (~1,533 tokens) of site-analysis prose, appended as SITE-SPECIFIC INSTRUCTIONS
      * and previously unbudgeted, which took an otherwise-compliant prompt to 8,024. The option
      * was empty every time this was measured through a probe harness, so the gap only appeared
@@ -76,8 +39,8 @@ class PromptBuilder
      * Token ceiling for the REFERENCE PATTERNS section.
      *
      * These are few-shot examples: a saved editor pattern's FULL markup, and a saved pattern can
-     * be arbitrarily long. Measured on updater-starter, two of them cost 3,655 tokens and pushed
-     * an otherwise-compliant prompt to 9,792 -- natural-rose has no saved patterns at all, so
+     * be arbitrarily long. Measured on the second reference site, two of them cost 3,655 tokens and pushed
+     * an otherwise-compliant prompt to 9,792 -- the first reference site has no saved patterns at all, so
      * the same code produced 6,449 there and the overage was invisible until both were measured.
      *
      * Budgeted lower than the blocks section deliberately. Blocks are the CONTRACT the model
@@ -238,7 +201,7 @@ You generate WordPress Gutenberg block markup for a site using ACF (Advanced Cus
 - Leaf blocks (jsx: false) use self-closing tags:
   `<!-- wp:acf/block-name {"name":"acf/block-name","data":{...},"mode":"preview","alignText":"left","alignContent":"top"} /-->`
 
-- IMPORTANT: Always include `"alignText":"left"` and `"alignContent":"top"` in the block JSON alongside `"mode":"preview"`. These are required for Gutenberg block validation.
+- Include `"mode":"preview"`. Include `alignText` and `alignContent` only when the block's supports list declares them; unsupported editor attributes are dropped by Gutenberg. Use supported fields for alignment on other blocks.
 
 ## CRITICAL: ACF Data Object
 Every ACF block has a `data` object in its JSON. Set the field by NAME only:
@@ -321,8 +284,8 @@ Container blocks can have BOTH data fields AND InnerBlocks (child blocks between
 - For boolean/toggle fields, use "1" (true) or "0" (false) as strings.
 - For select/radio fields, use the choice value (not label).
 - For color fields using theme palette, use the color object format: `{"name":"primary","slug":"primary","color":"var(--primary)","text":"has-text-color has-primary-color","background":"has-background has-primary-background-color"}`.
-- Leave styling fields (padding, margin, bg_color) empty unless the user requests specific styling.
-- Always include `"mode":"preview","alignText":"left","alignContent":"top"` in the block JSON.
+- Confirmed design values are requested styling. Fetch their fields/categories; never invent names.
+- Include `"mode":"preview"`; only add `alignText`/`alignContent` when declared in that block's supports.
 
 ## CRITICAL: Image Fields (Module: Image)
 Many blocks use a cloned "Module: Image" with THREE related fields. Image fields in each block's field list are annotated with `[IMAGE_TYPE]`, `[IMAGE_FILE]`, or `[IMAGE_URL]`. These MUST be used together correctly:
@@ -362,7 +325,7 @@ RULES;
         $dropped = [];
 
         // Reserve for the dropped-block notice BEFORE filling, at its worst case: every
-        // non-core candidate named. Measured at 132 tokens for 29 blocks on natural-rose, which
+        // non-core candidate named. Measured at 132 tokens for 29 blocks on the first reference site, which
         // is what pushed an otherwise-exact budget 48 over -- the notice was emitted after the
         // ceiling had already been reached and was never counted against it. The worst case is
         // computable here, so it is reserved rather than estimated.
@@ -385,7 +348,7 @@ RULES;
             // Each block's text is built first and MEASURED before being appended. Testing
             // `$spent >= budget` on entry was the first attempt and let one oversized block
             // overshoot by however large it happened to be -- measured at 598 tokens over on
-            // updater-starter. The cost has to be known before the decision, not after.
+            // the second reference site. The cost has to be known before the decision, not after.
             $entry = $this->render_block_entry($name, $block);
 
             $cost = intdiv(strlen($entry), 4);
@@ -477,7 +440,7 @@ RULES;
      * Returns '' for a block the manifest does not have, which the caller must treat as "do not
      * offer this block", never as "a block with no fields".
      */
-    public function describe_block(string $block_name): string
+    public function describe_block(string $block_name, array $selection = []): string
     {
         $block = $this->manifest['blocks'][$block_name] ?? null;
 
@@ -485,13 +448,13 @@ RULES;
             return '';
         }
 
-        return $this->render_block_entry($block_name, $block);
+        return $this->render_block_entry($block_name, $block, $selection);
     }
 
     /**
      * @param array<string, mixed> $block
      */
-    private function render_block_entry(string $name, array $block): string
+    private function render_block_entry(string $name, array $block, array $selection = []): string
     {
         $entry = '';
         $entry .= "## {$block['title']} (`{$name}`)\n";
@@ -530,7 +493,7 @@ RULES;
         // with the authoritative keys." So every key sent to the model was discarded and
         // recomputed server-side.
         //
-        // Measured on natural-rose's real 48-block manifest before this change: the
+        // Measured on the first reference site's real 48-block manifest before this change: the
         // `name => key` pairs were **97% of the entire per-block prompt cost** -- 10,060
         // non-clone fields, ~143,000 tokens if every block were described, against a
         // 3,000-8,000 token allowance for all component context. A single request for "a
@@ -540,41 +503,19 @@ RULES;
         // Clone-type fields stay skipped: they are internal ACF scaffolding (always empty
         // strings) used to rebuild nested structures, and the post-processor handles them.
         if (!empty($block['field_key_map'])) {
-            $type_map = $block['field_type_map'] ?? [];
-            $listed = 0;
-            $omitted = 0;
-            $lines = '';
-
-            foreach ($block['field_key_map'] as $field_name => $field_key) {
-                $type = $type_map[$field_name] ?? '';
-
-                if ($type === 'clone') {
-                    continue;
-                }
-
-                if (!in_array($type, self::CONTENT_FIELD_TYPES, true)) {
-                    $omitted++;
-                    continue;
-                }
-
-                $annotation = $this->get_image_annotation($name, $field_name, $type_map);
-                $lines .= "  {$field_name}{$annotation}\n";
-                $listed++;
+            $oracle = $this->oracle ??= function_exists('get_template_directory') ? Plugin::get_schema_oracle() : null;
+            $contract = FieldContext::select($block, $selection, $oracle ? $oracle->schema_for($name) : null);
+            $entry .= "\nField contracts; omitted metadata is unknown:\n";
+            foreach ($contract['fields'] as $field) {
+                $entry .= '  ' . $field['name'] . $this->get_image_annotation($name, $field['name'], $block['field_type_map'] ?? []) . "\n";
             }
-
-            if ($listed > 0) {
-                $entry .= "\nContent fields (give each a value in `data`; field keys are added for you):\n";
-                $entry .= "```\n" . $lines . "```\n";
-            }
-
+            $compact = $contract;
+            $compact['fields'] = array_map(static fn($field) => array_filter($field, static fn($v, $key) => null !== $v && (!in_array($key, ['metadata_complete', 'unset_allowed', 'default_known'], true) || false !== $v), ARRAY_FILTER_USE_BOTH), $contract['fields']);
+            unset($compact['categories']);
+            $entry .= wp_json_encode($compact, JSON_UNESCAPED_SLASHES) . "\n";
+            $omitted = count(array_filter($block['field_type_map'] ?? [], static fn($type) => 'clone' !== $type)) - count($contract['fields']);
             if ($omitted > 0) {
-                // Say that they exist. Without this the model infers the listed set is
-                // exhaustive and invents names for styling it wants to set -- which the
-                // schema validator now rejects, turning a silent omission into a failed
-                // generation. Telling it to leave them alone is cheaper than either.
-                $entry .= "- {$omitted} further styling/layout fields exist (spacing, colour,"
-                    . " alignment, visibility). They are not listed: leave them unset and the"
-                    . " design system's defaults apply. Do NOT invent names for them.\n";
+                $entry .= "- {$omitted} further styling/layout fields exist; additional content may require pagination. Fetch exact fields/categories with pagination when needed. Do NOT invent names.\n";
             }
         } else {
             // A block the manifest knows but has NO fields for.
@@ -1093,7 +1034,7 @@ RULES;
             }
 
             // TRUNCATE rather than skip. Exempting "at least one example" from the ceiling was
-            // the first attempt and did nothing: a single saved pattern on updater-starter is
+            // the first attempt and did nothing: a single saved pattern on the second reference site is
             // ~3,655 tokens on its own, so the exemption let the whole overage through. A
             // truncated example still shows the block nesting, which is the only thing this
             // section is for -- the content inside it is throwaway sample copy.
