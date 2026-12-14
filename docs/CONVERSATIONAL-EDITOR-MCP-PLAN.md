@@ -8,6 +8,8 @@ Build a conversational page builder in WordPress and expose the same underlying 
 
 Deliver draft creation and revision first. Treat shared pattern changes, publishing, and editing live pages as distinct milestones with explicit scope and review.
 
+Add configurable governance and a human review pipeline so covered content cannot be published by the plugin or its MCP tools without the required review. Site-wide enforcement is a separate, explicitly defined capability: do not claim a WordPress-wide publishing gate until every supported publishing path and its limitations have been tested.
+
 An editor should be able to describe a page, review a proposed plan, answer questions, build a draft, and continue asking for targeted revisions. The assistant should explain component choices and gaps, preserve unrelated content, and give useful feedback throughout.
 
 ## Existing foundation and boundaries
@@ -69,7 +71,7 @@ For edits to the open page:
 - Apply approved changes through editor block APIs, preserving unrelated blocks, ACF data, attributes, manual edits, and WordPress undo where supported.
 - Detect a target changed since proposal preparation; request review or regeneration rather than overwriting newer content.
 - Continue the applicable handoff, generation-receipt, and verification flows.
-- Leave save and publish under normal WordPress controls in this milestone.
+- Leave save and publish under normal WordPress controls in this milestone; once governance is enabled for content, those controls must honor the configured review gate.
 
 **Acceptance:** an editor can create a page from text, review and apply a change, manually edit it, then request a targeted follow-up without losing unrelated work.
 
@@ -173,9 +175,37 @@ Code-registered pattern source changes require identifying the owning tier and u
 
 **Acceptance:** users can create, read, edit, duplicate, detach, and use supported saved pattern types; a shared change cannot be mistaken for a page-only change.
 
+## Milestone 6a: Governance and human review
+
+Build a review pipeline for AI-assisted drafts, proposed changes to published pages, and—when enabled—shared pattern changes. Provide a review queue in the plugin dashboard and a status summary in the editor. The pipeline is a distinct human editorial approval; existing developer-handoff approvals, generation receipts, automated validation, and model responses do not substitute for it.
+
+### Policy and roles
+
+- Provide a site-level policy managed by an authorized administrator: covered content types and actions, whether review is required, eligible reviewer and publisher capabilities, the number or stages of approvals, optional separation of author and reviewer, and how rejected or expired reviews are handled. Define initial conservative defaults and migration/activation behavior before rollout; do not silently apply a restrictive policy to existing sites.
+- Model authors, reviewers, publishers, and administrators as capabilities mapped to WordPress users and roles, not model-provided claims. Recheck permissions at submit, approval, and publication. An external assistant or its MCP application-password connection cannot approve on behalf of a human merely because it invokes a tool; require a separately authenticated human action in the WordPress review interface. Approval does not itself grant publishing rights.
+- Let administrators assign or identify reviewers, view the review queue, and change policy with appropriate authorization. Show policy scope and effect before saving. Record policy changes; define how existing pending approvals are re-evaluated when policy or a reviewer's access changes.
+- Allow configurable exceptions only through a separately authorized, explicitly reasoned human override, if the site chooses to enable them. Record the actor, reason, content version, policy, and time. Overrides must not be silently available to agents or imply bypass of unrelated WordPress controls.
+
+### Review workflow and evidence
+
+Use an explicit lifecycle such as draft → submitted → in review → changes requested or approved → published, with withdrawal, resubmission, and expiration where configured. WordPress post status and review state are distinct; define their mapping and behavior for draft, pending, scheduled, published, trashed, and restored content.
+
+The review screen should show the exact proposed revision and rendered preview where available, a diff against the relevant prior version, author and AI-assistance provenance, selected Figma/image references, validation and verification results, unresolved issues, and known shared-pattern impacts. Restrict access to private content and references. Distinguish checks that passed, failed, were skipped, or are unavailable; automated checks inform the human decision but do not approve for them. Reviewers can approve, request changes with comments, or reject; authors can inspect the feedback and resubmit. Notify users in the dashboard; any email or other delivery integration requires separate configuration and user authorization.
+
+Bind every approval to a server-measured immutable candidate identity and policy version, including post content, relevant settings and metadata, selected template, and dependencies that influence the published result. Determine how referenced media and synced patterns are versioned or measured; where dependency changes cannot be detected reliably, mark review stale or require renewed review rather than implying they are covered. Changes after submission invalidate or require re-review according to a documented policy; keep historical decisions for audit. Recheck the candidate, permissions, approvals, dependencies, policy and required checks immediately at publish or scheduled execution, with concurrency protection so a change cannot slip between verification and publication.
+
+### Enforcement and operations
+
+- Enforce the gate on all plugin-owned publishing and apply operations, including MCP and scheduled actions. WordPress editor publishing must also be gated for the configured scope before advertising the workflow as effective in the editor. Inventory and test relevant WordPress REST, editor, quick/bulk edit, WP-CLI, scheduled transition and third-party integration paths; explicitly document unsupported or privileged bypass paths. Do not promise protection against direct database access, disabled plugin enforcement, or incompatible third-party code.
+- Decide and test fail-closed behavior for covered actions when policy, approval or audit state cannot be verified. Define migration, plugin deactivation, failure recovery and break-glass behavior with clear administrative visibility; no implicit bypass. Ensure edits to already-published content and shared patterns cannot evade review through a separate update path. Do not block ordinary ungoverned content outside the chosen policy scope.
+- Record append-only or tamper-evident, access-controlled events for submission, review decisions, changes, invalidation, policy updates, overrides and publish outcomes. Include actor, time, target, candidate and policy identity, decision and reason; never record secrets. Define retention, export, deletion, multisite boundaries, and the limits of audit integrity.
+- Expose review status and queues in the dashboard and editor; MCP may read status and prepare or submit a review request if authorized, but human approval occurs in the WordPress review UI. Show actionable reasons when publishing is blocked, without leaking private reviewer comments.
+
+**Acceptance:** an author creates or revises covered content and submits it; an eligible human reviews the exact candidate and approves or requests changes; publishing succeeds only while required approvals and policy are valid. An intervening content, relevant dependency or policy change invalidates approval, and unsupported enforcement paths are disclosed rather than presented as protected.
+
 ## Milestone 7: Publishing and live editing
 
-Add explicit MCP publishing only after draft workflows are reliable. Check publish permissions separately. Stage and preview changes to already-published pages, then recheck permissions, validation, and the content version at apply time. Provide an audit trail and tested revision or recovery path. Evaluate a site-hosted MCP endpoint separately after use of the local bridge.
+Add explicit MCP publishing only after draft workflows and the configured human-review gate are reliable. Check publish permissions separately. Stage and preview changes to already-published pages, then recheck permissions, approval, policy, validation, and the content version at apply time. Provide an audit trail and tested revision or recovery path. Evaluate a site-hosted MCP endpoint separately after use of the local bridge.
 
 ## Verification
 
@@ -196,6 +226,8 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 - New installation, upgrade of an already-active installation, multisite boundaries, storage migration, retention/export/uninstall, and disabled or missing dependencies.
 - WordPress autosave, locks and an independently opened editor with unsaved changes; explicitly test the uncertain-state refusal path. Test duplicate requests and partial-failure recovery for draft and shared-pattern writes.
 - Accessible keyboard and screen-reader operation of the dashboard, editor conversation, review, and approval flows; supported responsive admin layouts.
+- Human-review transitions, reviewer and publisher capabilities, optional separation of duties, exact-version binding, rejected and expired reviews, policy changes, changed media or shared-pattern dependencies, concurrent edits, and scheduled publish rechecks.
+- Governed publishing through the editor, REST, MCP, quick/bulk edit, WP-CLI and scheduler as supported; intentionally test disabled-plugin, unavailable storage, third-party integration and documented bypass behavior. Verify model or MCP calls cannot impersonate a reviewer and audit records do not leak private data.
 
 ## Milestone dependencies and release gates
 
@@ -204,10 +236,10 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 3. Add reference continuity and pattern discovery/use after their source, permission, and fidelity contracts are covered. The dashboard can expose these as each capability is ready.
 4. Enable MCP draft writes only after the same draft service, conflict handling, connection setup, and real-client acceptance tests pass. Provide read-only tools earlier if useful.
 5. Enable shared-pattern definition writes only after impact disclosure, permissions, overrides/bindings and recovery tests pass; retain a read-only fallback for unsupported cases.
-6. Defer publishing and live-page writes until staging, conflict handling, recovery and audit are demonstrated. Release each milestone with operator documentation, migration notes, feature disablement and a rollback path.
+6. Deliver governance policy, the human review queue, and verified enforcement for each claimed publishing path before enabling governed publishing and live-page writes. Demonstrate staging, conflict handling, recovery and audit. Release each milestone with operator documentation, migration notes, feature disablement and a rollback path.
 
 ## Delivery and planning budget
 
-Deliver milestones 1–5 incrementally, beginning with text conversation, the site-wide dashboard and basic usage accounting, and safe draft edits. Dashboard draft creation requires the production draft service planned in milestone 5; deliver the service earlier as a dependency rather than substituting the isolated-only editing API. Add richer cost and administrative controls as accounting coverage is verified. Add shared-pattern creation and editing after page edits and pattern identity are reliable. Treat publishing and live edits as a separate release decision.
+Deliver milestones 1–5 incrementally, beginning with text conversation, the site-wide dashboard and basic usage accounting, and safe draft edits. Dashboard draft creation requires the production draft service planned in milestone 5; deliver the service earlier as a dependency rather than substituting the isolated-only editing API. Add richer cost and administrative controls as accounting coverage is verified. Add shared-pattern creation and editing after page edits and pattern identity are reliable. Deliver governance and human review before governed publishing and live edits; treat publication as a separate release decision.
 
-The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; a further **$25–$100+** was provisionally allowed for those additions. These figures also predate the dependency and release-gate review above and are not a reliable current project quote. Re-estimate after the runtime matrix, storage, provider adapters, test fixture and draft service are scoped. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
+The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; a further **$25–$100+** was provisionally allowed for those additions. These figures also predate the dependency review and human-review governance milestone and are not a reliable current project quote. Re-estimate after the runtime matrix, storage, provider adapters, test fixture, draft service, and governance policy and enforcement scope are specified. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
