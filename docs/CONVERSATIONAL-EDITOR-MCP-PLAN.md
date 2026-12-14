@@ -18,19 +18,31 @@ An editor should be able to describe a page, review a proposed plan, answer ques
 - Image interpretation currently communicates reduced fidelity relative to a Figma frame. Keep that information visible.
 - Existing insertion supports append, insert at cursor, and replace all, and connects generated content to verification.
 - Generation history already records some token counts and the plugin has output-token, component-context, and per-user request limits. Existing coverage must be inventoried before extending it; the plugin does not currently impose a provider spending cap. See `privacy-and-costs.md`.
+- `LLMClientInterface` currently exposes generation, image, retry, and bounded tool-call methods rather than a general multi-turn conversation contract. Its usage fields differ by method. The OpenAI image path is documented as not yet verified against a live service; preserve that status until an actual provider test passes.
+- The current admin menu is an administrator-only settings page and curation submenu; the dashboard needs its own capability-aware entry point and asset loading. Activation currently creates the history table, so existing installations also need a versioned upgrade path for new storage.
 - `ProjectEditing` is limited to provisioned disposable projects and `ProjectPromotion` to synthetic destinations. They offer useful patterns but are not production write APIs. Do not bypass their isolation or handoff controls.
 
 ## Architecture
 
 Create shared page-building services in the plugin for site and content discovery, reference interpretation, session state, layout planning, validation, scoped proposals, preview, version checks, and audit information. Reuse existing implementation where appropriate and preserve current permissions, handoff gates, generation receipts, and verification enrollment.
 
-Expose those services through two interfaces:
+Expose those services through three interfaces:
 
 1. **WordPress dashboard:** a site-wide conversation and management interface that does not require an existing page.
 2. **WordPress editor:** a conversational panel that works with the open editor's current state, including unsaved changes.
 3. **MCP:** initially a local bridge connecting an external assistant to authenticated WordPress services. WordPress remains responsible for permissions and content semantics.
 
 MCP provides tools to external clients; it does not itself add a conversation interface to WordPress. Define bounded, versioned service contracts and identify every side effect, including model calls and possible history or media writes.
+
+### Decisions and prerequisites before implementation
+
+- **Supported runtime:** determine and document minimum supported WordPress, PHP, ACF, Timberland and browser versions; verify pattern APIs, editor state APIs, application-password availability and preview behavior against that matrix. Provide actionable capability checks and a graceful disabled state for missing dependencies. Keep existing installs working through feature gates where needed.
+- **Conversation orchestration:** extend or replace the provider-neutral client contract to represent multi-turn messages, image inputs, tool calls and per-call usage across supported providers. Define turn and token limits, context compaction that retains decisions and reference provenance, model capability negotiation, cancellation, timeouts and recovery after interruptions. No model may execute a write directly: services validate proposals and enforce the user's permissions and confirmation at apply time.
+- **Trust boundaries:** treat page content, pattern text, images, Figma content, MCP results and provider output as untrusted data, not authority. Validate tool arguments and output, enforce server-side authorization and scope, and prevent retrieved content from expanding privileges or issuing actions. Escape rendered chat and proposal content, and avoid logging credentials or hidden content.
+- **Persistence and upgrade:** choose versioned, multisite-aware storage for sessions, references, proposals, usage and audit events, with indexes, upgrade migrations for already-active installs, rollback/recovery behavior, retention, deletion/export and explicit uninstall policy. Document which records are per site, per user or shared; do not equate deleting a conversation with deleting its pages or media.
+- **Draft service:** build and verify a production-authorized draft service as a prerequisite for dashboard and MCP page creation. It must retain native WordPress and ACF data, post status and relevant metadata; enforce capabilities, validation and the existing handoff/receipt rules; support durable idempotency and revision or recovery; and handle partial failures without duplicate drafts. It must never repurpose or weaken the disposable-project editing service.
+- **Editor and server coordination:** define a state/version handshake for handoff between dashboard, MCP and editor. A server cannot generally inspect another browser's unsaved blocks: use WordPress locks and any explicit editor heartbeat/session signal only where available; report uncertainty and refuse or defer potentially conflicting remote writes rather than claiming unsaved work was detected. Confirm behavior for autosave, revisions, post locks, selected blocks and editor disconnects.
+- **Transport:** choose and pin an MCP SDK, protocol version, stdio runtime and supported clients during implementation. Document installation, compatible Node versions, upgrades and credential storage/revocation; keep protocol stdout clean. Use TLS for remote WordPress connections, authenticate as an identifiable user, and enforce capabilities on the server. Application passwords provide user-level access rather than fine-grained token scopes; avoid claiming otherwise. Establish behavior if application passwords are disabled or the site is local-only. Re-evaluate rather than silently expose a public endpoint.
 
 ## Milestone 1: Shared foundation
 
@@ -39,6 +51,7 @@ MCP provides tools to external clients; it does not itself add a conversation in
 3. Define structured contracts for site and page context, reference provenance, plans, pattern identities, proposed changes, validation, fidelity, verification, warnings, and failures.
 4. Use the actual WordPress registry and active tier relationships as runtime authorities. Distinguish the AI manifest, registered block patterns, and other framework manifests.
 5. Preserve the current one-shot workflows and their enforcement points. Add explicit authorization for any new production workflow rather than reusing isolated editing as a live-site API.
+6. Implement and test the shared production draft service, storage upgrades and multi-turn provider contract before dashboard draft creation or MCP write adapters depend on them. Decide supported runtimes and feature gates before choosing an MCP SDK.
 
 **Acceptance:** existing text, Figma, and image workflows continue to function; shared services can inspect and validate a proposal in a real WordPress fixture.
 
@@ -67,7 +80,7 @@ Add a plugin admin dashboard for conversations that begin without an existing pa
 - Start, name, find, resume, and delete conversations; show recent work, linked drafts, current status, and pending decisions. Scope visibility and actions to the user's permissions, with any administrative overview controlled separately.
 - Let a user ask site-wide questions, inspect available blocks and patterns, search permitted content and media, attach a Figma frame or image, and plan new work without selecting a page first.
 - Support a page-creation flow: agree on the brief and plan, create an authorized WordPress draft with native content, report the result, and link to its editor and preview. Recheck create and edit capabilities at the point of each action. Detect retries to avoid duplicate drafts.
-- Link the session and relevant reference provenance to the draft once created; allow the conversation to continue in the page editor or dashboard. Show which page and content version a request targets, and resolve conflicts with unsaved editor work rather than silently replacing it.
+- Link the session and relevant reference provenance to the draft once created; allow the conversation to continue in the page editor or dashboard. Show which page and content version a request targets. Use the coordination contract above for unsaved editor work and refuse or defer a remote write if its safety cannot be established.
 - Provide access to recent proposals, validation outcomes, unresolved questions, reference status, and relevant activity. Display actionable errors and recovery status without exposing secrets or another user's private material.
 - Offer entry points to manage conversation retention, allowed models and connection settings according to role. Preserve existing Figma and image inputs and fidelity notices in the dashboard.
 
@@ -83,6 +96,7 @@ Build a usage view into the dashboard and reusable accounting beneath all plugin
 - Show available request and token limits, recent errors, provider/model configuration, and reference or integration status without exposing credentials. Provide links to existing settings and history; avoid claiming that all provider calls are measured until coverage is verified.
 - Provide role-gated controls for allowed models, per-user request limits, output and context budgets, data retention, and optional warning thresholds. If a plugin-side budget guard is implemented, define its scope, aggregation window, concurrency and reservation behavior, failure handling, and approximate nature; test it before calling it an enforced limit. Provider-console spending caps remain separately managed.
 - Treat usage records as potentially sensitive: minimize stored content, separate audit metadata from prompts and images, enforce access and retention, and support deletion or export according to site policy. Do not record API keys, tokens, or full model payloads in usage logs.
+- Define normalization per provider and method so cached input is not counted twice when a provider includes it in total input. Extend the existing interface or instrument below it to capture every actual provider call, including retry and tool-turn calls. Record unknown image or other billing units as unknown; do not infer cost from token counts alone. Specify how historical entries and partial failures are reported and reconciled.
 
 **Acceptance:** provider-reported usage is attributed once across a multi-call conversation; the dashboard displays token categories, estimated cost and missing data honestly; role restrictions, rate changes, retries, and any enabled limit behave as documented. Reconcile a representative set of calls against provider-reported usage where available.
 
@@ -92,9 +106,13 @@ Build a usage view into the dashboard and reusable accounting beneath all plugin
 
 Preserve the link input, inspection, frame selection, and existing plan review. Retain the selected frame and available provenance across conversation turns. Explain how sections map to available components, report uncertain matches or missing components, and let the user direct revisions against a specific part of the design. Reuse existing asset-import permissions and make imports visible. Refresh a changed design deliberately, rather than re-inspecting on every message.
 
+Verify the parent-theme/framework dependency and Figma credentials before inspection. Store reference identity and bounded derived context, not credentials; handle expired access, deleted frames, large files, API limits and stale cached references. Design import and media cleanup so failures do not leave unnoticed duplicates or remove pre-existing user assets.
+
 ### Images
 
 Preserve media-library selection, upload behavior, supported formats, and the reduced-fidelity notice. Let users identify an image as a whole-page design reference, a section reference, or an asset to place. Keep provenance and limitations visible throughout review and subsequent turns. Make replacing or removing a reference explicit.
+
+Use the existing stored-attachment and server-validated media path and upload capability checks. Do not promise a verified OpenAI image workflow until tested; clearly surface provider capability and verification status. Record when image bytes or Figma-derived content will be sent to a model provider.
 
 ### Combined references
 
@@ -111,6 +129,8 @@ Treat these sources separately:
 - **Code-registered patterns:** patterns supplied by a theme, plugin, or framework tier.
 
 Reconcile the AI manifest and project catalogue so identity, provenance, and sync status are represented consistently. List, search, and read patterns by source, status, and category; return permitted content, fields, usage notes, and provenance. Identify shared references and independent content on a page. Report known synced-pattern usage and make incomplete scans explicit.
+
+Inspect the existing collection and selection paths before changing them: the saved-pattern manifest is optional and content-bearing, while the project catalogue has a current 500-item bound and a permission-aware snapshot. Add pagination or a narrower query for large sites rather than treating a partial listing as complete. Respect the separate semantics of registered patterns and saved `wp_block` posts.
 
 When inserting, preserve WordPress's intended synced-reference or independent-copy behavior. Validate block availability and placement in the actual editor context and preserve ACF and block data. Explain the consequences of the chosen pattern and ask if the user's intent is ambiguous.
 
@@ -132,6 +152,8 @@ Implement a local MCP bridge with a dedicated authenticated WordPress connection
 
 Create normal editable WordPress drafts with native Gutenberg and ACF structures. Check the connected user's capabilities for each resource and action, use a page fingerprint for proposed changes, make retries safe, and report whether a change was prepared, applied, rejected, or already completed. Avoid sending credentials or unrelated content into model context. Detect conflicts, including concurrent editor activity where it can be observed, instead of silently overwriting newer content.
 
+Require explicit session-to-site and target binding, a defined expiration/revocation path for proposals and credentials, and a reviewable change summary before writes. Handle local HTTP connections and remote TLS deliberately; never expose the bridge beyond its intended local transport by default. Distinguish externally incurred model usage from plugin-side usage in responses and dashboard reporting.
+
 **Acceptance:** a real MCP client can inspect the site, create a draft from a brief or reference, make a targeted follow-up edit, and return a preview; stale writes are refused.
 
 ## Milestone 6: Pattern creation and editing
@@ -144,6 +166,8 @@ Support explicit editing targets:
 2. **Saved pattern definition:** prepare and apply a change to the pattern itself.
 
 For a synced definition, show the known impact and require an explicit apply action. If the intent is unclear, ask whether to change the shared pattern or make an independent copy for the current page. Support deliberate duplication or detachment where appropriate, stale-version checks, permissions, and revisions or another tested recovery mechanism. Add the corresponding MCP operations once the shared workflow is ready.
+
+Test changes to synced pattern overrides and bindings against supported WordPress versions before enabling them; if their safe behavior is not implemented, report that limitation and leave them unchanged. Usage scans must include supported reference locations and state their coverage; never claim an exhaustive impact count without proving it. Account for users who can edit a page but cannot edit the shared pattern itself.
 
 Code-registered pattern source changes require identifying the owning tier and using an appropriate development workflow; never silently rewrite shared theme, plugin, or framework source as a page edit.
 
@@ -168,9 +192,22 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 - Handoff gates, generation receipts, verification enrollment, and the existing isolation requirements.
 - At least one real MCP client: authentication, schemas, read operations, draft creation, edit, and preview.
 - Model, Figma, image, network, and authentication failures with understandable recovery.
+- Multi-turn provider adapters, bounded context, untrusted reference content, invalid tool calls, cancellation and interrupted sessions; image-provider capability and verification status.
+- New installation, upgrade of an already-active installation, multisite boundaries, storage migration, retention/export/uninstall, and disabled or missing dependencies.
+- WordPress autosave, locks and an independently opened editor with unsaved changes; explicitly test the uncertain-state refusal path. Test duplicate requests and partial-failure recovery for draft and shared-pattern writes.
+- Accessible keyboard and screen-reader operation of the dashboard, editor conversation, review, and approval flows; supported responsive admin layouts.
+
+## Milestone dependencies and release gates
+
+1. Complete the runtime matrix, provider conversation contract, storage/upgrade strategy, authorization model, and shared draft service before enabling site-wide or MCP draft creation.
+2. Release a text-only editor conversation and dashboard against that foundation; preserve the existing one-shot workflow and make the new features opt-in while compatibility is validated.
+3. Add reference continuity and pattern discovery/use after their source, permission, and fidelity contracts are covered. The dashboard can expose these as each capability is ready.
+4. Enable MCP draft writes only after the same draft service, conflict handling, connection setup, and real-client acceptance tests pass. Provide read-only tools earlier if useful.
+5. Enable shared-pattern definition writes only after impact disclosure, permissions, overrides/bindings and recovery tests pass; retain a read-only fallback for unsupported cases.
+6. Defer publishing and live-page writes until staging, conflict handling, recovery and audit are demonstrated. Release each milestone with operator documentation, migration notes, feature disablement and a rollback path.
 
 ## Delivery and planning budget
 
 Deliver milestones 1–5 incrementally, beginning with text conversation, the site-wide dashboard and basic usage accounting, and safe draft edits. Dashboard draft creation requires the production draft service planned in milestone 5; deliver the service earlier as a dependency rather than substituting the isolated-only editing API. Add richer cost and administrative controls as accounting coverage is verified. Add shared-pattern creation and editing after page edits and pattern identity are reliable. Treat publishing and live edits as a separate release decision.
 
-The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; allow a further provisional **$25–$100+** for those additions and reassess after the accounting and dashboard requirements are specified. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Check actual usage after milestone 1 and revise the budget for the remaining work. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
+The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; a further **$25–$100+** was provisionally allowed for those additions. These figures also predate the dependency and release-gate review above and are not a reliable current project quote. Re-estimate after the runtime matrix, storage, provider adapters, test fixture and draft service are scoped. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
