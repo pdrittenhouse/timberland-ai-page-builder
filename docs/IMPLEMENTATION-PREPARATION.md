@@ -4,11 +4,12 @@ Status: source review and proposed starting points, not an implementation or pro
 
 ## Established decisions
 
-- Timberland Extended owns revision drafts for edits to published pages. The AI editor, dashboard, and MCP use that service and remain read-only for published targets if it is missing or incompatible. New pages and existing unpublished pages use their ordinary draft workflows.
+- Timberland Extended owns revision drafts for edits to published pages. Revision drafts are optional and default off in Extended. The AI editor, dashboard, and MCP use that service and remain read-only for published targets if it is disabled, missing or incompatible. New pages and existing unpublished pages use their ordinary draft workflows.
 - Governance and human review default on for the AI plugin, subject to administrator configuration and explicit opt-out. Enforce the documented policy before governed plugin/MCP publication; do not imply untested site-wide coverage.
-- MCP is optional and defaults off. An administrator enables it independently of governance. The supported local bridge uses its gated site-side adapter; its user's application password still authenticates that user to other independently available APIs.
+- MCP is optional and defaults off. An administrator enables it independently of governance. Each person uses their own authenticated and allowlisted WordPress connection; administrators control site enablement and connection access, and every operation checks the user's effective permissions and target. The supported local bridge uses its gated site-side adapter; its user's application password still authenticates that user to other independently available APIs.
 - Extended defaults to one active revision draft per published original. An administrator may enable multiple concurrent drafts and set a positive per-original maximum; lowering the limit preserves existing work and prevents new drafts until within the limit. Retention is a separate setting.
-- Administrators and editors may approve their own or others' work; users with only the Author role cannot approve. Implement through effective capabilities with object-level checks; an administrator may configure custom roles or stricter policies, and approval alone never grants publishing permission.
+- Administrators and editors may approve their own or others' work; Authors may approve their own eligible posts but not others' work. WordPress's default Author capability to publish own posts informs this policy; the human approval workflow itself is new. Implement through effective capabilities with object-level and authorship checks; an administrator may configure custom roles or stricter policies, and approval alone never grants publishing permission.
+- First revision release covers page title, block content, excerpt, featured image, template, supported ACF block/page fields and applicable categories/tags. Build separately verified Yoast SEO and Rank Math adapters for supported per-post fields; preserve and report unsupported metadata and do not claim compatibility without actual plugin/version testing.
 - Custom data attributes are scoped to standalone-capable block types, including eligible types used in nested positions. Child-only types are excluded. Existing root elements are preferred; fallback wrappers require per-context proof.
 - Figma, image, and one-shot editor workflows remain available during the initial transition. Image-reference fidelity and provider verification status must be reported honestly.
 
@@ -65,6 +66,6 @@ Test this contract with an Extended-only fixture and a separate integration fixt
 - Which content types and actions fall under the default-on review policy, and how many human approvals are required?
 - How long should conversation, usage and review/audit records be retained, and which roles may view them?
 - Which WordPress, ACF and browser versions and which MCP clients are release targets?
-- Which site-owned media, SEO and other custom fields must be included in the first supported revision candidate?
+- Which plugin versions and exact supported field mappings should the Yoast and Rank Math adapters target first, and how should unsupported third-party custom fields be surfaced?
 
 Do not silently decide these from implementation convenience; use the prototypes to present concrete tradeoffs. Routine API names, internal file layout and other reversible engineering choices can be settled during implementation.
