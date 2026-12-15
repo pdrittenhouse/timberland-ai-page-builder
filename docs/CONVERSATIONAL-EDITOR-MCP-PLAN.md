@@ -32,7 +32,7 @@ Expose those services through three interfaces:
 
 1. **WordPress dashboard:** a site-wide conversation and management interface that does not require an existing page.
 2. **WordPress editor:** a conversational panel that works with the open editor's current state, including unsaved changes.
-3. **MCP:** initially a local bridge connecting an external assistant to authenticated WordPress services. WordPress remains responsible for permissions and content semantics.
+3. **MCP:** an optional integration, disabled by default, initially using a local bridge to connect an external assistant to authenticated WordPress services. WordPress remains responsible for permissions and content semantics.
 
 MCP provides tools to external clients; it does not itself add a conversation interface to WordPress. Define bounded, versioned service contracts and identify every side effect, including model calls and possible history or media writes.
 
@@ -153,6 +153,10 @@ Add a searchable dashboard and editor library backed by the existing runtime cat
 
 Implement a local MCP bridge with a dedicated authenticated WordPress connection. Design focused, bounded schemas for these capabilities; final tool names may differ:
 
+MCP is optional and disabled by default on new installations and upgrades with no saved setting. An authorized site administrator can enable or disable it using an explicit plugin-settings switch; preserve that choice across upgrades. The MCP setting is separate from default-enabled editorial governance and does not alter the dashboard or in-editor conversation. Show connection status and setup/revocation instructions without displaying stored credentials. Enabling MCP does not itself create credentials or authorize a user.
+
+Enforce the switch server-side for every MCP-specific discovery, read, proposal and write request, including calls from previously configured bridges; stop disabled requests before their MCP side effects, and recheck before committing an in-flight write. The supported bridge must use an MCP-specific authenticated route/adapter boundary which enforces the switch while preserving authorization and availability of the existing dashboard/editor APIs. Application passwords are general WordPress credentials, not MCP-scoped tokens: a credential holder could still use independently authorized WordPress or plugin APIs outside the supported MCP adapter. Disabling MCP must not claim to revoke credentials or prevent unrelated uses. Give administrators explicit instructions to revoke the associated credential if desired. Do not add an externally reachable MCP server by default.
+
 | Group | Capabilities |
 | --- | --- |
 | Pages | Find and read accessible pages; create drafts; prepare and apply scoped draft edits; obtain previews. |
@@ -243,6 +247,7 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 - User capabilities for pages, patterns, media, and publishing; private content boundaries.
 - Handoff gates, generation receipts, verification enrollment, and the existing isolation requirements.
 - At least one real MCP client: authentication, schemas, read operations, draft creation, edit, and preview.
+- MCP default-off on new install and upgrade, authorized administrator toggle, preservation across upgrades, denial of every MCP route while off (including previously configured clients and an in-flight write), and successful editor/dashboard operation regardless of the switch. Verify disabling MCP does not claim to revoke WordPress credentials or block unrelated uses of them.
 - Model, Figma, image, network, and authentication failures with understandable recovery.
 - Reference comparison binds the intended draft, reference, region, viewport and capture conditions; missing resources, differing dimensions, lack of production-preview support and incomplete states remain visible. Confirm diagnostic differences cannot be mistaken for acceptance.
 - Visual component library reflects active tiers, editor placement and permissions, including synced/unsynced patterns; rendered example failure and incomplete usage are surfaced. Verify all three clients use the shared validated change service while preserving editor-unsaved-state behavior.
@@ -289,5 +294,7 @@ Use the same content, validation, session, review and audit services as the edit
 ## Delivery and planning budget
 
 Deliver milestones 1–5 incrementally, beginning with text conversation, the site-wide dashboard and basic usage accounting, and safe draft edits. Dashboard draft creation requires the production draft service planned in milestone 5; deliver the service earlier as a dependency rather than substituting the isolated-only editing API. Add richer cost and administrative controls as accounting coverage is verified. Add shared-pattern creation and editing after page edits and pattern identity are reliable. Deliver governance and human review before governed publishing and live edits; treat publication as a separate release decision.
+
+See [implementation preparation](IMPLEMENTATION-PREPARATION.md) for the current source inventory, proposed starting contracts, real-fixture preparation, and decisions that still need prototype evidence or a product choice.
 
 The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; a further **$25–$100+** was provisionally allowed for those additions. These figures also predate the dependency review, human-review governance, visual comparison, component library, shared change review and cache diagnostics and are not a reliable current project quote. Re-estimate after the runtime matrix, storage, provider adapters, test fixture, draft service, preview transport, and governance policy and enforcement scope are specified. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
