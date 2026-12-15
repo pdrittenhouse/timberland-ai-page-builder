@@ -116,6 +116,12 @@ Preserve media-library selection, upload behavior, supported formats, and the re
 
 Use the existing stored-attachment and server-validated media path and upload capability checks. Do not promise a verified OpenAI image workflow until tested; clearly surface provider capability and verification status. Record when image bytes or Figma-derived content will be sent to a model provider.
 
+### Visual reference comparison
+
+Add an editor and review experience for comparing an actual rendered draft with its independently supplied Figma export or image reference: side-by-side, opacity overlay, and pixel-difference views where the reference and capture are compatible. Support the intended viewport and selected region, preserve reference and capture identity, and identify missing or uncertain coverage. Let users point to a discrepancy and discuss a targeted correction in the conversation.
+
+Build on the framework's existing `review:rendered` and `docs/guides/rendered-design-review.md` contracts instead of creating a competing comparison authority. Existing rendered-review transport is restricted to disposable previews; a production-capable authenticated draft-preview adapter and reference access model must be designed and tested before exposing comparison on real sites. Never claim a browser comparison is available on real content merely because the isolated runner passes. Keep plan-to-tree fidelity, rendered-reference differences, behavioral/accessibility checks, and human approval as distinct results. Differences in viewport, font loading, browser and image dimensions are reported rather than normalized away; a pixel match is diagnostic, not proof of visual or functional acceptance.
+
 ### Combined references
 
 Support text, Figma, and image inputs together. Show active references and their scope. Ask when instructions conflict, such as a Figma layout and an image reference that imply incompatible treatments.
@@ -136,6 +142,10 @@ Inspect the existing collection and selection paths before changing them: the sa
 
 When inserting, preserve WordPress's intended synced-reference or independent-copy behavior. Validate block availability and placement in the actual editor context and preserve ACF and block data. Explain the consequences of the chosen pattern and ask if the user's intent is ambiguous.
 
+### Visual block and pattern library
+
+Add a searchable dashboard and editor library backed by the existing runtime catalog, not a second maintained registry. Show categories, keywords, descriptions, usage guidance, fields and constraints, and rendered examples when safely available. Include actual active-tier provenance, pattern sync status, valid placement, and known permitted usage; label unavailable previews, stale entries and incomplete usage scans. Let users select a component for a plan or ask the assistant why it fits. Respect post-specific placement rules and access to private content. Render examples in a contained preview without executing arbitrary untrusted code.
+
 **Acceptance:** an editor and an external tool consumer can discover both saved pattern types, understand their behavior, and use them on a draft without changing a shared definition unintentionally.
 
 ## Milestone 5: MCP draft workflow
@@ -153,6 +163,10 @@ Implement a local MCP bridge with a dedicated authenticated WordPress connection
 | Diagnostics | Run supported checks and state exactly which checks ran. |
 
 Create normal editable WordPress drafts with native Gutenberg and ACF structures. Check the connected user's capabilities for each resource and action, use a page fingerprint for proposed changes, make retries safe, and report whether a change was prepared, applied, rejected, or already completed. Avoid sending credentials or unrelated content into model context. Detect conflicts, including concurrent editor activity where it can be observed, instead of silently overwriting newer content.
+
+### Shared change review
+
+Use the same prepare, validate, apply, and recovery service contracts for conversational editor, dashboard, and MCP operations, with adapters for the open editor's unsaved state versus server-held drafts. Present a plain-language summary and structured diff identifying the target, additions, removals, reordered sections, field and media changes, affected shared patterns, preserved content, uncertainty, and refusal reasons. Summaries must be derived from the validated proposal and current version rather than model claims. Require an explicit user action to apply a proposed change; check permissions and freshness again at application. This proposal review is separate from any required human publication approval.
 
 Require explicit session-to-site and target binding, a defined expiration/revocation path for proposals and credentials, and a reviewable change summary before writes. Handle local HTTP connections and remote TLS deliberately; never expose the bridge beyond its intended local transport by default. Distinguish externally incurred model usage from plugin-side usage in responses and dashboard reporting.
 
@@ -181,6 +195,7 @@ Build a review pipeline for AI-assisted drafts, proposed changes to published pa
 
 ### Policy and roles
 
+- Governance and the human-review pipeline are opt-in, disabled by default for new and existing installations. A site administrator enables them in plugin settings after reviewing scope, enforcement coverage, and policy. When disabled, preserve the existing WordPress workflow. Show the status clearly; disabling is an explicit authorized human action that explains its effect, is audited, and retains prior review records under the retention policy. Neither a model nor an MCP client may change the setting or approve a review.
 - Provide a site-level policy managed by an authorized administrator: covered content types and actions, whether review is required, eligible reviewer and publisher capabilities, the number or stages of approvals, optional separation of author and reviewer, and how rejected or expired reviews are handled. Define initial conservative defaults and migration/activation behavior before rollout; do not silently apply a restrictive policy to existing sites.
 - Model authors, reviewers, publishers, and administrators as capabilities mapped to WordPress users and roles, not model-provided claims. Recheck permissions at submit, approval, and publication. An external assistant or its MCP application-password connection cannot approve on behalf of a human merely because it invokes a tool; require a separately authenticated human action in the WordPress review interface. Approval does not itself grant publishing rights.
 - Let administrators assign or identify reviewers, view the review queue, and change policy with appropriate authorization. Show policy scope and effect before saving. Record policy changes; define how existing pending approvals are re-evaluated when policy or a reviewer's access changes.
@@ -207,6 +222,12 @@ Bind every approval to a server-measured immutable candidate identity and policy
 
 Add explicit MCP publishing only after draft workflows and the configured human-review gate are reliable. Check publish permissions separately. Stage and preview changes to already-published pages, then recheck permissions, approval, policy, validation, and the content version at apply time. Provide an audit trail and tested revision or recovery path. Evaluate a site-hosted MCP endpoint separately after use of the local bridge.
 
+### Cache and live-version diagnostics
+
+Expose an administrator-capability-aware dashboard view and optional read-only assistant tools showing the saved/published target, identifiable origin build or content version, detected cache layers, relevant cache headers, last known purge and any unknowns. Use the framework's existing cache APIs and invalidation hooks; do not introduce a parallel purge mechanism. An origin/edge probe must report its actual evidence and whether a response is authenticated, cached, redirected or missing an identity header; lack of a header is unknown, not proof of freshness. Probe only approved site URLs with bounded timeouts. Permit a scoped cache clear only through an explicit authorized action, report which layers were actually cleared, and avoid promising third-party cache invalidation. Keep plugin-facing explanations separate from implementation details.
+
+**Acceptance:** an editor can understand a prepared change, compare a compatible reference against the exact draft, and see a measured cache/live-status report without confusing unknown status with a successful publish or verified design.
+
 ## Verification
 
 Use a real WordPress fixture with active framework, plugin, parent-theme, and child-theme contributions. Cover:
@@ -222,6 +243,9 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 - Handoff gates, generation receipts, verification enrollment, and the existing isolation requirements.
 - At least one real MCP client: authentication, schemas, read operations, draft creation, edit, and preview.
 - Model, Figma, image, network, and authentication failures with understandable recovery.
+- Reference comparison binds the intended draft, reference, region, viewport and capture conditions; missing resources, differing dimensions, lack of production-preview support and incomplete states remain visible. Confirm diagnostic differences cannot be mistaken for acceptance.
+- Visual component library reflects active tiers, editor placement and permissions, including synced/unsynced patterns; rendered example failure and incomplete usage are surfaced. Verify all three clients use the shared validated change service while preserving editor-unsaved-state behavior.
+- Cache diagnostics distinguish origin, edge, stale, missing-header, unauthorized and failed probes; check authorized scoped clears, third-party cache uncertainty and no unintended purges.
 - Multi-turn provider adapters, bounded context, untrusted reference content, invalid tool calls, cancellation and interrupted sessions; image-provider capability and verification status.
 - New installation, upgrade of an already-active installation, multisite boundaries, storage migration, retention/export/uninstall, and disabled or missing dependencies.
 - WordPress autosave, locks and an independently opened editor with unsaved changes; explicitly test the uncertain-state refusal path. Test duplicate requests and partial-failure recovery for draft and shared-pattern writes.
@@ -233,13 +257,15 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 
 1. Complete the runtime matrix, provider conversation contract, storage/upgrade strategy, authorization model, and shared draft service before enabling site-wide or MCP draft creation.
 2. Release a text-only editor conversation and dashboard against that foundation; preserve the existing one-shot workflow and make the new features opt-in while compatibility is validated.
-3. Add reference continuity and pattern discovery/use after their source, permission, and fidelity contracts are covered. The dashboard can expose these as each capability is ready.
+3. Add reference continuity, the visual component library and pattern discovery/use after their source, permission, and fidelity contracts are covered. Add rendered comparison for real drafts only after a production-capable preview adapter is verified; preserve the existing isolated review boundary. The dashboard can expose these as each capability is ready.
 4. Enable MCP draft writes only after the same draft service, conflict handling, connection setup, and real-client acceptance tests pass. Provide read-only tools earlier if useful.
 5. Enable shared-pattern definition writes only after impact disclosure, permissions, overrides/bindings and recovery tests pass; retain a read-only fallback for unsupported cases.
-6. Deliver governance policy, the human review queue, and verified enforcement for each claimed publishing path before enabling governed publishing and live-page writes. Demonstrate staging, conflict handling, recovery and audit. Release each milestone with operator documentation, migration notes, feature disablement and a rollback path.
+6. Deliver opt-in governance policy, the human review queue, and verified enforcement for each claimed publishing path before enabling governed publishing and live-page writes. Demonstrate staging, conflict handling, recovery and audit. Add cache/live-version diagnostics as publish support matures. Release each milestone with operator documentation, migration notes, feature disablement and a rollback path.
+
+Campaign and experiment functionality is out of scope for the shared Timberland framework and AI page builder. Consider it separately in an organization-specific project such as `updater-starter` when requested.
 
 ## Delivery and planning budget
 
 Deliver milestones 1–5 incrementally, beginning with text conversation, the site-wide dashboard and basic usage accounting, and safe draft edits. Dashboard draft creation requires the production draft service planned in milestone 5; deliver the service earlier as a dependency rather than substituting the isolated-only editing API. Add richer cost and administrative controls as accounting coverage is verified. Add shared-pattern creation and editing after page edits and pattern identity are reliable. Deliver governance and human review before governed publishing and live edits; treat publication as a separate release decision.
 
-The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; a further **$25–$100+** was provisionally allowed for those additions. These figures also predate the dependency review and human-review governance milestone and are not a reliable current project quote. Re-estimate after the runtime matrix, storage, provider adapters, test fixture, draft service, and governance policy and enforcement scope are specified. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
+The earlier provisional estimate for milestones 1–6 was **$85–$355 in API-equivalent model usage**, with publishing and live editing an additional **$30–$150+**. That estimate predates the site-wide dashboard and usage accounting; a further **$25–$100+** was provisionally allowed for those additions. These figures also predate the dependency review, human-review governance, visual comparison, component library, shared change review and cache diagnostics and are not a reliable current project quote. Re-estimate after the runtime matrix, storage, provider adapters, test fixture, draft service, preview transport, and governance policy and enforcement scope are specified. These are speculative model-token budgets, not contractor costs, guaranteed prices, or a statement of subscription billing. Calendar time and cost depend on model choice, context and cache behavior, implementation discoveries, fixture issues, and review cycles.
