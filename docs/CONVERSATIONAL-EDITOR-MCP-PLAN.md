@@ -264,6 +264,25 @@ Use a real WordPress fixture with active framework, plugin, parent-theme, and ch
 
 Campaign and experiment functionality is out of scope for the shared Timberland framework and AI page builder. Consider it separately in an organization-specific project such as `updater-starter` when requested.
 
+## Future: controlled content transfer between sites
+
+Timberland pages use native WordPress blocks, so ordinary copy and paste remains a supported and often sufficient way to move content. Improve that workflow incrementally; do not assume Frontdoor's composition migration or copy a database. The existing framework `docs/guides/controlled-promotion.md` describes a synthetic-only, provisioned protocol and is a source of dependency and recovery lessons, not authorization or a production migration service.
+
+### First delivery: compatibility inspection and guided copy
+
+- Let an authorized user select a page or section and produce a bounded, shareable description or export of its native block content and declared dependencies. Make exactly what will be included visible before export, and exclude secrets, unrelated private content, credentials and site configuration. Continue to permit normal Gutenberg copy and paste without requiring the plugin.
+- Inspect against the destination's actual registered blocks, ACF field/schema availability, pattern and theme/template context, and permitted post type. Report missing or incompatible dependencies and source/destination differences; do not equate a shared name or matching numeric ID with compatible identity. Show skipped and unknown resources explicitly.
+- Identify media, links, terms, and saved synced/unsynced or code-registered pattern references where supported. Offer a guided destination mapping or user selection: use an existing destination pattern, create an independent destination pattern when supported, or insert an independent copy. Respect the semantics of synced references and never mutate a shared pattern silently.
+- Show source and destination context, a reviewable summary, and applicable permission or validation failures. Make no destination write during inspection. Avoid promising that arbitrary third-party block data, opaque IDs, custom tables, or remote resources have been resolved.
+
+### Later delivery: reviewed portable package and draft import
+
+If guided copy proves insufficient, add a versioned, bounded package and authenticated destination import to a **new draft**, with explicitly mapped logical identities for referenced attachments, media bytes when authorized, links, terms, and pattern dependencies. Check actual source bytes, MIME and permissions, generate destination-native attachment metadata, and define licensing/ownership and cleanup behavior. Require a user-reviewed mapping and plan, use durable idempotency and a receipt that distinguishes created, reused, skipped, and conflicting items, and refuse unresolved dependencies rather than overwriting existing content. Restrict package contents and size, avoid arbitrary file paths, URLs or executable code, and recheck the destination state before writes. Recovery must remove only unchanged resources owned by the import and must refuse when later edits or references make cleanup unsafe.
+
+Use the same content, validation, session, review and audit services as the editor where appropriate. Keep ordinary WordPress capabilities and optional human review in force; a package or MCP request cannot grant itself destination authority. Code, templates and dependencies are installed separately through their normal release process. Test real multi-tier sites with native ACF fields, media, synced patterns, failed and interrupted imports, repeated import, stale mappings, permissions and partial rollback. Begin with read-only inspection; introduce production import only after a dedicated trust boundary and real-host acceptance are defined.
+
+**Acceptance:** an editor can determine whether selected content will work on a destination and understand missing dependencies before making any changes. If later import is enabled, it creates a reviewable draft with a truthful receipt and no silent shared-resource changes.
+
 ## Delivery and planning budget
 
 Deliver milestones 1–5 incrementally, beginning with text conversation, the site-wide dashboard and basic usage accounting, and safe draft edits. Dashboard draft creation requires the production draft service planned in milestone 5; deliver the service earlier as a dependency rather than substituting the isolated-only editing API. Add richer cost and administrative controls as accounting coverage is verified. Add shared-pattern creation and editing after page edits and pattern identity are reliable. Deliver governance and human review before governed publishing and live edits; treat publication as a separate release decision.
