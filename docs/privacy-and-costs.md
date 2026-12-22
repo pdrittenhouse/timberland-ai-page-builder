@@ -15,6 +15,8 @@ When you generate, plan, structure or assemble a layout, the plugin sends a requ
 - **Your instructions.** The **Custom System Prompt** and any curated block guidance from **AI Block Curation**.
 - **Design input.** For **Build from an image**, the image bytes (PNG, JPEG, GIF or WebP, 5 MB maximum) are sent to the provider as a base64 image. For a Figma link, the site's server reads the frame from the Figma API using the Figma token, and a bounded summary of the frame (structure, text, styles) is used in prompts. The full raw Figma tree is not placed wholesale into model context.
 
+The opt-in conversation service also sends the supplied user and assistant turns to the selected provider. History stored locally is not automatically submitted. Treat text and references as potentially sensitive.
+
 API keys are not placed in prompts. Provider error text is passed through credential redaction before it is shown. Do not put secrets or personal data into your description: it is sent as written.
 
 The OpenAI image path is written to the provider's specification but has not been verified against the live service; `vision_is_verified()` reports `false` for it. Use the Anthropic path for image input.
@@ -27,6 +29,8 @@ Preparing a **manual help request** (copy or download) calls the site's own `/ha
 
 | Data | Location |
 |---|---|
+| Private conversation history when enabled | Site table `{prefix}taipb_conversations`, in plain JSON. [Retention settings](configuration.md#conversation-history) default to 12 months after the last update. Daily cleanup, personal data requests and site uninstall can remove history. |
+| Retry fingerprints, proposal digests, receipt and draft IDs | Site table `{prefix}taipb_draft_keys`. No conversation text. Kept independently until site uninstall to prevent duplicate creation. |
 | Generation history: prompt, generated markup, model, token counts, validation result | Table `{prefix}taipb_history`; removed on uninstall |
 | Settings and stored keys | Option `taipb_settings` (keys encrypted at rest when the install can); Figma token in its own option |
 | Fetched Figma readings | Transient cache, up to one hour and 8 MiB per reading; `wp taipb figma-flush` clears it |

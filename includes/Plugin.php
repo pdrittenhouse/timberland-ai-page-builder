@@ -29,6 +29,15 @@ class Plugin
         register_activation_hook(TAIPB_PLUGIN_FILE, [$this, 'activate']);
         register_deactivation_hook(TAIPB_PLUGIN_FILE, [$this, 'deactivate']);
 
+        add_action('init', [ConversationRuntime::class, 'boot'], 99);
+        add_action(ConversationRuntime::CRON, [ConversationStore::class, 'prune']);
+
+        add_action('deleted_user', static function (int $id): void {
+            ConversationStore::erase($id);
+        });
+        add_filter('wp_privacy_personal_data_exporters', [ConversationStore::class, 'exporters']);
+        add_filter('wp_privacy_personal_data_erasers', [ConversationStore::class, 'erasers']);
+
         // Admin hooks
         add_action('admin_menu', [$this, 'register_admin_menu']);
         add_action('admin_init', [$this, 'register_settings']);
@@ -81,6 +90,7 @@ class Plugin
 
     public function deactivate(): void
     {
+        wp_clear_scheduled_hook(ConversationRuntime::CRON);
         delete_transient('taipb_manifest_cache');
     }
 
@@ -264,6 +274,10 @@ class Plugin
         // Credentials are encrypted at rest and never rendered back into the form, so the two
         // key fields need handling that the other settings do not -- see store_api_key().
         $stored = get_option('taipb_settings', []);
+        $sanitized['conversation_months'] = ConversationRuntime::months(
+            $input['conversation_months'] ?? null,
+            ConversationRuntime::months($stored['conversation_months'] ?? null)
+        );
         $sanitized['api_key'] = self::store_api_key($input, $stored, 'api_key');
         $sanitized['openai_api_key'] = self::store_api_key($input, $stored, 'openai_api_key');
 
@@ -382,6 +396,7 @@ class Plugin
     public static function get_default_settings(): array
     {
         return [
+            'conversation_months' => ConversationRuntime::MONTHS,
             'api_key' => '',
             'openai_api_key' => '',
             'model' => 'claude-sonnet-4-5-20250929',

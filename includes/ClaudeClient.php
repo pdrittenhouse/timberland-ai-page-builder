@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 /**
  * Wraps the Anthropic PHP SDK for Claude API calls.
  */
-class ClaudeClient implements LLMClientInterface
+class ClaudeClient implements LLMClientInterface, ConversationClient
 {
     private Client $client;
     private string $model;
@@ -125,6 +125,70 @@ class ClaudeClient implements LLMClientInterface
         callable $dispatch,
         int $max_tool_turns = 4
     ): array {
+        $result = $this->run_tool_loop(
+            $system_prompt,
+            [MessageParam::with(role: 'user', content: $user_prompt)],
+            $tools,
+            $dispatch,
+            $max_tool_turns,
+            null
+        );
+        unset($result['calls']);
+
+        return $result;
+    }
+
+    /**
+     * Bounded multi-turn conversation. Input is validated before any provider call; limits and
+     * overflow errors are defined by ConversationValidator.
+     *
+     * @inheritDoc
+     */
+    public function converse(
+        string $system_prompt,
+        array $messages,
+        array $tools = [],
+        ?callable $dispatch = null,
+        ?callable $should_cancel = null,
+        array $limits = []
+    ): array {
+        $limits = ConversationValidator::limits($limits);
+        $history = ConversationValidator::messages($messages, $limits);
+        $tools = ConversationValidator::tools($tools, $dispatch, $limits);
+
+        $result = $this->run_tool_loop(
+            $system_prompt,
+            array_map(
+                static fn(array $m) => MessageParam::with(role: $m['role'], content: $m['content']),
+                $history
+            ),
+            $tools,
+            ConversationValidator::dispatcher($tools, $dispatch),
+            $limits['max_tool_turns'],
+            $should_cancel
+        );
+
+        ConversationValidator::assert_not_cancelled($should_cancel);
+        return array_intersect_key($result, array_flip(['content', 'model', 'stop_reason', 'tool_turns', 'calls']));
+    }
+
+    /**
+     * The tool loop over provider-native history, shared by generate_with_tools() and converse().
+     * `$should_cancel` is polled before each provider call and each tool dispatch.
+     *
+     * @param list<MessageParam> $messages
+     * @param array<int, array{name: string, description: string, input_schema: array<string, mixed>}> $tools
+     * @param (callable(string, array<string, mixed>): string)|null $dispatch
+     * @return array<string, mixed>
+     */
+    private function run_tool_loop(
+        string $system_prompt,
+        array $messages,
+        array $tools,
+        ?callable $dispatch,
+        int $max_tool_turns,
+        ?callable $should_cancel
+    ): array {
         $sdk_tools = [];
 
         foreach ($tools as $tool) {
@@ -143,13 +207,12 @@ class ClaudeClient implements LLMClientInterface
             TextBlockParam::with(text: $system_prompt, cacheControl: CacheControlEphemeral::with()),
         ];
 
-        $messages = [MessageParam::with(role: 'user', content: $user_prompt)];
-
         $turns = 0;
         $input_tokens = 0;
         $output_tokens = 0;
         $cache_read = 0;
         $cache_write = 0;
+        $calls = [];
         $model = $this->model;
 
         // Same reason as generate(): Symfony HttpClient uses default_socket_timeout as its idle
@@ -159,15 +222,17 @@ class ClaudeClient implements LLMClientInterface
 
         try {
             while (true) {
+                ConversationValidator::assert_not_cancelled($should_cancel);
                 $offer_tools = $turns < $max_tool_turns && $sdk_tools !== [];
 
-                $response = $offer_tools
+                $response = $sdk_tools !== []
                     ? $this->client->messages->create(
                         model: $this->model,
                         maxTokens: $this->max_tokens,
                         system: $system,
                         messages: $messages,
                         tools: $sdk_tools,
+                        toolChoice: $offer_tools ? \Anthropic\Messages\ToolChoiceAuto::with() : \Anthropic\Messages\ToolChoiceNone::with(),
                     )
                     : $this->client->messages->create(
                         model: $this->model,
@@ -180,6 +245,12 @@ class ClaudeClient implements LLMClientInterface
                 $output_tokens += $response->usage->outputTokens;
                 $cache_read += $response->usage->cacheReadInputTokens ?? 0;
                 $cache_write += $response->usage->cacheCreationInputTokens ?? 0;
+                $calls[] = [
+                    'input_tokens' => $response->usage->inputTokens ?? null,
+                    'output_tokens' => $response->usage->outputTokens ?? null,
+                    'cache_read_tokens' => $response->usage->cacheReadInputTokens ?? null,
+                    'cache_write_tokens' => $response->usage->cacheCreationInputTokens ?? null,
+                ];
                 $model = $response->model;
 
                 $text = '';
@@ -203,9 +274,13 @@ class ClaudeClient implements LLMClientInterface
                         'tool_turns' => $turns,
                         'cache_read_tokens' => $cache_read,
                         'cache_write_tokens' => $cache_write,
+                        'calls' => $calls,
                     ];
                 }
 
+                if ($turns >= $max_tool_turns || !$dispatch || !$tools) {
+                    throw new \RuntimeException('Unexpected provider tool call.');
+                }
                 ++$turns;
 
                 // The assistant's turn is replayed exactly as received -- text first, then every
@@ -248,6 +323,7 @@ class ClaudeClient implements LLMClientInterface
                 $results = [];
 
                 foreach ($tool_uses as $use) {
+                    ConversationValidator::assert_not_cancelled($should_cancel);
                     $results[] = ToolResultBlockParam::with(
                         toolUseID: $use->id,
                         content: (string) $dispatch((string) $use->name, (array) $use->input),

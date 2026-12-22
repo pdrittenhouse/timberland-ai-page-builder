@@ -11,7 +11,7 @@ if (!defined('ABSPATH')) {
 /**
  * Wraps the OpenAI PHP SDK for ChatGPT API calls.
  */
-class OpenAIClient implements LLMClientInterface
+class OpenAIClient implements LLMClientInterface, ConversationClient
 {
     private \OpenAI\Client $client;
     private string $model;
@@ -108,6 +108,67 @@ class OpenAIClient implements LLMClientInterface
         callable $dispatch,
         int $max_tool_turns = 4
     ): array {
+        $result = $this->run_tool_loop(
+            $system_prompt,
+            [['role' => 'user', 'content' => $user_prompt]],
+            $tools,
+            $dispatch,
+            $max_tool_turns,
+            null
+        );
+        unset($result['calls']);
+
+        return $result;
+    }
+
+    /**
+     * Bounded multi-turn conversation. Input is validated before any provider call; limits and
+     * overflow errors are defined by ConversationValidator.
+     *
+     * @inheritDoc
+     */
+    public function converse(
+        string $system_prompt,
+        array $messages,
+        array $tools = [],
+        ?callable $dispatch = null,
+        ?callable $should_cancel = null,
+        array $limits = []
+    ): array {
+        $limits = ConversationValidator::limits($limits);
+        $history = ConversationValidator::messages($messages, $limits);
+        $tools = ConversationValidator::tools($tools, $dispatch, $limits);
+
+        $result = $this->run_tool_loop(
+            $system_prompt,
+            $history,
+            $tools,
+            ConversationValidator::dispatcher($tools, $dispatch),
+            $limits['max_tool_turns'],
+            $should_cancel
+        );
+
+        ConversationValidator::assert_not_cancelled($should_cancel);
+        return array_intersect_key($result, array_flip(['content', 'model', 'stop_reason', 'tool_turns', 'calls']));
+    }
+
+    /**
+     * The tool loop over provider-native history, shared by generate_with_tools() and converse().
+     * `$should_cancel` is polled before each provider call and each tool dispatch.
+     *
+     * @param list<array{role: string, content: string}> $messages Chat Completions user/assistant turns, without the system message.
+     * @param array<int, array{name: string, description: string, input_schema: array<string, mixed>}> $tools
+     * @param (callable(string, array<string, mixed>): string)|null $dispatch
+     * @return array<string, mixed>
+     */
+    private function run_tool_loop(
+        string $system_prompt,
+        array $messages,
+        array $tools,
+        ?callable $dispatch,
+        int $max_tool_turns,
+        ?callable $should_cancel
+    ): array {
         $api_tools = [];
 
         foreach ($tools as $tool) {
@@ -121,15 +182,13 @@ class OpenAIClient implements LLMClientInterface
             ];
         }
 
-        $messages = [
-            ['role' => 'system', 'content' => $system_prompt],
-            ['role' => 'user', 'content' => $user_prompt],
-        ];
+        $messages = [['role' => 'system', 'content' => $system_prompt], ...$messages];
 
         $turns = 0;
         $input_tokens = 0;
         $output_tokens = 0;
         $cache_read = 0;
+        $calls = [];
         $model = $this->model;
 
         $prev_timeout = ini_get('default_socket_timeout');
@@ -137,6 +196,7 @@ class OpenAIClient implements LLMClientInterface
 
         try {
             while (true) {
+                ConversationValidator::assert_not_cancelled($should_cancel);
                 $payload = [
                     'model' => $this->model,
                     'max_tokens' => $this->max_tokens,
@@ -154,6 +214,12 @@ class OpenAIClient implements LLMClientInterface
                 $input_tokens += $response->usage->promptTokens;
                 $output_tokens += (int) $response->usage->completionTokens;
                 $cache_read += (int)($response->usage->promptTokensDetails->cachedTokens??0);
+                $calls[] = [
+                    'input_tokens' => $response->usage->promptTokens,
+                    'output_tokens' => $response->usage->completionTokens ?? null,
+                    'cache_read_tokens' => $response->usage->promptTokensDetails->cachedTokens ?? null,
+                    'cache_write_tokens' => null,
+                ];
                 $model = $response->model;
 
                 $message = $response->choices[0]->message ?? null;
@@ -175,9 +241,13 @@ class OpenAIClient implements LLMClientInterface
                         'tool_turns' => $turns,
                         'cache_read_tokens' => $cache_read,
                         'cache_write_tokens' => 0,
+                        'calls' => $calls,
                     ];
                 }
 
+                if ($turns >= $max_tool_turns || !$dispatch || !$tools) {
+                    throw new \RuntimeException('Unexpected provider tool call.');
+                }
                 ++$turns;
 
                 $assistant = ['role' => 'assistant', 'content' => $message->content ?? null, 'tool_calls' => []];
@@ -196,6 +266,7 @@ class OpenAIClient implements LLMClientInterface
                 $messages[] = $assistant;
 
                 foreach ($tool_calls as $call) {
+                    ConversationValidator::assert_not_cancelled($should_cancel);
                     // Arguments arrive as a JSON string. A model that emits malformed JSON must
                     // get an answer it can correct, not an exception that ends the generation.
                     $decoded = json_decode((string) $call->function->arguments, true);
@@ -248,23 +319,27 @@ class OpenAIClient implements LLMClientInterface
         string $image_base64,
         string $media_type
     ): array {
-        $response = $this->client->chat()->create([
-            'model' => $this->model,
-            'max_tokens' => $this->max_tokens,
-            'messages' => [
-                ['role' => 'system', 'content' => $system_prompt],
-                [
-                    'role' => 'user',
-                    'content' => [
-                        [
-                            'type' => 'image_url',
-                            'image_url' => ['url' => 'data:' . $media_type . ';base64,' . $image_base64],
+        try {
+            $response = $this->client->chat()->create([
+                'model' => $this->model,
+                'max_tokens' => $this->max_tokens,
+                'messages' => [
+                    ['role' => 'system', 'content' => $system_prompt],
+                    [
+                        'role' => 'user',
+                        'content' => [
+                            [
+                                'type' => 'image_url',
+                                'image_url' => ['url' => 'data:' . $media_type . ';base64,' . $image_base64],
+                            ],
+                            ['type' => 'text', 'text' => $user_prompt],
                         ],
-                        ['type' => 'text', 'text' => $user_prompt],
                     ],
                 ],
-            ],
-        ]);
+            ]);
+        } catch (\Throwable $error) {
+            throw new \RuntimeException('OpenAI image request failed.');
+        }
 
         $choice = $response->choices[0] ?? null;
 

@@ -1,6 +1,6 @@
 # Conversational editor and MCP implementation plan
 
-Status: proposed. This document describes future behavior; it does not imply that any of the proposed conversational, MCP, production editing, or pattern-management capabilities already exist.
+Status: [Milestone 1 foundation](conversation-foundation.md) is implemented for review behind an opt-in switch. The editor, dashboard, MCP, pattern management and publishing milestones remain proposed.
 
 ## Objective
 

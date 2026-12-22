@@ -60,7 +60,7 @@ class MarkupGenerator
         }
 
         // Access control check
-        if (!$this->user_can_generate()) {
+        if (!self::user_can_generate()) {
             throw new \RuntimeException('You do not have permission to generate content.');
         }
 
@@ -293,7 +293,7 @@ class MarkupGenerator
     /**
      * Check if the current user has permission to generate.
      */
-    private function user_can_generate(): bool
+    public static function user_can_generate(): bool
     {
         if (!is_user_logged_in()) {
             return false;

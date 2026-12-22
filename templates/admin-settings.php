@@ -362,6 +362,23 @@ $stats = $manifest_store->get_stats();
                 </tr>
             </table>
 
+            <h2>Conversation history</h2>
+            <?php if (!defined('TAIPB_CONVERSATIONS') || TAIPB_CONVERSATIONS !== true) : ?>
+                <p>Conversation services are off. Saving a retention period does not enable them.</p>
+            <?php elseif (TimberlandAIPageBuilder\ConversationRuntime::missing()) : ?>
+                <p>Conversation services require <?php echo esc_html(implode(', ', TimberlandAIPageBuilder\ConversationRuntime::missing())); ?>.</p>
+            <?php elseif (get_option('taipb_conversation_schema') !== '1') : ?>
+                <p>Conversation storage is unavailable. Check the database upgrade before continuing.</p>
+            <?php endif; ?>
+            <label for="taipb-months">Keep private conversations for</label>
+            <input id="taipb-months" type="number" min="1" max="120" required
+                   name="taipb_settings[conversation_months]" aria-describedby="taipb-months-help"
+                   value="<?php echo esc_attr((string) $settings['conversation_months']); ?>" /> months
+            <p class="description" id="taipb-months-help">
+                Default 12 months after the author's last update. Shortening this period can immediately
+                hide older conversations. Daily cleanup permanently removes expired history.
+                Pages, media and draft retry records are unaffected.
+            </p>
             <?php submit_button(); ?>
         </div>
     </form>

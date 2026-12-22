@@ -839,11 +839,7 @@ class RestController
     {
         $markup = $request->get_param('markup');
 
-        $store = Plugin::get_manifest_store();
-        $manifest = $store->get();
-        $validator = new MarkupValidator($manifest, Plugin::get_schema_oracle());
-
-        return new \WP_REST_Response($validator->validate($markup), 200);
+        return new \WP_REST_Response(DraftProposal::validate($markup), 200);
     }
 
     /** Read-only developer export. Explicitly disabled outside identified disposable environments. */

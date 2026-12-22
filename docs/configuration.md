@@ -90,3 +90,21 @@ These are set by operators of isolated test projects and have no use on a normal
 | `TAIPB_TEST_FRAMEWORK_ROOT` | Environment variable for the unit tests: path to a framework clone. |
 
 Do not define these on a real site. See [Operator testing](OPERATOR-TESTING.md).
+
+## Conversation history
+
+Under **Settings → AI Page Builder → Settings → Conversation history**, enter the number of months to keep an author's conversations and save changes. The default is **12 months**. Enter a whole number from 1 to 120. Missing or invalid submissions preserve the previous valid setting. This site-level setting applies to existing and future conversations, separately on each site.
+
+The clock starts at the last successful save in UTC. Reading a conversation does not extend its life. Expired conversations are excluded from reads and exports immediately. Shortening the period can hide older conversations as soon as you save. Increasing it can make unpurged history visible again. After cleanup, the plugin cannot restore a conversation.
+
+The daily `taipb_expire_conversations` WP-Cron job deletes up to 50,000 expired conversations per run. A low-traffic site may run late. If WP-Cron is disabled, schedule normal WordPress cron processing on the host. The job continues while the plugin is active even when the conversation feature is switched off. Deactivation stops the job and preserves data.
+
+Only the author can resume a conversation through the service. Authorized WordPress personal data exports and erasure requests include conversation history. Conversations are stored as JSON in the site's database. Site operators with database access and backups may still have copies. Do not put credentials in prompts. This policy does not control provider retention, existing generation history, backups, development logs, pages or media.
+
+Draft retry records are stored separately. They contain a request fingerprint, proposal digest, draft ID, receipt ID and creation time. They remain until site-level plugin uninstall so repeating a request cannot silently create another page. Uninstall also removes the site's conversation table and cleanup schedule. On a network, handle uninstall on each affected site.
+
+### Phase 1 switch
+
+Conversation services are **off by default**. The retention setting is available before enablement. Changing it does not enable chat. For a disposable test site, set `define('TAIPB_CONVERSATIONS', true);` before WordPress loads. Remove that line to disable new conversations and draft writes. Existing one-shot controls remain available. The editor panel, dashboard, MCP and publishing workflows belong to later phases.
+
+See [the foundation and verification guide](conversation-foundation.md) before enabling the switch.

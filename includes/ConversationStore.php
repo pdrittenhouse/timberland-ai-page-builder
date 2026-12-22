@@ -1,0 +1,262 @@
+<?php
+declare(strict_types=1);
+
+namespace TimberlandAIPageBuilder;
+
+defined('ABSPATH') || exit;
+
+final class ConversationStore
+{
+    private const DB_VERSION = '1';
+    private const VERSION_OPTION = 'taipb_conversation_schema';
+    public const MAX_BYTES = 131072;
+    private const PRUNE_BATCH = 1000;
+
+    /** Call from an explicit trusted init hook. Creates/upgrades tables only when opted in. */
+    public static function install(): void
+    {
+        global $wpdb;
+        $current = get_option(self::VERSION_OPTION, '');
+        if (version_compare((string) $current, self::DB_VERSION, '>=')) {
+            return;
+        }
+        // Both first install and schema upgrades require opt-in.
+        if (!ConversationRuntime::enabled()) {
+            return;
+        }
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        $charset = $wpdb->get_charset_collate();
+        $conv = self::table();
+        $draft = self::draftTable();
+
+        dbDelta("CREATE TABLE {$conv} (
+  owner_id bigint(20) unsigned NOT NULL,
+  uuid char(36) NOT NULL,
+  revision bigint(20) unsigned NOT NULL DEFAULT 1,
+  payload longtext NOT NULL,
+  updated_at bigint(20) unsigned NOT NULL,
+  PRIMARY KEY  (owner_id,uuid),
+  KEY updated_at (updated_at)
+) ENGINE=InnoDB {$charset};");
+
+        dbDelta("CREATE TABLE {$draft} (
+  request_key char(64) NOT NULL,
+  digest char(64) NOT NULL,
+  post_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  receipt char(48) NOT NULL DEFAULT '',
+  created_at bigint(20) unsigned NOT NULL,
+  PRIMARY KEY  (request_key),
+  KEY created_at (created_at)
+) ENGINE=InnoDB {$charset};");
+
+        if (self::exists($conv) && self::exists($draft)
+            && !$wpdb->last_error && self::columns($conv, ['owner_id', 'uuid', 'revision', 'payload', 'updated_at'])
+            && self::columns($draft, ['request_key', 'digest', 'post_id', 'receipt', 'created_at'])) {
+            update_option(self::VERSION_OPTION, self::DB_VERSION, false);
+        }
+    }
+
+    /** Returns the new revision, or 0 on rejection, conflict, or failure. $expected 0 creates. */
+    public static function save(string $uuid, int $expected, array $payload): int
+    {
+        global $wpdb;
+        $owner = self::owner(true);
+        $uuid = self::uuid($uuid);
+        if ($owner === 0 || $uuid === '' || $expected < 0) {
+            return 0;
+        }
+        $json = wp_json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32);
+        if (!is_string($json) || strlen($json) > self::MAX_BYTES) {
+            return 0;
+        }
+        $table = self::table();
+        $now = time();
+        $cutoff = self::cutoff();
+
+        if ($expected === 0) {
+            $rows = $wpdb->query($wpdb->prepare(
+                'INSERT INTO %i (owner_id, uuid, revision, payload, updated_at) VALUES (%d, %s, 1, %s, %d) ON DUPLICATE KEY UPDATE revision = revision',
+                $table, $owner, $uuid, $json, $now
+            ));
+            return $rows === 1 ? 1 : 0;
+        }
+
+        $rows = $wpdb->query($wpdb->prepare(
+            'UPDATE %i SET payload = %s, revision = revision + 1, updated_at = %d
+             WHERE owner_id = %d AND uuid = %s AND revision = %d AND updated_at > %d',
+            $table, $json, $now, $owner, $uuid, $expected, $cutoff
+        ));
+        return $rows === 1 ? $expected + 1 : 0;
+    }
+
+    /** @return array{revision:int,payload:array}|null */
+    public static function load(string $uuid): ?array
+    {
+        global $wpdb;
+        $owner = self::owner(true);
+        $uuid = self::uuid($uuid);
+        if ($owner === 0 || $uuid === '') {
+            return null;
+        }
+        $row = $wpdb->get_row($wpdb->prepare(
+            'SELECT revision, payload, updated_at FROM %i WHERE owner_id = %d AND uuid = %s',
+            self::table(), $owner, $uuid
+        ), ARRAY_A);
+        if (!is_array($row)) {
+            return null;
+        }
+        if ((int) $row['updated_at'] <= self::cutoff()) {
+            return null;
+        }
+        $payload = json_decode((string) $row['payload'], true, 32);
+        return is_array($payload) ? ['revision' => (int) $row['revision'], 'payload' => $payload] : null;
+    }
+
+    /** Allowed even when the runtime is disabled, so users can remove their data. */
+    public static function delete(string $uuid): void
+    {
+        $owner = self::owner(false);
+        $uuid = self::uuid($uuid);
+        if ($owner !== 0 && $uuid !== '') {
+            self::remove($owner, $uuid);
+        }
+    }
+
+    /** Daily cron callback; works regardless of the runtime enabled state. */
+    public static function prune(): void
+    {
+        global $wpdb;
+        $cutoff = self::cutoff();
+        for ($i = 0; $i < 50; ++$i) {
+            $rows = $wpdb->query($wpdb->prepare(
+                'DELETE FROM %i WHERE updated_at <= %d LIMIT %d',
+                self::table(), $cutoff, self::PRUNE_BATCH
+            ));
+            if ($rows < self::PRUNE_BATCH) {
+                break;
+            }
+        }
+    }
+
+    public static function exporters(array $exporters): array
+    {
+        $exporters['taipb-conversations'] = [
+            'exporter_friendly_name' => 'AI Page Builder conversations',
+            'callback' => static function (string $email, int $page = 1): array {
+                $user = get_user_by('email', $email);
+                $rows = $user ? self::export($user->ID, $page) : [];
+                $data = [];
+                foreach ($rows as $row) {
+                    $data[] = [
+                        'group_id' => 'taipb-conversations',
+                        'group_label' => 'AI Page Builder conversations',
+                        'item_id' => 'conversation-' . $row['uuid'],
+                        'data' => [['name' => 'History', 'value' => esc_html($row['payload'])]],
+                    ];
+                }
+                return ['data' => $data, 'done' => count($data) < 20];
+            },
+        ];
+        return $exporters;
+    }
+
+    public static function erasers(array $erasers): array
+    {
+        $erasers['taipb-conversations'] = [
+            'eraser_friendly_name' => 'AI Page Builder conversations',
+            'callback' => static function (string $email): array {
+                $user = get_user_by('email', $email);
+                $removed = $user && self::erase($user->ID) > 0;
+                return ['items_removed' => $removed, 'items_retained' => false, 'messages' => [], 'done' => true];
+            },
+        ];
+        return $erasers;
+    }
+
+    /** Site-local deletion for account removal and approved WordPress erasure requests. */
+    public static function erase(int $owner): int
+    {
+        global $wpdb;
+        if ($owner < 1 || !get_option(self::VERSION_OPTION)) {
+            return 0;
+        }
+        $deleted = $wpdb->delete(self::table(), ['owner_id' => $owner]);
+        if (false === $deleted) {
+            throw new \RuntimeException('Could not erase conversation history.');
+        }
+        return $deleted;
+    }
+
+    private static function export(int $owner, int $page): array
+    {
+        global $wpdb;
+        if ($owner < 1 || !get_option(self::VERSION_OPTION)) {
+            return [];
+        }
+        $rows = $wpdb->get_results($wpdb->prepare(
+            'SELECT uuid, payload FROM %i WHERE owner_id = %d AND updated_at > %d ORDER BY uuid LIMIT 20 OFFSET %d',
+            self::table(), $owner, self::cutoff(), 20 * max(0, $page - 1)
+        ), ARRAY_A);
+        if ($wpdb->last_error) {
+            throw new \RuntimeException('Could not export conversation history.');
+        }
+        return $rows;
+    }
+
+    public static function draftTable(): string
+    {
+        global $wpdb;
+        return $wpdb->prefix . 'taipb_draft_keys';
+    }
+
+    private static function table(): string
+    {
+        global $wpdb;
+        return $wpdb->prefix . 'taipb_conversations';
+    }
+
+    private static function owner(bool $requireEnabled): int
+    {
+        if (!is_user_logged_in() || ($requireEnabled && !current_user_can('edit_pages'))) {
+            return 0;
+        }
+        if ($requireEnabled && !ConversationRuntime::enabled()) {
+            return 0;
+        }
+        return get_option(self::VERSION_OPTION) === self::DB_VERSION ? get_current_user_id() : 0;
+    }
+
+    private static function uuid(string $uuid): string
+    {
+        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $uuid) === 1
+            ? strtolower($uuid)
+            : '';
+    }
+
+    private static function cutoff(): int
+    {
+        $options = get_option('taipb_settings', []);
+        return ConversationRuntime::cutoff(time(), ConversationRuntime::months($options['conversation_months'] ?? null));
+    }
+
+    private static function remove(int $owner, string $uuid): void
+    {
+        global $wpdb;
+        $wpdb->query($wpdb->prepare(
+            'DELETE FROM %i WHERE owner_id = %d AND uuid = %s',
+            self::table(), $owner, $uuid
+        ));
+    }
+
+    private static function columns(string $table, array $expected): bool
+    {
+        global $wpdb;
+        return !array_diff($expected, $wpdb->get_col($wpdb->prepare('SHOW COLUMNS FROM %i', $table)));
+    }
+
+    private static function exists(string $table): bool
+    {
+        global $wpdb;
+        return $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table;
+    }
+}
