@@ -166,8 +166,13 @@ okCache($GLOBALS['wp_object_cache'] === $installedCache, 'the original cache obj
     // An in-request copy lives until the request ends (as with Redis or Memcached drop-ins), so a NEW request is what must see the commit.
     $fresh = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($boot) . ' 1 ' . escapeshellarg(__DIR__ . '/object-cache-read.php') . ' ' . $id . ' 2>&1');
     okCache(trim((string) $fresh) === block($held), 'a new request, after the reader warmed the cache, sees the commit with no manual invalidation');
-    wp_cache_flush_runtime();
-    okCache(get_post($id)->post_content === block($held), 'the reader sees the commit once its in-request copy is gone');
+    if (wp_cache_supports('flush_runtime')) {
+        wp_cache_flush_runtime();
+        okCache(get_post($id)->post_content === block($held), 'the reader sees the commit once its in-request copy is gone');
+    } else {
+        // Some drop-ins (WP Engine's) cannot drop the in-request copy; the fresh-request check above covers the same behaviour.
+        echo "SKIP the in-request copy cannot be flushed on this drop-in (no flush_runtime support)\n";
+    }
     okCache(!cacheHas(block($marker)), 'the stale pre-commit copy is gone from the shared cache');
 }
 

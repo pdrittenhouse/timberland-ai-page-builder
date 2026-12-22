@@ -1,6 +1,6 @@
 # Persistent object cache and conversation draft writes
 
-**Status:** implemented and verified against a stand-in persistent cache, Redis Object Cache 3.1.1 (phpredis 6.3.0, Redis from Homebrew) and the Automattic Memcached drop-in 4.0.0 (Memcache extension, Memcached from Homebrew). **Not verified against any managed host's own drop-in (for example WP Engine)** (see Verification and Hosting).
+**Status:** implemented and verified against a stand-in persistent cache, Redis Object Cache 3.1.1 (phpredis 6.3.0, Redis from Homebrew) and the Automattic Memcached drop-in 4.0.0 (Memcache extension, Memcached from Homebrew). and the object-cache drop-in a WP Engine site supplied (a modified Memcached Redux 0.1.7: Memcached extension, generation-based flush, no `*_multiple`, `flush_group` or `flush_runtime`), run against a local Memcached 1.6.47. **Not verified on WP Engine's own servers** (unix-socket or mcrouter Memcached, their platform mu-plugins, multi-node) (see Verification and Hosting).
 
 ## The problem
 
@@ -34,7 +34,9 @@ Also performed: the 51-check conversation suite and the 39-check `tests/integrat
 
 Real-backend runs used the default configuration of each drop-in (Redis database 0, no compression, default serializer); the global-ignoring case only exists for the stand-in. The conversation suite ran with Extended absent only on Redis and Memcached; the stand-in covers the Extended variants.
 
-Not performed: Predis, any managed-host drop-in, multi-node setups, eviction under memory pressure, multisite and `switch_to_blog`. Run `tests/integration/object-cache.php` with each real drop-in in a disposable fixture before relying on it.
+WP Engine drop-in run: conversation suite 51/51 (also with the Extended plugin active) and object-cache suite 38 checks plus one skip. The skipped check needs `wp_cache_flush_runtime()`, which that drop-in lacks; the fresh-request check covers the same behaviour. The drop-in routes everything through `$wp_object_cache`, so the probe accepts it, and core's compatibility functions supply the `*_multiple` calls.
+
+Not performed: WP Engine's production environment, Predis, any managed-host drop-in, multi-node setups, eviction under memory pressure, multisite and `switch_to_blog`. Run `tests/integration/object-cache.php` with each real drop-in in a disposable fixture before relying on it.
 
 ## Remaining limits
 

@@ -1,7 +1,7 @@
 <?php
 /**
  * TEST HELPER for tests/integration/object-cache.php: lists what is stored in the shared cache, whichever backend the disposable fixture uses.
- * Backend is chosen by the TAIPB_TEST_BACKEND constant (defined by the fixture's wp-config.php): standin | redis | memcached.
+ * Backend is chosen by the TAIPB_TEST_BACKEND constant (defined by the fixture's wp-config.php): standin | redis | memcached (Memcache extension) | wpe (Memcached extension, WP Engine's drop-in).
  * It reads the backend directly, never through the WordPress cache API, so it sees what other requests would see.
  */
 if (!defined('ABSPATH')) {
@@ -54,7 +54,7 @@ function taipb_cache_dump_raw(): array
         } while ($it !== 0 && $it !== null);
         return $out;
     }
-    if ($backend === 'memcached') {
+    if ($backend === 'memcached' || $backend === 'wpe') {
         $sock = stream_socket_client('tcp://127.0.0.1:' . (int) TAIPB_TEST_MEMCACHED_PORT, $errno, $err, 2);
         if (!$sock) {
             throw new RuntimeException("Cannot connect to Memcached: $err");
@@ -80,9 +80,14 @@ function taipb_cache_dump_raw(): array
         if (!$ended) {
             throw new RuntimeException('Memcached metadump did not finish (crawler disabled, busy or timed out).');
         }
-        $mc = new Memcache();
-        if (!$mc->connect('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT)) {
-            throw new RuntimeException('Cannot connect to Memcached with the Memcache extension.');
+        if ($backend === 'wpe') { // this drop-in stores through the Memcached extension, whose value encoding the Memcache extension cannot read
+            $mc = new Memcached();
+            $mc->addServer('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT);
+        } else {
+            $mc = new Memcache();
+            if (!$mc->connect('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT)) {
+                throw new RuntimeException('Cannot connect to Memcached with the Memcache extension.');
+            }
         }
         $out = [];
         foreach ($keys as $k) {
