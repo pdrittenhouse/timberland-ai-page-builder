@@ -9,6 +9,9 @@ defined('ABSPATH') || exit;
 /** A server-built, reviewable page change. Reference IDs are provenance, never authority. */
 final class DraftProposal
 {
+    /** A verbatim copy of WP_Block_Parser::next_token()'s pattern (tests/Fixture/wordpress/class-wp-block-parser.php). */
+    private const BLOCK_COMMENT = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
+
     private function __construct(
         public readonly int $site,
         public readonly int $user,
@@ -121,14 +124,15 @@ final class DraftProposal
     private static function looksLikeShortcode(string $text): bool
     {
         // Tag names follow core's rule (anything but < > & / [ ] = whitespace and control characters); attributes may contain `[`.
-        $literal = '/\[\[[^<>&\/\[\]\x00-\x20=]+(?:\s[^\]]*)?\/?\]\]/';
+        $literal = '/\[\[[^<>&\/\[\]\x00-\x20=][^\]]*\]\]/';
         $text = preg_replace($literal, '', $text);
-        return null === $text || 0 !== preg_match('/\[\/?[^<>&\/\[\]\x00-\x20=]+(?:\s[^\]]*)?\/?\]/', $text);
+        return null === $text || 0 !== preg_match('/\[\/?[^<>&\/\[\]\x00-\x20=][^\]]*\]/', $text);
     }
 
     private static function hasShortcodeText(string $markup, array $blocks): bool
     {
-        $text = preg_replace('/<!--.*?-->/s', '', $markup);
+        // Only real block delimiters are removed (their attributes are scanned below); a `<!--` inside an HTML attribute value must not hide text.
+        $text = preg_replace(self::BLOCK_COMMENT, '', $markup);
         if (null === $text || self::looksLikeShortcode($text)) {
             return true;
         }
@@ -157,8 +161,8 @@ final class DraftProposal
         if (1 !== preg_match('/<!--\s+wp:/', $markup)) {
             return $markup;
         }
-        // A verbatim copy of WP_Block_Parser::next_token()'s pattern (tests/Fixture/wordpress/class-wp-block-parser.php): whatever core takes as attributes must decode, or core drops them silently.
-        $tokenizer = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
+        // Whatever core's tokenizer takes as attributes must decode, or core drops them silently.
+        $tokenizer = self::BLOCK_COMMENT;
         $matched = preg_match_all($tokenizer, $markup, $found);
         if (false === $matched) {
             $errors[] = 'Block attributes could not be checked.';

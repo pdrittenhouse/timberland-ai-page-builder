@@ -131,9 +131,27 @@ final class ReviewFollowUpTest extends TestCase
             'numeric and odd tag names core accepts' => ['[2024] [my:tag] [café] [$x]', true],
             'attribute containing a bracket' => ['[later a="[x"]', true],
             'a space is not a tag' => ['[ ] [  x]', false],
+            'equals sign after the name' => ['[foo=bar]', true],
+            'slash inside' => ['[foo/bar]', true],
+            'ampersand after the name' => ['[foo&x]', true],
+            'tag after the name' => ['[foo<b>]', true],
+            'control character after the name' => ["[foo\x01]", true],
+            'literal form with a non-space separator' => ['[[foo=bar]]', false],
             'ordinary text' => ['Prices from $5 [see terms]', true],
             'no brackets' => ['plain text', false],
         ];
+    }
+
+    public function test_a_comment_opener_inside_an_html_attribute_cannot_hide_shortcode_text(): void
+    {
+        $scan = new \ReflectionMethod(DraftProposal::class, 'hasShortcodeText');
+        $fake = '<!-- wp:paragraph --><p><a title="<!--">[later]</a><a title="-->">x</a></p><!-- /wp:paragraph -->';
+        Functions\when('parse_blocks')->justReturn([['blockName' => 'core/paragraph', 'attrs' => [], 'innerBlocks' => []]]);
+        self::assertTrue($scan->invoke(null, $fake, [['blockName' => 'core/paragraph', 'attrs' => [], 'innerBlocks' => []]]));
+        $real = '<!-- wp:paragraph {"align":"center"} --><p>plain</p><!-- /wp:paragraph -->';
+        self::assertFalse($scan->invoke(null, $real, [['blockName' => 'core/paragraph', 'attrs' => ['align' => 'center'], 'innerBlocks' => []]]));
+        self::assertTrue($scan->invoke(null, $real, [['blockName' => 'core/paragraph', 'attrs' => ['x' => ['y' => '[later]']], 'innerBlocks' => []]]), 'attribute strings are scanned');
+        self::assertFalse($scan->invoke(null, $real, [['blockName' => 'core/paragraph', 'attrs' => null, 'innerBlocks' => []]]), 'null attrs are tolerated');
     }
 
     public function test_cancellation_carries_the_calls_already_billed(): void
