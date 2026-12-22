@@ -125,6 +125,41 @@ final class ConversationStore
         return is_array($payload) ? ['revision' => (int) $row['revision'], 'payload' => $payload] : null;
     }
 
+    /**
+     * The caller's own conversations, newest first. Payloads are decoded only to pick out a title and counts.
+     *
+     * @return list<array{uuid:string,revision:int,updated_at:int,title:string,messages:int,has_proposal:bool}>
+     */
+    public static function summaries(int $limit = 50): array
+    {
+        global $wpdb;
+        $owner = self::owner(true);
+        if ($owner === 0) {
+            return [];
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- authorization (owner) and expiry must come from live rows.
+        $rows = $wpdb->get_results($wpdb->prepare(
+            'SELECT uuid, revision, payload, updated_at FROM %i WHERE owner_id = %d AND updated_at > %d ORDER BY updated_at DESC LIMIT %d',
+            self::table(), $owner, self::cutoff(), max(1, min(100, $limit))
+        ), ARRAY_A);
+        $out = [];
+        foreach ((array) $rows as $row) {
+            $payload = json_decode((string) $row['payload'], true, 32);
+            if (!is_array($payload)) {
+                continue;
+            }
+            $out[] = [
+                'uuid' => (string) $row['uuid'],
+                'revision' => (int) $row['revision'],
+                'updated_at' => (int) $row['updated_at'],
+                'title' => is_string($payload['title'] ?? null) ? $payload['title'] : '',
+                'messages' => is_array($payload['messages'] ?? null) ? count($payload['messages']) : 0,
+                'has_proposal' => is_array($payload['proposal'] ?? null),
+            ];
+        }
+        return $out;
+    }
+
     /** Allowed even when the runtime is disabled, so users can remove their data. */
     public static function delete(string $uuid): void
     {

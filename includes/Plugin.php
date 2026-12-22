@@ -211,6 +211,7 @@ class Plugin
     {
         $controller = new RestController();
         $controller->register_routes();
+        (new ConversationRestController())->register_routes();
     }
 
     public function enqueue_editor_assets(): void
