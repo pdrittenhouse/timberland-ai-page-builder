@@ -144,6 +144,7 @@ final class ReviewFollowUpTest extends TestCase
             'literal followed by a stray bracket' => ['[[a]]]', false],
             'literal preceded by a stray bracket' => ['[[[a]]', false],
             'literal beside text and a closing bracket' => ['[[[a]]b]', false],
+            'enclosing form that core runs despite the literal opener' => ['[[b]]foo[/b]', true],
             'literal form swallowing a real shortcode' => ['[[x [b]]', true],
             'literal form with a bracket and no space' => ['[[x[b]]', true],
             'literal form with a bracket in an attribute' => ['[[a x="[y"]]', true],
