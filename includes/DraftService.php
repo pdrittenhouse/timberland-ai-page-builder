@@ -33,6 +33,24 @@ final class DraftService
         }
     }
 
+    /**
+     * What the request key of the current user's `$requestId` has recorded: no row (nothing was made and nothing is in flight), a row
+     * with no post (in flight or interrupted) or a committed draft. Read-only, for callers that must decide whether a claim can be released.
+     *
+     * @return array{exists:bool,post_id:int,receipt:string}
+     */
+    public static function outcome(string $requestId): array
+    {
+        global $wpdb;
+        $key = hash('sha256', get_current_user_id() . ':' . strtolower($requestId));
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the row is the only authority on whether a draft was committed.
+        $row = $wpdb->get_row($wpdb->prepare('SELECT post_id, receipt FROM %i WHERE request_key = %s', ConversationStore::draftTable(), $key), ARRAY_A);
+        if (!is_array($row)) {
+            return ['exists' => false, 'post_id' => 0, 'receipt' => ''];
+        }
+        return ['exists' => true, 'post_id' => (int) $row['post_id'], 'receipt' => (string) $row['receipt']];
+    }
+
     private static function commit(HandoffRuntime $runtime): bool
     {
         $done = $runtime->release_write_lock(true, true) === HandoffRuntime::TX_COMMITTED;

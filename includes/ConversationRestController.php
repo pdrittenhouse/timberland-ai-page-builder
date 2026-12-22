@@ -42,7 +42,7 @@ final class ConversationRestController
         $uuid = '(?P<uuid>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})';
         register_rest_route(self::NAMESPACE, '/conversations', [
             ['methods' => 'GET', 'callback' => [$this, 'handle_list'], 'permission_callback' => [$this, 'can_converse'],
-                'args' => ['page' => ['type' => 'integer', 'default' => 1, 'minimum' => 1]]],
+                'args' => ['page' => ['type' => 'integer', 'default' => 1, 'minimum' => 1, 'maximum' => 1000]]],
             ['methods' => 'POST', 'callback' => [$this, 'handle_create'], 'permission_callback' => [$this, 'can_converse'],
                 'args' => [
                     'title' => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
@@ -156,6 +156,10 @@ final class ConversationRestController
         }
         $messages = is_array($payload['messages'] ?? null) ? array_values($payload['messages']) : [];
         $messages[] = ['role' => 'user', 'content' => $message];
+        // Oldest pairs make room first, so a long conversation keeps working instead of ending at the validator's limits.
+        while (count($messages) > 1 && (count($messages) > 39 || array_sum(array_map(static fn($m) => mb_strlen((string) $m['content']), $messages)) > 90000)) {
+            $messages = array_slice($messages, 2);
+        }
         $target = (int) ($payload['target'] ?? 0);
         $title = $this->title((string) ($payload['title'] ?? '')) ?: ($this->title($message) ?: 'Conversation');
 
@@ -184,7 +188,8 @@ final class ConversationRestController
             : $proposal->markup;
         $messages[] = ['role' => 'assistant', 'content' => $reply];
         $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
-        $usage[] = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
+        $entry = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
+        $usage[] = $entry;
         $payload['title'] = $title;
         $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
         $payload['proposal'] = [
@@ -197,12 +202,12 @@ final class ConversationRestController
             $payload['messages'] = array_slice($payload['messages'], 2);
         }
         if (!$this->fits($payload)) {
-            $this->keepUsage($uuid, $payload['usage']);
+            $this->keepUsage($uuid, $entry);
             return new \WP_Error('taipb_conversation_too_large', 'The proposal is too large to keep. Ask for a smaller page.', ['status' => 413]);
         }
         $revision = ConversationStore::save($uuid, $row['revision'], $payload);
         if ($revision === 0) {
-            $this->keepUsage($uuid, $payload['usage']);
+            $this->keepUsage($uuid, $entry);
             return new \WP_Error('taipb_conversation_stale', 'The conversation changed while the reply was prepared. Reload it. The reply was not kept.', ['status' => 409]);
         }
         return $this->respond($this->view($uuid, $revision, $payload));
@@ -235,6 +240,13 @@ final class ConversationRestController
         if (!$retry && $row['revision'] !== (int) $request->get_param('revision')) {
             return $this->stale();
         }
+        // A retry first asks the draft table: if the earlier attempt did commit, nothing else (page hash, handoffs) can matter any more.
+        if ($retry) {
+            $done = DraftService::outcome($requestId);
+            if ($done['post_id'] > 0 && current_user_can('edit_post', $done['post_id'])) {
+                return $this->finish($uuid, ['post_id' => $done['post_id'], 'receipt' => $done['receipt'], 'replayed' => true], $payload, $row['revision']);
+            }
+        }
         $stored = $payload['proposal'] ?? null;
         if (!is_array($stored)) {
             return new \WP_Error('taipb_conversation_no_proposal', 'There is no proposal to apply.', ['status' => 409]);
@@ -242,8 +254,14 @@ final class ConversationRestController
 
         try {
             $proposal = DraftProposal::inspect((array) $stored['context'], (string) $stored['title'], (string) $stored['markup'], (array) $stored['references']);
-        } catch (\RuntimeException | \InvalidArgumentException) {
-            return new \WP_Error('taipb_conversation_changed', 'The page or site changed since this proposal was made. Ask for a fresh proposal.', ['status' => 409]);
+        } catch (\RuntimeException | \InvalidArgumentException $e) {
+            if ($retry) {
+                // Nothing was committed (checked above). Release the claim unless an interrupted attempt may still be in flight.
+                if (!DraftService::outcome($requestId)['exists']) {
+                    $this->release($uuid, $requestId);
+                }
+            }
+            return $this->refusal($e, 'The page or site changed since this proposal was made. Ask for a fresh proposal.');
         }
         // The person confirms by sending the digest of what they reviewed. The server then issues the review token itself.
         if (!hash_equals($proposal->digest(), (string) $request->get_param('digest'))) {
@@ -268,41 +286,36 @@ final class ConversationRestController
         try {
             $result = DraftService::apply($proposal, $proposal->reviewToken($requestId), $requestId);
         } catch (\Throwable $e) {
-            $message = $e->getMessage();
-            foreach (['Draft commit uncertain', 'Draft rollback uncertain', 'Incomplete earlier request', 'Lost transaction'] as $uncertain) {
-                if (str_starts_with($message, $uncertain)) {
-                    // The claim stays, so only a retry with this request_id can continue.
-                    return new \WP_Error('taipb_apply_uncertain', 'The result is uncertain. Retry with the same request_id.', ['status' => 409]);
-                }
-            }
-            unset($payload['applying']);
-            ConversationStore::save($uuid, $revision, $payload); // release the claim; losing this race only leaves it for the same request_id
             $this->log('apply', $e);
-            return str_starts_with($message, 'Proposal changed')
+            // The draft table says what really happened, whatever the error was.
+            $done = DraftService::outcome($requestId);
+            if ($done['post_id'] > 0) {
+                return $this->finish($uuid, ['post_id' => $done['post_id'], 'receipt' => $done['receipt'], 'replayed' => true], $payload, $revision);
+            }
+            $uncertain = $done['exists'];
+            foreach (['Draft commit uncertain', 'Draft rollback uncertain', 'Incomplete earlier request', 'Lost transaction', 'Could not verify retry'] as $prefix) {
+                $uncertain = $uncertain || str_starts_with($e->getMessage(), $prefix);
+            }
+            if ($uncertain) {
+                // The claim stays, so only a retry with this request_id can continue.
+                return new \WP_Error('taipb_apply_uncertain', 'The result is uncertain. Retry with the same request_id.', ['status' => 409, 'request_id' => $requestId]);
+            }
+            $this->release($uuid, $requestId);
+            return str_starts_with($e->getMessage(), 'Proposal changed')
                 ? new \WP_Error('taipb_conversation_changed', 'The page changed since this proposal was made. Ask for a fresh proposal.', ['status' => 409])
                 : new \WP_Error('taipb_conversation_failed', 'The draft could not be created.', ['status' => 502]);
         }
+        return $this->finish($uuid, $result, $payload, $revision);
+    }
 
-        // The draft exists. Record it against whatever revision is current, so it can never be applied twice.
-        for ($attempt = 0; $attempt < 3; ++$attempt) {
-            $current = ConversationStore::load($uuid);
-            if ($current === null) {
-                break;
-            }
-            $payload = $current['payload'];
-            $payload['applied'] = ['post_id' => $result['post_id'], 'receipt' => $result['receipt'], 'at' => time()];
-            $payload['proposal'] = null;
-            unset($payload['applying']);
-            $revision = ConversationStore::save($uuid, $current['revision'], $payload);
-            if ($revision !== 0) {
-                break;
-            }
+    /** A refusal whose text is one of this plugin's fixed messages is shown; anything else gets the fallback. */
+    private function refusal(\Throwable $e, string $fallback): \WP_Error
+    {
+        $text = $e->getMessage();
+        if (in_array($text, self::SHOWN, true) || ($e instanceof \RuntimeException && str_starts_with($text, 'Development is pending'))) {
+            return new \WP_Error('taipb_conversation_refused', $text, ['status' => 409]);
         }
-        $body = $this->view($uuid, $revision ?: $row['revision'], $payload);
-        $body['applied'] = $body['applied'] ?? ['post_id' => $result['post_id'], 'receipt' => $result['receipt']];
-        $body['replayed'] = $result['replayed'];
-        $body['edit_url'] = get_edit_post_link($result['post_id'], 'raw');
-        return $this->respond($body);
+        return new \WP_Error('taipb_conversation_changed', $fallback, ['status' => 409]);
     }
 
     /** What the browser gets: the stored fields, the server-computed digest of the proposal, and its validation. Never raw usage rows. */
@@ -330,6 +343,7 @@ final class ConversationRestController
             'messages' => array_values((array) ($payload['messages'] ?? [])),
             'proposal' => $proposal,
             'applied' => is_array($payload['applied'] ?? null) ? $payload['applied'] : null,
+            'applying' => is_array($payload['applying'] ?? null) ? ['request_id' => (string) ($payload['applying']['request_id'] ?? '')] : null,
         ];
     }
 
@@ -398,18 +412,65 @@ final class ConversationRestController
         return is_string($json) && strlen($json) <= ConversationStore::MAX_BYTES;
     }
 
-    /** Billed usage is kept even when the reply cannot be: add it to the conversation as it is now. */
-    private function keepUsage(string $uuid, array $usage): void
+    /** Billed usage is kept even when the reply cannot be: the one new entry is appended to the conversation as it is now. */
+    private function keepUsage(string $uuid, array $entry): void
     {
-        $current = ConversationStore::load($uuid);
-        if ($current === null) {
-            return;
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $current = ConversationStore::load($uuid);
+            if ($current === null) {
+                return;
+            }
+            $payload = $current['payload'];
+            $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
+            $usage[] = $entry;
+            $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
+            if ($this->fits($payload) && ConversationStore::save($uuid, $current['revision'], $payload) !== 0) {
+                return;
+            }
         }
-        $payload = $current['payload'];
-        $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
-        if ($this->fits($payload)) {
-            ConversationStore::save($uuid, $current['revision'], $payload);
+    }
+
+    /** Remove this request's claim, reloading until the write lands or the claim is no longer this request's. */
+    private function release(string $uuid, string $requestId): void
+    {
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $current = ConversationStore::load($uuid);
+            if ($current === null || !is_array($current['payload']['applying'] ?? null)
+                || !hash_equals((string) ($current['payload']['applying']['request_id'] ?? ''), $requestId)) {
+                return;
+            }
+            $payload = $current['payload'];
+            unset($payload['applying']);
+            if (ConversationStore::save($uuid, $current['revision'], $payload) !== 0) {
+                return;
+            }
         }
+    }
+
+    /** The draft exists: record it against whatever revision is current, so it can never be applied twice. */
+    private function finish(string $uuid, array $result, array $fallback, int $fallbackRevision): \WP_REST_Response
+    {
+        $payload = $fallback;
+        $revision = 0;
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $current = ConversationStore::load($uuid);
+            if ($current === null) {
+                break;
+            }
+            $payload = $current['payload'];
+            $payload['applied'] = ['post_id' => $result['post_id'], 'receipt' => $result['receipt'], 'at' => time()];
+            $payload['proposal'] = null;
+            unset($payload['applying']);
+            $revision = ConversationStore::save($uuid, $current['revision'], $payload);
+            if ($revision !== 0) {
+                break;
+            }
+        }
+        $body = $this->view($uuid, $revision ?: $fallbackRevision, $payload);
+        $body['applied'] = $body['applied'] ?? ['post_id' => $result['post_id'], 'receipt' => $result['receipt']];
+        $body['replayed'] = $result['replayed'];
+        $body['edit_url'] = get_edit_post_link($result['post_id'], 'raw');
+        return $this->respond($body);
     }
 
     private function respond(array $data, int $status = 200): \WP_REST_Response

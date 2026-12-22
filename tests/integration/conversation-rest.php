@@ -150,6 +150,31 @@ $pub = wp_insert_post(['post_title' => 'Pub', 'post_status' => 'publish', 'post_
 ok(call('POST', '/conversations', ['target' => $pub])->get_status() === 409, 'published page refused as target');
 $dr = wp_insert_post(['post_title' => 'Dr', 'post_status' => 'draft', 'post_type' => 'page']);
 ok(call('POST', '/conversations', ['target' => $dr])->get_status() === 201, 'ordinary draft accepted as target');
+// Retry after a commit whose bookkeeping was lost, on an existing draft whose hash has since changed.
+$tc = call('POST', '/conversations', ['target' => $dr])->get_data()['uuid'];
+$tcd = call('POST', "/conversations/$tc/turn", ['message' => 'Fill the draft', 'revision' => 1]);
+ok($tcd->get_status() === 200, 'turn on an existing draft');
+$tcd = $tcd->get_data(); $ridt = wp_generate_uuid4();
+$pre = Store::load($tc)['payload'];
+$ra = call('POST', "/conversations/$tc/apply", ['request_id' => $ridt, 'digest' => $tcd['proposal']['digest'], 'revision' => $tcd['revision']]);
+ok($ra->get_status() === 200 && trim(get_post($dr)->post_content) !== '', 'draft updated');
+// Put the conversation back to "claimed, bookkeeping lost".
+$cur = Store::load($tc); $lost = $pre; $lost['applying'] = ['request_id' => $ridt, 'digest' => $tcd['proposal']['digest'], 'at' => time()];
+$lostRev = Store::save($tc, $cur['revision'], $lost);
+$again = call('POST', "/conversations/$tc/apply", ['request_id' => $ridt, 'digest' => $tcd['proposal']['digest'], 'revision' => $tcd['revision']]);
+ok($again->get_status() === 200 && $again->get_data()['replayed'] === true && $again->get_data()['applied']['post_id'] === $dr && !isset(Store::load($tc)['payload']['applying']), 'retry after a lost bookkeeping write finishes without a second draft');
+$cl = Store::load($tc); $cl['payload']['applying'] = ['request_id' => $ridt]; $clr = Store::save($tc, $cl['revision'], $cl['payload']);
+ok(call('GET', "/conversations/$tc")->get_data()['applying']['request_id'] === $ridt, 'view exposes the pending request id');
+$cl = Store::load($tc); unset($cl['payload']['applying']); Store::save($tc, $cl['revision'], $cl['payload']);
+// A claim with nothing committed and a changed page is released, so the person is not stuck.
+$tr = call('POST', '/conversations', ['target' => $dr])->get_data()['uuid'];
+$trd = call('POST', "/conversations/$tr/turn", ['message' => 'Again', 'revision' => 1])->get_data();
+$row = Store::load($tr); $ridr = wp_generate_uuid4();
+$row['payload']['applying'] = ['request_id' => $ridr, 'digest' => $trd['proposal']['digest'], 'at' => time()];
+Store::save($tr, $row['revision'], $row['payload']);
+wp_update_post(['ID' => $dr, 'post_content' => '<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->']);
+$rel = call('POST', "/conversations/$tr/apply", ['request_id' => $ridr, 'digest' => $trd['proposal']['digest'], 'revision' => 1]);
+ok($rel->get_status() === 409 && !isset(Store::load($tr)['payload']['applying']), 'stale claim on a changed page is released');
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";
