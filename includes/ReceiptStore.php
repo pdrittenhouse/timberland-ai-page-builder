@@ -11,7 +11,7 @@ defined('ABSPATH') || exit;
  *
  * WordPress keeps transients only in the object cache when a persistent cache is active, which makes them neither transactional nor guaranteed to survive
  * eviction. Rows in a plugin table commit or roll back with a draft write and are never evicted. Receipts created before the table existed are still
- * transients: reads fall back to them (from the shared cache while a draft transaction is isolated from it) and deleting one consumes it.
+ * transients: reads fall back to them (read through from the shared cache while a draft transaction is isolated from it) and deleting one consumes it.
  */
 final class ReceiptStore
 {
@@ -45,10 +45,6 @@ final class ReceiptStore
                 return is_array($row) ? $row : false;
             }
         }
-        if (ObjectCacheQuarantine::active()) {
-            [$found, $value] = ObjectCacheQuarantine::peekOriginal('taipb_generation_' . $receipt, 'transient');
-            return $found ? $value : false;
-        }
         return get_transient('taipb_generation_' . $receipt);
     }
 
@@ -65,10 +61,10 @@ final class ReceiptStore
             ));
         }
         if (!$removed && ObjectCacheQuarantine::active()) {
-            // Consumed in the isolated cache, which records the deletion and applies it to the shared cache after commit.
-            [$found] = ObjectCacheQuarantine::peekOriginal('taipb_generation_' . $receipt, 'transient');
+            // The isolated cache reads through to the shared one and records the deletion for after the commit.
+            $present = false !== get_transient('taipb_generation_' . $receipt);
             delete_transient('taipb_generation_' . $receipt);
-            return $found;
+            return $present;
         }
         return delete_transient('taipb_generation_' . $receipt) || $removed;
     }

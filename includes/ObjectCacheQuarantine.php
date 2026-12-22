@@ -70,6 +70,8 @@ final class ObjectCacheQuarantine
                 && 'v2' === wp_cache_get($keys['replace'], $group);
             wp_cache_set_multiple([$keys['multi'] => 'v'], $group, 60);
             $inside = $inside && ['m' . $suffix => 'v'] === wp_cache_get_multiple([$keys['multi']], $group);
+            // Read-through of the installed cache needs the drop-in to report `found`; without it hooks would see every transient as missing.
+            $inside = $inside && [true, 'real'] === self::peekOriginal($survivor, $flushGroup);
             wp_cache_add_multiple([$keys['addm'] => 'v'], $group, 60);
             $inside = $inside && 'v' === wp_cache_get($keys['addm'], $group);
             wp_cache_delete_multiple([$deleteSurvivor], $group); // must act on the private cache only
@@ -137,6 +139,17 @@ final class ObjectCacheQuarantine
         remove_action('shutdown', [self::class, 'leave'], PHP_INT_MIN);
         $private = self::$private;
         $outcome = self::$outcome;
+        if ($outcome === self::UNKNOWN) {
+            // Restoring the shared cache while a transaction may still be open would let later shutdown handlers cache uncommitted rows in it.
+            // ROLLBACK is a no-op when nothing is open or the COMMIT already happened, and the draft transaction is always owned by DraftService.
+            try {
+                global $wpdb;
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- ends a transaction that must not outlive the isolated cache.
+                $wpdb->query('ROLLBACK');
+            } catch (\Throwable $e) {
+                error_log('Timberland AI Page Builder: rollback before cache restore failed: ' . $e->getMessage());
+            }
+        }
         $wp_object_cache = self::$original;
         self::$original = self::$private = null;
         self::$outcome = self::UNKNOWN;

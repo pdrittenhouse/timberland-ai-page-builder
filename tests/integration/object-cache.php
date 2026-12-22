@@ -184,3 +184,14 @@ wp_update_post(['ID' => $warm, 'post_content' => block('after commit')]);
 do_action('shutdown'); // WordPress's shutdown handlers run first on a fatal; the restore is hooked ahead of them
 wp_cache_close();
 okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache' && get_post($warm)->post_content === block('after commit'), 'shutdown fallback restores the cache and serves the committed post');
+
+// 9. A request that dies after the write and before COMMIT/ROLLBACK: the open transaction is rolled back before the cache is restored.
+$open = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Open', 'post_content' => block('committed content')], true);
+$leakMarker = 'UNCOMMITTED-' . bin2hex(random_bytes(4));
+\TimberlandAIPageBuilder\ObjectCacheQuarantine::enter();
+$wpdb->query('START TRANSACTION');
+wp_update_post(['ID' => $open, 'post_content' => block($leakMarker)]);
+do_action('shutdown'); // fatal, timeout or exit: no outcome was recorded
+okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache', 'cache restored after an unfinished transaction');
+okCache(get_post($open)->post_content === block('committed content'), 'a later shutdown handler reads the rolled-back row, not the uncommitted one');
+okCache(!cacheHas($leakMarker), 'uncommitted rows never reached the shared cache');

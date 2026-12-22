@@ -15,12 +15,16 @@ final class ObjectCacheQuarantineTest extends TestCase
         Monkey\setUp();
         Functions\when('is_multisite')->justReturn(false);
         Functions\when('wp_suspend_cache_addition')->justReturn(false);
+        $GLOBALS['wpdb'] = new class {
+            public array $queries = [];
+            public function query($q) { $this->queries[] = $q; return 0; }
+        };
         Functions\when('_count_posts_cache_key')->justReturn('posts-page');
     }
 
     protected function tearDown(): void
     {
-        unset($GLOBALS['wp_object_cache']);
+        unset($GLOBALS['wp_object_cache'], $GLOBALS['wpdb']);
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -139,6 +143,7 @@ final class ObjectCacheQuarantineTest extends TestCase
         ObjectCacheQuarantine::enter();
         $GLOBALS['wp_object_cache']->set('k', 'v', 'transient', 60);
         ObjectCacheQuarantine::leave(5); // outcome unknown, e.g. COMMIT failed or the process died
+        self::assertSame(['ROLLBACK'], $GLOBALS['wpdb']->queries, 'an unfinished transaction is ended before the shared cache is restored');
         self::assertContains('del transient|k', $calls);
         self::assertNotContains('set', $calls, 'an uncertain outcome never replays writes');
     }
@@ -245,6 +250,38 @@ final class ObjectCacheQuarantineTest extends TestCase
         self::assertFalse($cache->get('gone', 'transient', false, $found));
         self::assertFalse($cache->get('counter', 'posts', false, $found), 'other groups never read through');
         self::assertSame(5, $real->data['transient|counter'], 'nothing was copied or written into the shared cache');
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
+        ObjectCacheQuarantine::leave();
+    }
+
+    public function test_add_replace_and_incr_see_a_transient_that_lives_in_the_shared_cache(): void
+    {
+        $real = new class {
+            public array $data = ['transient|lock' => 1];
+            public function get($k, $g = '', $force = false, &$found = null) { $found = isset($this->data[$g . '|' . $k]); return $this->data[$g . '|' . $k] ?? false; }
+        };
+        $GLOBALS['wp_object_cache'] = $real;
+        ObjectCacheQuarantine::enter();
+        $c = $GLOBALS['wp_object_cache'];
+        self::assertFalse($c->add('lock', 2, 'transient', 60), 'a lock transient already held in the shared cache is not taken again');
+        self::assertTrue($c->add('free', 1, 'transient', 60));
+        self::assertTrue($c->replace('lock', 3, 'transient', 60));
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
+        ObjectCacheQuarantine::leave();
+    }
+
+    public function test_a_transient_consumed_twice_in_one_transaction_is_found_only_once(): void
+    {
+        $real = new class {
+            public array $data = ['transient|r' => ['legacy' => true]];
+            public function get($k, $g = '', $force = false, &$found = null) { $found = isset($this->data[$g . '|' . $k]); return $this->data[$g . '|' . $k] ?? false; }
+        };
+        $GLOBALS['wp_object_cache'] = $real;
+        ObjectCacheQuarantine::enter();
+        $c = $GLOBALS['wp_object_cache'];
+        self::assertSame(['legacy' => true], $c->get('r', 'transient'));
+        $c->delete('r', 'transient');
+        self::assertFalse($c->get('r', 'transient', false, $found), 'a key this transaction deleted never reads through again');
         ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
         ObjectCacheQuarantine::leave();
     }

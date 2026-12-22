@@ -128,12 +128,10 @@ final class QuarantineCache
         $group = $this->group($group);
         // Transients exist only in a persistent cache, so a hook that reads one must see it. Read-only: never copied in, so it can neither
         // leak back out nor mask a later invalidation. A key this transaction wrote or deleted never reads through.
-        if (in_array($group, ['transient', 'site-transient'], true) && !isset($this->touched[$this->scope($group) . "\0" . (string) $key])) {
-            [$hit, $value] = ObjectCacheQuarantine::peekOriginal((string) $key, $group);
-            if ($hit) {
-                $found = true;
-                return $value;
-            }
+        $shared = $this->sharedTransientHit($group, (string) $key);
+        if ($shared !== null) {
+            $found = true;
+            return $shared[0];
         }
         $found = false;
         return false;
@@ -242,6 +240,19 @@ final class QuarantineCache
     private function exists($key, $group): bool
     {
         $scope = $this->scope($this->group($group));
-        return isset($this->cache[$scope]) && array_key_exists((string) $key, $this->cache[$scope]);
+        if (isset($this->cache[$scope]) && array_key_exists((string) $key, $this->cache[$scope])) {
+            return true;
+        }
+        return $this->sharedTransientHit($this->group($group), (string) $key) !== null;
+    }
+
+    /** @return array{0:mixed}|null the value in a transient group of the installed cache for a key this transaction has not touched, else null */
+    private function sharedTransientHit(string $group, string $key): ?array
+    {
+        if (!in_array($group, ['transient', 'site-transient'], true) || isset($this->touched[$this->scope($group) . "\0" . $key])) {
+            return null;
+        }
+        [$hit, $value] = ObjectCacheQuarantine::peekOriginal($key, $group);
+        return $hit ? [$value] : null;
     }
 }
