@@ -51,7 +51,7 @@ final class ObjectCacheQuarantine
         $group = 'taipb_quarantine_probe';
         $flushGroup = 'taipb_quarantine_probe_flush';
         $suffix = bin2hex(random_bytes(6));
-        $keys = ['set' => 's' . $suffix, 'add' => 'a' . $suffix, 'multi' => 'm' . $suffix, 'incr' => 'i' . $suffix, 'replace' => 'r' . $suffix, 'addm' => 'b' . $suffix];
+        $keys = ['set' => 's' . $suffix, 'add' => 'a' . $suffix, 'multi' => 'm' . $suffix, 'incr' => 'i' . $suffix, 'replace' => 'r' . $suffix, 'addm' => 'b' . $suffix, 'del' => 'x' . $suffix, 'delm' => 'y' . $suffix, 'decr' => 'z' . $suffix];
         $deleteSurvivor = 'd' . $suffix;
         $canFlushGroup = function_exists('wp_cache_supports') && wp_cache_supports('flush_group');
         $survivor = 'f' . $suffix;
@@ -78,6 +78,28 @@ final class ObjectCacheQuarantine
             if ($canFlushGroup) {
                 wp_cache_flush_group($flushGroup); // must act on the private cache only
             }
+            // Deletes and decrements must reach the private cache too, or invalidation after commit would silently be lost.
+            $inside = $inside
+                && wp_cache_set($keys['del'], 'v', $group, 60)
+                && wp_cache_delete($keys['del'], $group)
+                && false === wp_cache_get($keys['del'], $group)
+                && wp_cache_set($keys['delm'], 'v', $group, 60)
+                && wp_cache_delete_multiple([$keys['delm']], $group)
+                && false === wp_cache_get($keys['delm'], $group)
+                && wp_cache_set($keys['decr'], 3, $group, 60)
+                && 2 === (int) wp_cache_decr($keys['decr'], 1, $group)
+                && false === wp_cache_get($deleteSurvivor, $group);
+            if ($canFlushGroup) {
+                $inside = $inside && false === wp_cache_get($survivor, $flushGroup) && in_array($flushGroup, self::$private->flushedGroups(), true);
+            }
+            $recorded = [];
+            foreach (self::$private->touched() as $entry) {
+                if ($entry['deleted']) {
+                    $recorded[$entry['key']] = true;
+                }
+            }
+            $inside = $inside && isset($recorded[$keys['del']], $recorded[$keys['delm']], $recorded[$deleteSurvivor])
+                && [] === self::$private->unsupportedCalls();
             self::$outcome = self::ROLLED_BACK; // nothing real was written, nothing to invalidate
             self::leave();
             $leaked = false;

@@ -39,6 +39,7 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_add')->alias(fn($k, $v, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->add($k, $v, $g, $e));
         Functions\when('wp_cache_replace')->alias(fn($k, $v, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->replace($k, $v, $g, $e));
         Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => $GLOBALS['wp_object_cache']->incr($k, $o, $g));
+        Functions\when('wp_cache_decr')->alias(fn($k, $o = 1, $g = '') => $GLOBALS['wp_object_cache']->decr($k, $o, $g));
         Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->set_multiple($d, $g, $e));
         Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => $GLOBALS['wp_object_cache']->get_multiple($k, $g, $f));
         Functions\when('wp_cache_add_multiple')->alias(fn($d, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->add_multiple($d, $g, $e));
@@ -179,6 +180,35 @@ final class ObjectCacheQuarantineTest extends TestCase
         $this->routeThroughGlobal();
         self::assertTrue(ObjectCacheQuarantine::probe());
         self::assertSame([], $GLOBALS['wp_object_cache']->data, 'the probe leaves no sentinel behind');
+    }
+
+    /** @dataProvider unsupportedRouting */
+    public function test_probe_refuses_a_drop_in_whose_write_path_uses_a_method_the_quarantine_lacks(string $function, callable $route): void
+    {
+        // Regression (review 7): __call used to swallow such a call, so a delete or flush that never reached the private cache passed the probe.
+        $GLOBALS['wp_object_cache'] = $this->sharedCache();
+        $this->routeThroughGlobal();
+        Functions\when($function)->alias($route);
+        self::assertFalse(ObjectCacheQuarantine::probe());
+    }
+
+    public static function unsupportedRouting(): array
+    {
+        return [
+            'delete' => ['wp_cache_delete', fn($k, $g = '') => $GLOBALS['wp_object_cache']->remove($k, $g)],
+            'delete_multiple' => ['wp_cache_delete_multiple', fn($k, $g = '') => $GLOBALS['wp_object_cache']->remove_many($k, $g)],
+            'decr' => ['wp_cache_decr', fn($k, $o = 1, $g = '') => $GLOBALS['wp_object_cache']->decrease($k, $o, $g)],
+            'flush_group' => ['wp_cache_flush_group', fn($g) => $GLOBALS['wp_object_cache']->flush_a_group($g)],
+        ];
+    }
+
+    public function test_quarantine_cache_reports_unknown_calls_and_tolerates_statistics_reads(): void
+    {
+        $c = new QuarantineCache();
+        self::assertSame([], $c->unsupportedCalls());
+        self::assertFalse($c->mystery(1));
+        self::assertSame(['mystery'], $c->unsupportedCalls());
+        self::assertSame(0, $c->cache_hits + $c->cache_misses);
     }
 
     public function test_probe_refuses_a_cache_that_ignores_the_global(): void

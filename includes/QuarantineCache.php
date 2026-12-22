@@ -19,6 +19,11 @@ final class QuarantineCache
     /** @var array<string,true> */
     private array $flushedGroups = [];
     private bool $flushedAll = false;
+    /** @var list<string> methods a drop-in called that this class does not implement */
+    private array $unsupported = [];
+    /** Statistics properties some tools read from the global; always zero while isolated. */
+    public int $cache_hits = 0;
+    public int $cache_misses = 0;
 
     public function __construct()
     {
@@ -38,6 +43,12 @@ final class QuarantineCache
     public function flushedGroups(): array
     {
         return array_keys($this->flushedGroups);
+    }
+
+    /** @return list<string> names of methods called on the cache that it does not implement; the probe refuses the host if any */
+    public function unsupportedCalls(): array
+    {
+        return array_values($this->unsupported);
     }
 
     public function flushedAll(): bool
@@ -215,6 +226,7 @@ final class QuarantineCache
     /** Drop-in specific methods a shutdown or hook might call on the global: harmless no-ops while isolated. */
     public function __call(string $name, array $args)
     {
+        $this->unsupported[$name] = $name;
         return false;
     }
 

@@ -32,6 +32,8 @@ Performed (disposable WordPress 7.2, PHP 8.3, MySQL 8.4, synthetic data) with `t
 
 Also performed: the 51-check conversation suite and the 38-check `tests/integration/object-cache.php` suite pass against Redis Object Cache 3.1.1 and the Memcached drop-in 4.0.0 (the cache contents are inspected through the real server, see `tests/fixtures/cache-inspector.php`). The real Redis drop-in exposed one gap, now fixed: it calls `increment()`/`decrement()` on the cache object, which the quarantine cache lacked, so the startup probe correctly refused it.
 
+Real-backend runs used the default configuration of each drop-in (Redis database 0, no compression, default serializer); the global-ignoring case only exists for the stand-in. The conversation suite ran with Extended absent only on Redis and Memcached; the stand-in covers the Extended variants.
+
 Not performed: Predis, any managed-host drop-in, multi-node setups, eviction under memory pressure, multisite and `switch_to_blog`. Run `tests/integration/object-cache.php` with each real drop-in in a disposable fixture before relying on it.
 
 ## Remaining limits
@@ -39,7 +41,7 @@ Not performed: Predis, any managed-host drop-in, multi-node setups, eviction und
 - **Legacy receipts are consumed against the shared cache**, read forced past the in-request copy, but two concurrent transactions could still both consume a receipt that has no post, and only during the hour after upgrading from schema 1.
 - **Invalidation is not atomic with COMMIT.** A reader that loaded the old row before COMMIT and stores it in the shared cache after the invalidation cannot be detected through the cache API. The shutdown fallback narrows the fatal-error case but does not remove the race, and the cache API gives no way to confirm a delete reached the server.
 - A global `wp_cache_flush()` inside the transaction affects only the private cache. The plugin calls it only on rollback paths where nothing shared was written.
-- Drop-ins that do not route `wp_cache_*` through `$wp_object_cache` are refused by the probe. A drop-in-specific method that `QuarantineCache` lacks quietly returns false during the transaction (isolation still holds, since nothing can reach the shared cache through it), so code that depends on such a method degrades instead of failing. The probe also requires the drop-in to fill the `found` argument of `get()`, because the transient read-through depends on it.
+- Drop-ins that do not route `wp_cache_*` through `$wp_object_cache` are refused by the probe. A drop-in-specific method that `QuarantineCache` lacks returns false and is recorded; the probe exercises set, get, add, replace, incr, decr, delete, the multiple variants and flush_group inside the isolated cache and refuses the host if any call is recorded as unsupported or a delete/flush is not recorded for invalidation. A method the probe does not exercise but a hook calls later still degrades quietly to false (stale data is possible only if such a method is a write or delete path). The probe also requires the drop-in to fill the `found` argument of `get()`, because the transient read-through depends on it.
 - Third-party side effects in hooks (mail, remote calls, external indexes) cannot be undone, as before. DB routers, proxies that split reads and writes, and implicit-commit hooks stay unsupported.
 - `ProjectEditing` keeps its own persistent-cache refusal. It is a separate isolated-editing path and was not changed.
 

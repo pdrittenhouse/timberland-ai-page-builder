@@ -8,8 +8,20 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-/** @return array<string,string> raw key => raw stored value */
+/**
+ * @return array<string,string> raw key => raw stored value
+ * Fails loudly (never returns a quietly empty dump): a negative check such as "nothing leaked" must not pass because the read failed.
+ */
 function taipb_cache_dump(): array
+{
+    $dump = taipb_cache_dump_raw();
+    if ([] === $dump) {
+        throw new RuntimeException('The shared cache dump is empty; a warm WordPress always stores something, so the read must have failed.');
+    }
+    return $dump;
+}
+
+function taipb_cache_dump_raw(): array
 {
     $backend = defined('TAIPB_TEST_BACKEND') ? TAIPB_TEST_BACKEND : 'standin';
     if ($backend === 'standin') {
@@ -17,31 +29,61 @@ function taipb_cache_dump(): array
     }
     if ($backend === 'redis') {
         $r = new Redis();
-        $r->connect('127.0.0.1', (int) TAIPB_TEST_REDIS_PORT);
+        if (!$r->connect('127.0.0.1', (int) TAIPB_TEST_REDIS_PORT, 2)) {
+            throw new RuntimeException('Cannot connect to Redis.');
+        }
+        if (defined('WP_REDIS_DATABASE') && !$r->select((int) WP_REDIS_DATABASE)) {
+            throw new RuntimeException('Cannot select the Redis database.');
+        }
         $out = [];
         $it = null;
-        while (false !== ($keys = $r->scan($it, '*', 500))) {
-            foreach ($keys as $k) {
-                $out[$k] = (string) $r->get($k);
-            }
-            if ($it === 0) {
+        do {
+            $keys = $r->scan($it, '*', 500);
+            if (false === $keys) {
+                if ($r->getLastError()) {
+                    throw new RuntimeException('Redis SCAN failed: ' . $r->getLastError());
+                }
                 break;
             }
-        }
+            foreach ($keys as $k) {
+                $type = $r->type($k);
+                $value = Redis::REDIS_STRING === $type ? $r->get($k) : false;
+                // A non-string entry still counts as present; its raw form is irrelevant to the substring checks.
+                $out[$k] = is_string($value) ? $value : 'type:' . $type;
+            }
+        } while ($it !== 0 && $it !== null);
         return $out;
     }
     if ($backend === 'memcached') {
         $sock = stream_socket_client('tcp://127.0.0.1:' . (int) TAIPB_TEST_MEMCACHED_PORT, $errno, $err, 2);
+        if (!$sock) {
+            throw new RuntimeException("Cannot connect to Memcached: $err");
+        }
+        stream_set_timeout($sock, 5);
         fwrite($sock, "lru_crawler metadump all\r\n");
         $keys = [];
-        while (($line = fgets($sock)) !== false && !str_starts_with($line, 'END')) {
-            if (preg_match('/^key=(\S+)/', $line, $m)) {
-                $keys[] = urldecode($m[1]);
+        $ended = false;
+        while (($line = fgets($sock)) !== false) {
+            if (str_starts_with($line, 'END')) {
+                $ended = true;
+                break;
             }
+            if (rtrim($line) === 'OK') {
+                continue; // Memcached 1.6 acknowledges the crawl before listing keys
+            }
+            if (!preg_match('/^key=(\S+)/', $line, $m)) {
+                throw new RuntimeException('Unexpected Memcached metadump reply: ' . trim($line));
+            }
+            $keys[] = urldecode($m[1]);
         }
         fclose($sock);
+        if (!$ended) {
+            throw new RuntimeException('Memcached metadump did not finish (crawler disabled, busy or timed out).');
+        }
         $mc = new Memcache();
-        $mc->connect('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT);
+        if (!$mc->connect('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT)) {
+            throw new RuntimeException('Cannot connect to Memcached with the Memcache extension.');
+        }
         $out = [];
         foreach ($keys as $k) {
             $v = $mc->get($k);
