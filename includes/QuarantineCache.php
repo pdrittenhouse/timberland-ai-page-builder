@@ -125,6 +125,16 @@ final class QuarantineCache
             $v = $this->cache[$scope][(string) $key];
             return is_object($v) ? clone $v : $v;
         }
+        $group = $this->group($group);
+        // Transients exist only in a persistent cache, so a hook that reads one must see it. Read-only: never copied in, so it can neither
+        // leak back out nor mask a later invalidation. A key this transaction wrote or deleted never reads through.
+        if (in_array($group, ['transient', 'site-transient'], true) && !isset($this->touched[$this->scope($group) . "\0" . (string) $key])) {
+            [$hit, $value] = ObjectCacheQuarantine::peekOriginal((string) $key, $group);
+            if ($hit) {
+                $found = true;
+                return $value;
+            }
+        }
         $found = false;
         return false;
     }
@@ -186,6 +196,17 @@ final class QuarantineCache
         $this->flushedAll = true;
         $this->cache = [];
         return true;
+    }
+
+    public function close(): bool
+    {
+        return true;
+    }
+
+    /** Drop-in specific methods a shutdown or hook might call on the global: harmless no-ops while isolated. */
+    public function __call(string $name, array $args)
+    {
+        return false;
     }
 
     public function flush_runtime(): bool

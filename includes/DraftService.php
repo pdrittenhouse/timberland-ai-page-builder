@@ -63,7 +63,7 @@ final class DraftService
         if ($quarantine && !ObjectCacheQuarantine::probe()) {
             throw new \RuntimeException('Requires a dedicated transaction and local object cache.');
         }
-        foreach ([$wpdb->posts, $wpdb->postmeta, $wpdb->options, $table] as $name) {
+        foreach ([$wpdb->posts, $wpdb->postmeta, $wpdb->options, $table, ConversationStore::receiptTable()] as $name) {
             $status = $wpdb->get_row($wpdb->prepare('SHOW TABLE STATUS WHERE Name = %s', $name), ARRAY_A);
             if (($status['Engine'] ?? '') !== 'InnoDB') {
                 throw new \RuntimeException('Draft persistence requires InnoDB.');
@@ -164,9 +164,12 @@ final class DraftService
             }
             throw $error;
         } finally {
-            GuardedSave::leave_outer_transaction();
-            if ($quarantine) {
-                ObjectCacheQuarantine::leave($id ?: null);
+            try {
+                GuardedSave::leave_outer_transaction();
+            } finally {
+                if ($quarantine) {
+                    ObjectCacheQuarantine::leave($id ?: null);
+                }
             }
         }
         // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching

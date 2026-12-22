@@ -51,12 +51,14 @@ final class ObjectCacheQuarantine
         $group = 'taipb_quarantine_probe';
         $flushGroup = 'taipb_quarantine_probe_flush';
         $suffix = bin2hex(random_bytes(6));
-        $keys = ['set' => 's' . $suffix, 'add' => 'a' . $suffix, 'multi' => 'm' . $suffix, 'incr' => 'i' . $suffix, 'replace' => 'r' . $suffix];
+        $keys = ['set' => 's' . $suffix, 'add' => 'a' . $suffix, 'multi' => 'm' . $suffix, 'incr' => 'i' . $suffix, 'replace' => 'r' . $suffix, 'addm' => 'b' . $suffix];
+        $deleteSurvivor = 'd' . $suffix;
         $canFlushGroup = function_exists('wp_cache_supports') && wp_cache_supports('flush_group');
         $survivor = 'f' . $suffix;
         try {
             // A real entry that a flush made inside the swap must not reach.
             wp_cache_set($survivor, 'real', $flushGroup, 60);
+            wp_cache_set($deleteSurvivor, 'real', $group, 60);
             self::enter();
             $inside = wp_cache_set($keys['set'], 'v', $group, 60)
                 && 'v' === wp_cache_get($keys['set'], $group)
@@ -68,6 +70,9 @@ final class ObjectCacheQuarantine
                 && 'v2' === wp_cache_get($keys['replace'], $group);
             wp_cache_set_multiple([$keys['multi'] => 'v'], $group, 60);
             $inside = $inside && ['m' . $suffix => 'v'] === wp_cache_get_multiple([$keys['multi']], $group);
+            wp_cache_add_multiple([$keys['addm'] => 'v'], $group, 60);
+            $inside = $inside && 'v' === wp_cache_get($keys['addm'], $group);
+            wp_cache_delete_multiple([$deleteSurvivor], $group); // must act on the private cache only
             if ($canFlushGroup) {
                 wp_cache_flush_group($flushGroup); // must act on the private cache only
             }
@@ -77,11 +82,12 @@ final class ObjectCacheQuarantine
             foreach ($keys as $key) {
                 $leaked = $leaked || false !== wp_cache_get($key, $group, true);
             }
-            $flushEscaped = $canFlushGroup && 'real' !== wp_cache_get($survivor, $flushGroup, true);
+            $flushEscaped = ($canFlushGroup && 'real' !== wp_cache_get($survivor, $flushGroup, true)) || 'real' !== wp_cache_get($deleteSurvivor, $group, true);
             foreach ($keys as $key) {
                 wp_cache_delete($key, $group);
             }
             wp_cache_delete($survivor, $flushGroup);
+            wp_cache_delete($deleteSurvivor, $group);
             return $inside && !$leaked && !$flushEscaped;
         } catch (\Throwable $e) {
             if (self::$original !== null) {
@@ -107,6 +113,8 @@ final class ObjectCacheQuarantine
             // A fatal error or timeout after COMMIT skips `finally`; shutdown functions still run.
             register_shutdown_function([self::class, 'leave']);
         }
+        // WordPress's own shutdown handlers (the `shutdown` action, wp_cache_close) run before a late shutdown function, so restore ahead of them.
+        add_action('shutdown', [self::class, 'leave'], PHP_INT_MIN);
     }
 
     /** How the database transaction ended. Only a certain outcome narrows the invalidation. */
@@ -118,12 +126,15 @@ final class ObjectCacheQuarantine
     }
 
     /** Restores the original cache, then drops what the transaction touched. Safe to call twice and after any outcome. */
-    public static function leave(?int $postId = null): void
+    public static function leave($postId = null): void
     {
         global $wp_object_cache;
+        // Also runs as the `shutdown` action, which passes an empty string.
+        $postId = is_numeric($postId) && (int) $postId > 0 ? (int) $postId : null;
         if (self::$original === null) {
             return;
         }
+        remove_action('shutdown', [self::class, 'leave'], PHP_INT_MIN);
         $private = self::$private;
         $outcome = self::$outcome;
         $wp_object_cache = self::$original;
@@ -169,7 +180,7 @@ final class ObjectCacheQuarantine
             /** @var \WP_Object_Cache $cache the installed drop-in, which follows the core signature get($key, $group, $force, &$found) */
             $cache = self::$original;
             $found = null;
-            $value = $cache->get($key, $group, false, $found);
+            $value = $cache->get($key, $group, true, $found); // forced: the in-request copy may predate another request's commit
             return [$found === true, $value];
         } catch (\Throwable $e) {
             return [false, false];

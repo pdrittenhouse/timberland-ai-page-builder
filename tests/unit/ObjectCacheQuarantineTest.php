@@ -15,7 +15,6 @@ final class ObjectCacheQuarantineTest extends TestCase
         Monkey\setUp();
         Functions\when('is_multisite')->justReturn(false);
         Functions\when('wp_suspend_cache_addition')->justReturn(false);
-        Functions\when('add_action')->justReturn(true);
         Functions\when('_count_posts_cache_key')->justReturn('posts-page');
     }
 
@@ -37,6 +36,8 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => $GLOBALS['wp_object_cache']->incr($k, $o, $g));
         Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->set_multiple($d, $g, $e));
         Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => $GLOBALS['wp_object_cache']->get_multiple($k, $g, $f));
+        Functions\when('wp_cache_add_multiple')->alias(fn($d, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->add_multiple($d, $g, $e));
+        Functions\when('wp_cache_delete_multiple')->alias(fn($k, $g = '') => $GLOBALS['wp_object_cache']->delete_multiple($k, $g));
         Functions\when('wp_cache_supports')->justReturn(true);
         Functions\when('wp_cache_flush_group')->alias(fn($g) => $GLOBALS['wp_object_cache']->flush_group($g));
     }
@@ -182,6 +183,8 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => 2);
         Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => []);
         Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => []);
+        Functions\when('wp_cache_add_multiple')->alias(fn($d, $g = '', $e = 0) => []);
+        Functions\when('wp_cache_delete_multiple')->alias(fn($k, $g = '') => []);
         Functions\when('wp_cache_supports')->justReturn(false);
         self::assertFalse(ObjectCacheQuarantine::probe(), 'a cache whose functions bypass the global cannot be isolated');
     }
@@ -199,6 +202,8 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => 2);
         Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => []);
         Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => []);
+        Functions\when('wp_cache_add_multiple')->alias(fn($d, $g = '', $e = 0) => []);
+        Functions\when('wp_cache_delete_multiple')->alias(fn($k, $g = '') => []);
         Functions\when('wp_cache_supports')->justReturn(true);
         Functions\when('wp_cache_flush_group')->alias(function ($g) use ($own) {
             foreach (array_keys($own->data) as $k) {
@@ -207,5 +212,40 @@ final class ObjectCacheQuarantineTest extends TestCase
             return true;
         });
         self::assertFalse(ObjectCacheQuarantine::probe());
+    }
+
+    public function test_shutdown_restore_is_hooked_ahead_of_wordpress_and_unhooked_on_leave(): void
+    {
+        $GLOBALS['wp_object_cache'] = $this->sharedCache();
+        ObjectCacheQuarantine::enter();
+        self::assertSame(PHP_INT_MIN, has_action('shutdown', [ObjectCacheQuarantine::class, 'leave']));
+        $cache = $GLOBALS['wp_object_cache'];
+        self::assertTrue($cache->close(), 'wp_cache_close() style calls made by shutdown handlers are harmless while isolated');
+        self::assertFalse($cache->some_dropin_specific_method());
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
+        ObjectCacheQuarantine::leave();
+        self::assertFalse(has_action('shutdown', [ObjectCacheQuarantine::class, 'leave']));
+    }
+
+    public function test_a_transient_that_existed_before_the_transaction_is_readable_inside_it(): void
+    {
+        $real = new class {
+            public array $data = ['transient|counter' => 5];
+            public function get($k, $g = '', $force = false, &$found = null) { $found = isset($this->data[$g . '|' . $k]); return $this->data[$g . '|' . $k] ?? false; }
+            public function delete($k, $g = ''): bool { unset($this->data[$g . '|' . $k]); return true; }
+            public function set($k, $v, $g = '', $e = 0): bool { $this->data[$g . '|' . $k] = $v; return true; }
+        };
+        $GLOBALS['wp_object_cache'] = $real;
+        ObjectCacheQuarantine::enter();
+        $cache = $GLOBALS['wp_object_cache'];
+        self::assertSame(5, $cache->get('counter', 'transient'));
+        $cache->set('counter', 6, 'transient', 60);
+        self::assertSame(6, $cache->get('counter', 'transient'), 'what the transaction wrote shadows the shared value');
+        $cache->delete('gone', 'transient');
+        self::assertFalse($cache->get('gone', 'transient', false, $found));
+        self::assertFalse($cache->get('counter', 'posts', false, $found), 'other groups never read through');
+        self::assertSame(5, $real->data['transient|counter'], 'nothing was copied or written into the shared cache');
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
+        ObjectCacheQuarantine::leave();
     }
 }

@@ -156,12 +156,14 @@ okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache', 'real cach
 // 7. Side effects of hooks inside the transaction: user meta, a transient, and a receipt created before the table existed.
 $legacy = bin2hex(random_bytes(24));
 set_transient('taipb_generation_' . $legacy, ['legacy' => true], 600);
+set_transient('oc_counter', 5, 600);
 update_user_meta(1, 'oc_user_meta', 'before');
 get_user_meta(1, 'oc_user_meta', true);
 $hook = static function (): void {
     update_user_meta(1, 'oc_user_meta', 'after');
     set_transient('oc_hook_transient', 'kept', 600);
     \TimberlandAIPageBuilder\ReceiptStore::delete($GLOBALS['oc_legacy']);
+    set_transient('oc_counter', (int) get_transient('oc_counter') + 1, 600); // read-modify-write of a transient that already existed
 };
 $GLOBALS['oc_legacy'] = $legacy;
 okCache(\TimberlandAIPageBuilder\ReceiptStore::get($legacy) === ['legacy' => true], 'a pre-table receipt is readable outside a draft');
@@ -170,6 +172,7 @@ $side = applyCache(0, block('side effects ' . bin2hex(random_bytes(3))), 'Side e
 remove_action('wp_after_insert_post', $hook);
 okCache(get_user_meta(1, 'oc_user_meta', true) === 'after', 'user meta changed in the transaction is not served stale');
 okCache(get_transient('oc_hook_transient') === 'kept', 'a transient stored by a hook in a committed draft survives');
+okCache(get_transient('oc_counter') === 6, 'a hook sees a transient that existed before the draft and its update survives');
 okCache(false === get_transient('taipb_generation_' . $legacy), 'a pre-table receipt consumed in the transaction is consumed in the shared cache');
 
 // 8. A fatal error after COMMIT (simulated: the shutdown fallback) restores the real cache and invalidates.
@@ -178,5 +181,6 @@ get_post($warm);
 \TimberlandAIPageBuilder\ObjectCacheQuarantine::enter();
 wp_update_post(['ID' => $warm, 'post_content' => block('after commit')]);
 \TimberlandAIPageBuilder\ObjectCacheQuarantine::outcome('committed');
-\TimberlandAIPageBuilder\ObjectCacheQuarantine::leave(); // what register_shutdown_function runs
+do_action('shutdown'); // WordPress's shutdown handlers run first on a fatal; the restore is hooked ahead of them
+wp_cache_close();
 okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache' && get_post($warm)->post_content === block('after commit'), 'shutdown fallback restores the cache and serves the committed post');

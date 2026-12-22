@@ -160,8 +160,13 @@ final class ConversationStore
         if (!self::ready()) {
             return;
         }
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- retention deletion acts on live rows of the plugin's own table.
-        $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE expires_at <= %d LIMIT %d', self::receiptTable(), time(), self::PRUNE_BATCH));
+        for ($i = 0; $i < 50; ++$i) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- retention deletion acts on live rows of the plugin's own table.
+            $rows = $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE expires_at <= %d LIMIT %d', self::receiptTable(), time(), self::PRUNE_BATCH));
+            if ($rows < self::PRUNE_BATCH) {
+                break;
+            }
+        }
     }
 
     public static function exporters(array $exporters): array
