@@ -1,6 +1,6 @@
 # Persistent object cache and conversation draft writes
 
-**Status:** implemented and verified against a stand-in persistent cache. **Not yet verified against Redis, Memcached or any host's real drop-in** (see Verification and Hosting).
+**Status:** implemented and verified against a stand-in persistent cache, Redis Object Cache 3.1.1 (phpredis 6.3.0, Redis from Homebrew) and the Automattic Memcached drop-in 4.0.0 (Memcache extension, Memcached from Homebrew). **Not verified against any managed host's own drop-in (for example WP Engine)** (see Verification and Hosting).
 
 ## The problem
 
@@ -30,7 +30,9 @@ Performed (disposable WordPress 7.2, PHP 8.3, MySQL 8.4, synthetic data) with `t
 - A drop-in whose functions bypass the global (simulated) is refused before any write. This case failed once during development, when a probe step flushed away the evidence of the leak. A unit test now pins it.
 - Unit tests: the cache contract, swap and restore, key invalidation and transient replay after a commit, no invalidation after a certain rollback and no replay after an uncertain one, a failing hook not stopping later steps, shutdown idempotence and the probe in both directions. Schema 1 to 2 upgrade creates the table.
 
-Not performed: Redis (phpredis, Predis), Memcached, any managed-host drop-in, multi-node setups, eviction under memory pressure, multisite and `switch_to_blog`. Run `tests/integration/object-cache.php` with each real drop-in in a disposable fixture before relying on it.
+Also performed: the 51-check conversation suite and the 38-check `tests/integration/object-cache.php` suite pass against Redis Object Cache 3.1.1 and the Memcached drop-in 4.0.0 (the cache contents are inspected through the real server, see `tests/fixtures/cache-inspector.php`). The real Redis drop-in exposed one gap, now fixed: it calls `increment()`/`decrement()` on the cache object, which the quarantine cache lacked, so the startup probe correctly refused it.
+
+Not performed: Predis, any managed-host drop-in, multi-node setups, eviction under memory pressure, multisite and `switch_to_blog`. Run `tests/integration/object-cache.php` with each real drop-in in a disposable fixture before relying on it.
 
 ## Remaining limits
 

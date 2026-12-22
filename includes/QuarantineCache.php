@@ -178,6 +178,17 @@ final class QuarantineCache
         return $this->step($key, -(int) $offset, $group);
     }
 
+    /** Alias used by drop-ins that name the methods increment()/decrement(). */
+    public function increment($key, $offset = 1, $group = 'default')
+    {
+        return $this->incr($key, $offset, $group);
+    }
+
+    public function decrement($key, $offset = 1, $group = 'default')
+    {
+        return $this->decr($key, $offset, $group);
+    }
+
     private function step($key, int $by, $group)
     {
         if (!$this->exists($key, $group)) {

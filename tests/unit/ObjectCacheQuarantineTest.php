@@ -71,6 +71,10 @@ final class ObjectCacheQuarantineTest extends TestCase
         self::assertSame(7, $c->incr('a', 2, 'g'));
         self::assertSame(0, $c->decr('a', 99, 'g'));
         self::assertFalse($c->incr('missing', 1, 'g'));
+        // Drop-ins such as Redis Object Cache call increment()/decrement().
+        $c->set('n', 1, 'g');
+        self::assertSame(3, $c->increment('n', 2, 'g'));
+        self::assertSame(2, $c->decrement('n', 1, 'g'));
         $obj = new \stdClass();
         $obj->v = 1;
         $c->set('o', $obj, 'g');

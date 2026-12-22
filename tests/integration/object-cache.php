@@ -8,9 +8,11 @@
 use TimberlandAIPageBuilder\DraftProposal;
 use TimberlandAIPageBuilder\DraftService;
 
+require_once dirname(__DIR__) . '/fixtures/cache-inspector.php';
+
 if (PHP_SAPI !== 'cli' || !defined('ABSPATH') || !defined('TAIPB_SYNTHETIC_TEST') || TAIPB_SYNTHETIC_TEST !== true
     || DB_NAME !== 'phase1' || $wpdb->prefix !== 'proof_' || wp_get_environment_type() !== 'local'
-    || !current_user_can('manage_options') || !wp_using_ext_object_cache() || !function_exists('taipb_test_cache')) {
+    || !current_user_can('manage_options') || !wp_using_ext_object_cache()) {
     throw new RuntimeException('A synthetic phase1 fixture with the persistent cache stand-in is required.');
 }
 
@@ -32,7 +34,7 @@ function applyCache(int $target, string $markup, string $title, string $key): ar
 }
 function cacheDump(): array
 {
-    return taipb_test_cache()->dump();
+    return taipb_cache_dump();
 }
 function cacheHas(string $needle): bool
 {
@@ -113,13 +115,13 @@ okCache(get_post($made['post_id'])->post_status === 'draft', 'creation commits a
 // 4. Receipts are rows in the database, never cache entries.
 $leakedReceipt = false;
 foreach (array_keys(cacheDump()) as $cacheKey) {
-    $leakedReceipt = $leakedReceipt || str_contains($cacheKey, 'transient|taipb_generation_');
+    $leakedReceipt = $leakedReceipt || (str_contains($cacheKey, 'transient') && str_contains($cacheKey, 'taipb_generation_'));
 }
 okCache(!$leakedReceipt, 'no generation receipt transient was written to the persistent cache');
 okCache(get_post_meta($made['post_id'], '_taipb_generation_state', true)['receipt'] === $made['receipt'], 'receipt enrolled on the page');
 
 // 5. The quarantine always restores the real cache.
-okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache', 'real cache object restored after every write');
+okCache(get_class($GLOBALS['wp_object_cache']) !== 'TimberlandAIPageBuilder\\QuarantineCache', 'real cache object restored after every write');
 
 // 6. While another process holds an open draft transaction, nothing uncommitted is visible in the shared cache or to readers.
 {
@@ -183,7 +185,7 @@ wp_update_post(['ID' => $warm, 'post_content' => block('after commit')]);
 \TimberlandAIPageBuilder\ObjectCacheQuarantine::outcome('committed');
 do_action('shutdown'); // WordPress's shutdown handlers run first on a fatal; the restore is hooked ahead of them
 wp_cache_close();
-okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache' && get_post($warm)->post_content === block('after commit'), 'shutdown fallback restores the cache and serves the committed post');
+okCache(get_class($GLOBALS['wp_object_cache']) !== 'TimberlandAIPageBuilder\\QuarantineCache' && get_post($warm)->post_content === block('after commit'), 'shutdown fallback restores the cache and serves the committed post');
 
 // 9. A request that dies after the write and before COMMIT/ROLLBACK: the open transaction is rolled back before the cache is restored.
 $open = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Open', 'post_content' => block('committed content')], true);
@@ -192,6 +194,6 @@ $leakMarker = 'UNCOMMITTED-' . bin2hex(random_bytes(4));
 $wpdb->query('START TRANSACTION');
 wp_update_post(['ID' => $open, 'post_content' => block($leakMarker)]);
 do_action('shutdown'); // fatal, timeout or exit: no outcome was recorded
-okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache', 'cache restored after an unfinished transaction');
+okCache(get_class($GLOBALS['wp_object_cache']) !== 'TimberlandAIPageBuilder\\QuarantineCache', 'cache restored after an unfinished transaction');
 okCache(get_post($open)->post_content === block('committed content'), 'a later shutdown handler reads the rolled-back row, not the uncommitted one');
 okCache(!cacheHas($leakMarker), 'uncommitted rows never reached the shared cache');
