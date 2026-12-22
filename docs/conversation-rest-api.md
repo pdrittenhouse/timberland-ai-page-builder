@@ -23,4 +23,4 @@ Sizes: a message is limited to 20,000 characters. A proposal over 19,000 charact
 
 Limits: a request is synchronous, so a turn cannot be cancelled mid-flight (the browser may abort; the server finishes its provider call and discards the reply if the revision moved).
 
-Known limit: `outcome()` is a plain read. If two retries with the same `request_id` run at the same instant, one may release the claim just before the other commits; the draft table's unique key still prevents a second draft for that `request_id`, and a different `request_id` could only claim afterwards.
+Known limit: `outcome()` is a plain read. If two retries with the same `request_id` run at the same instant, one may release the claim just before the other commits. The draft is then created but `applied` may not be recorded, and a different `request_id` could create a second draft from the same conversation. Clients should send one retry at a time per `request_id`.

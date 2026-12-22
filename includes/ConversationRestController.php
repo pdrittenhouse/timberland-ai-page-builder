@@ -273,6 +273,13 @@ final class ConversationRestController
         if (!hash_equals($proposal->digest(), (string) $request->get_param('digest'))) {
             return new \WP_Error('taipb_conversation_digest', 'The proposal changed since it was reviewed. Review it again.', ['status' => 409]);
         }
+        if ($retry && !hash_equals((string) ($claim['digest'] ?? ''), $proposal->digest())) {
+            // The proposal no longer matches what was claimed (its inspection changed), so it cannot be the same operation.
+            if (!DraftService::outcome($requestId)['exists']) {
+                $this->release($uuid, $requestId);
+            }
+            return new \WP_Error('taipb_conversation_digest', 'The proposal changed since the draft was requested. Review it again.', ['status' => 409]);
+        }
         if (!$proposal->inspection['validation']['valid']) {
             if ($retry && !DraftService::outcome($requestId)['exists']) {
                 $this->release($uuid, $requestId);

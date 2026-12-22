@@ -195,6 +195,21 @@ for ($i = 0; $i < 6; ++$i) {
     ok($cr->get_status() === 200, "long non-ASCII turn $i");
     $crev = $cr->get_data()['revision'];
 }
+// Retry branches: claim digest drift releases; a row with another digest is "reused"; a retry that now fails validation releases.
+$d1 = call('POST', '/conversations')->get_data(); $d1u = $d1['uuid'];
+$d1d = call('POST', "/conversations/$d1u/turn", ['message' => 'Drift', 'revision' => 1])->get_data();
+$row = Store::load($d1u); $ridd = wp_generate_uuid4();
+$row['payload']['applying'] = ['request_id' => $ridd, 'digest' => str_repeat('a', 64), 'at' => time()];
+Store::save($d1u, $row['revision'], $row['payload']);
+$dr1 = call('POST', "/conversations/$d1u/apply", ['request_id' => $ridd, 'digest' => $d1d['proposal']['digest'], 'revision' => 1]);
+ok($dr1->get_status() === 409 && !isset(Store::load($d1u)['payload']['applying']), 'claim whose digest drifted is released when nothing was committed');
+$row = Store::load($d1u); $ridk = wp_generate_uuid4();
+$row['payload']['applying'] = ['request_id' => $ridk, 'digest' => $d1d['proposal']['digest'], 'at' => time()];
+$rv = Store::save($d1u, $row['revision'], $row['payload']);
+$wpdb->insert(Taipb_Draft_Table(), ['request_key' => hash('sha256', get_current_user_id() . ':' . $ridk), 'digest' => str_repeat('b', 64), 'post_id' => 0, 'receipt' => '', 'created_at' => time()]);
+$dr2 = call('POST', "/conversations/$d1u/apply", ['request_id' => $ridk, 'digest' => $d1d['proposal']['digest'], 'revision' => $rv]);
+ok($dr2->get_status() === 409 && $dr2->get_data()['code'] === 'taipb_request_reused' && !isset(Store::load($d1u)['payload']['applying']), 'row with another digest is reported as reused and released');
+function Taipb_Draft_Table(): string { return Store::draftTable(); }
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";
