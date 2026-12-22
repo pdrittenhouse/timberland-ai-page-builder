@@ -75,4 +75,81 @@ ok(in_array(call('GET', '/conversations')->get_status(), [401, 403], true), 'ano
 wp_set_current_user($owner);
 ok(count(call('GET', '/conversations')->get_data()['conversations']) === 2, 'list shows own conversations');
 ok(call('DELETE', "/conversations/$u")->get_status() === 200 && call('GET', "/conversations/$u")->get_status() === 404, 'delete');
+
+
+// --- Review 20 follow-ups ---
+$fake->reply = $markup;
+// Title: a multi-line, padded message and a long create title still yield a proposal.
+$t1 = call('POST', '/conversations')->get_data();
+$r = call('POST', "/conversations/{$t1['uuid']}/turn", ['message' => "  Line one\n\nline   two with <b>tags</b> & more " . str_repeat('x', 200), 'revision' => 1]);
+ok($r->get_status() === 200 && mb_strlen($r->get_data()['title']) <= 100 && $r->get_data()['title'] === trim($r->get_data()['title']), 'derived title is sanitized and bounded');
+$long = call('POST', '/conversations', ['title' => str_repeat('&', 400)]);
+ok($long->get_status() === 201 && mb_strlen($long->get_data()['title']) <= 100, 'create title bounded');
+$lr = call('POST', "/conversations/{$long->get_data()['uuid']}/turn", ['message' => 'Hi', 'revision' => 1]);
+ok($lr->get_status() === 200, 'turn on an ampersand title works');
+// Raw message text (markup) is kept, not stripped.
+$raw = call('POST', '/conversations');
+call('POST', "/conversations/{$raw->get_data()['uuid']}/turn", ['message' => 'use a <details> block', 'revision' => 1]);
+ok(str_contains(call('GET', "/conversations/{$raw->get_data()['uuid']}")->get_data()['messages'][0]['content'], '<details>'), 'message text kept as typed');
+// Long reply: history gets a placeholder, the proposal is intact, and the conversation continues.
+$fake->reply = '<!-- wp:paragraph --><p>' . str_repeat('a', 21000) . '</p><!-- /wp:paragraph -->';
+$big = call('POST', '/conversations')->get_data()['uuid'];
+$br = call('POST', "/conversations/$big/turn", ['message' => 'Big page', 'revision' => 1]);
+$bd2 = $br->get_data();
+ok($br->get_status() === 200 && mb_strlen($bd2['proposal']['markup']) > 21000 && str_starts_with($bd2['messages'][1]['content'], '[A proposal of'), 'long reply kept as proposal, placeholder in history');
+$fake->reply = $markup;
+ok(call('POST', "/conversations/$big/turn", ['message' => 'Smaller', 'revision' => $bd2['revision']])->get_status() === 200, 'conversation continues after a long reply');
+// Too large to keep: usage is still recorded.
+$fake->reply = '<!-- wp:paragraph --><p>' . str_repeat('b', 140000) . '</p><!-- /wp:paragraph -->';
+$huge = call('POST', '/conversations')->get_data()['uuid'];
+$hr = call('POST', "/conversations/$huge/turn", ['message' => 'Huge', 'revision' => 1]);
+$stored = Store::load($huge);
+ok($hr->get_status() === 413 && count($stored['payload']['usage']) === 1 && $stored['payload']['proposal'] === null, 'oversized reply refused with usage kept');
+$fake->reply = $markup;
+// Provider errors never leak provider text.
+$boom = new ConversationRestController(function () { return new class implements ConversationClient {
+    public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
+        throw new RuntimeException('Claude API error: unavailable pending API key sk-secret1234567 internal host db.internal');
+    } }; });
+remove_all_actions('rest_api_init'); $GLOBALS['wp_rest_server'] = null;
+add_action('rest_api_init', fn() => $boom->register_routes());
+$e1 = call('POST', '/conversations')->get_data()['uuid'];
+$er = call('POST', "/conversations/$e1/turn", ['message' => 'x', 'revision' => 1]);
+ok($er->get_status() === 502 && !str_contains(wp_json_encode($er->get_data()), 'secret') && !str_contains(wp_json_encode($er->get_data()), 'internal'), 'provider text not returned');
+remove_all_actions('rest_api_init'); $GLOBALS['wp_rest_server'] = null;
+add_action('rest_api_init', fn() => (new ConversationRestController(fn() => $fake))->register_routes());
+// Apply: claim, replay and double-apply.
+$m = call('POST', '/conversations')->get_data()['uuid'];
+$md = call('POST', "/conversations/$m/turn", ['message' => 'Page', 'revision' => 1])->get_data();
+$before = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='page' AND post_status='draft'");
+$rid1 = wp_generate_uuid4(); $rid2 = wp_generate_uuid4();
+$first = call('POST', "/conversations/$m/apply", ['request_id' => $rid1, 'digest' => $md['proposal']['digest'], 'revision' => $md['revision']]);
+$second = call('POST', "/conversations/$m/apply", ['request_id' => $rid2, 'digest' => $md['proposal']['digest'], 'revision' => $md['revision']]);
+$replay = call('POST', "/conversations/$m/apply", ['request_id' => $rid1, 'digest' => $md['proposal']['digest'], 'revision' => $md['revision']]);
+$after = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='page' AND post_status='draft'");
+ok($first->get_status() === 200 && $second->get_status() === 409 && $replay->get_status() === 409 && $after === $before + 1, 'a second apply creates nothing');
+// A claim left behind by an uncertain apply: other ids are refused, turns are refused, the same id continues.
+$m2 = call('POST', '/conversations')->get_data()['uuid'];
+$m2d = call('POST', "/conversations/$m2/turn", ['message' => 'Page', 'revision' => 1])->get_data();
+$row = Store::load($m2); $ridc = wp_generate_uuid4();
+$row['payload']['applying'] = ['request_id' => $ridc, 'digest' => $m2d['proposal']['digest'], 'at' => time()];
+$rev = Store::save($m2, $row['revision'], $row['payload']);
+ok(call('POST', "/conversations/$m2/apply", ['request_id' => wp_generate_uuid4(), 'digest' => $m2d['proposal']['digest'], 'revision' => $rev])->get_status() === 409, 'other request refused while a claim is pending');
+ok(call('POST', "/conversations/$m2/turn", ['message' => 'x', 'revision' => $rev])->get_status() === 409, 'turn refused while a claim is pending');
+$cont = call('POST', "/conversations/$m2/apply", ['request_id' => $ridc, 'digest' => $m2d['proposal']['digest'], 'revision' => $m2d['revision']]);
+ok($cont->get_status() === 200 && $cont->get_data()['applied']['post_id'] > 0 && !isset(Store::load($m2)['payload']['applying']), 'same request id continues the claimed apply');
+// Another user cannot apply.
+wp_set_current_user($other);
+ok(call('POST', "/conversations/$m/apply", ['request_id' => wp_generate_uuid4(), 'digest' => $md['proposal']['digest'], 'revision' => 3])->get_status() === 404, 'other user cannot apply');
+wp_set_current_user($owner);
+// Paging.
+$pg = call('GET', '/conversations', ['page' => 1])->get_data();
+ok(isset($pg['has_more']) && $pg['page'] === 1, 'list pages');
+// Target > 0: a non-page or published target is refused at create.
+$pub = wp_insert_post(['post_title' => 'Pub', 'post_status' => 'publish', 'post_type' => 'page']);
+ok(call('POST', '/conversations', ['target' => $pub])->get_status() === 409, 'published page refused as target');
+$dr = wp_insert_post(['post_title' => 'Dr', 'post_status' => 'draft', 'post_type' => 'page']);
+ok(call('POST', '/conversations', ['target' => $dr])->get_status() === 201, 'ordinary draft accepted as target');
+// Clean up what this script created.
+wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";

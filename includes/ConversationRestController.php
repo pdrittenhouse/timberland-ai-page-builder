@@ -19,6 +19,9 @@ final class ConversationRestController
     private const NAMESPACE = 'taipb/v1';
     private const MAX_USAGE_ENTRIES = 100;
     private const MAX_MESSAGE_CHARS = 20000;
+    private const MAX_TITLE_CHARS = 100; // 100 "&" become 500 characters once WordPress filters the title; the limit is 512
+    private const HISTORY_REPLY_CHARS = 19000; // ConversationValidator refuses a history message over 20000
+    private const PAGE_SIZE = 30;
 
     /** @var callable(?string): ConversationClient */
     private $client_factory;
@@ -38,7 +41,8 @@ final class ConversationRestController
     {
         $uuid = '(?P<uuid>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})';
         register_rest_route(self::NAMESPACE, '/conversations', [
-            ['methods' => 'GET', 'callback' => [$this, 'handle_list'], 'permission_callback' => [$this, 'can_converse']],
+            ['methods' => 'GET', 'callback' => [$this, 'handle_list'], 'permission_callback' => [$this, 'can_converse'],
+                'args' => ['page' => ['type' => 'integer', 'default' => 1, 'minimum' => 1]]],
             ['methods' => 'POST', 'callback' => [$this, 'handle_create'], 'permission_callback' => [$this, 'can_converse'],
                 'args' => [
                     'title' => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
@@ -78,9 +82,15 @@ final class ConversationRestController
         return is_user_logged_in();
     }
 
-    public function handle_list(): \WP_REST_Response|\WP_Error
+    public function handle_list(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
-        return $this->off() ?? $this->respond(['conversations' => ConversationStore::summaries()]);
+        $page = max(1, (int) $request->get_param('page'));
+        $rows = $this->off() ?? ConversationStore::summaries(self::PAGE_SIZE + 1, ($page - 1) * self::PAGE_SIZE);
+        if ($rows instanceof \WP_Error) {
+            return $rows;
+        }
+        $more = count($rows) > self::PAGE_SIZE;
+        return $this->respond(['conversations' => array_slice($rows, 0, self::PAGE_SIZE), 'page' => $page, 'has_more' => $more]);
     }
 
     public function handle_create(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
@@ -89,13 +99,14 @@ final class ConversationRestController
             return $off;
         }
         $target = (int) $request->get_param('target');
+        $title = $this->title((string) $request->get_param('title'));
         try {
             DraftProposal::context($target); // refuses a target that conversations may not edit, before anything is stored
         } catch (\RuntimeException $e) {
             return new \WP_Error('taipb_conversation_target', $e->getMessage(), ['status' => 409]);
         }
         $uuid = strtolower(wp_generate_uuid4());
-        $payload = ['title' => (string) $request->get_param('title'), 'target' => $target, 'messages' => [],
+        $payload = ['title' => $title, 'target' => $target, 'messages' => [],
             'proposal' => null, 'applied' => null, 'usage' => []];
         if (ConversationStore::save($uuid, 0, $payload) !== 1) {
             return new \WP_Error('taipb_conversation_store', 'The conversation could not be saved.', ['status' => 500]);
@@ -136,41 +147,62 @@ final class ConversationRestController
         if (is_array($payload['applied'] ?? null)) {
             return new \WP_Error('taipb_conversation_applied', 'This conversation already created a draft. Start a new one.', ['status' => 409]);
         }
-        $message = trim(sanitize_textarea_field((string) $request->get_param('message')));
+        if (is_array($payload['applying'] ?? null)) {
+            return new \WP_Error('taipb_conversation_applying', 'A draft is being created from this conversation. Wait for it to finish.', ['status' => 409]);
+        }
+        $message = trim(str_replace("\0", '', (string) wp_check_invalid_utf8((string) $request->get_param('message'))));
         if ($message === '' || mb_strlen($message) > self::MAX_MESSAGE_CHARS) {
             return new \WP_Error('taipb_conversation_message', 'Enter a message of up to ' . self::MAX_MESSAGE_CHARS . ' characters.', ['status' => 400]);
         }
         $messages = is_array($payload['messages'] ?? null) ? array_values($payload['messages']) : [];
         $messages[] = ['role' => 'user', 'content' => $message];
         $target = (int) ($payload['target'] ?? 0);
-        $title = (string) ($payload['title'] ?? '');
-        if ($title === '') {
-            $title = mb_substr($message, 0, 80);
+        $title = $this->title((string) ($payload['title'] ?? '')) ?: ($this->title($message) ?: 'Conversation');
+
+        // Everything the person or the page can get wrong is checked before the billed call.
+        try {
+            DraftProposal::context($target);
+            ConversationValidator::messages($messages, ConversationValidator::DEFAULT_LIMITS);
+        } catch (\InvalidArgumentException | \LengthException) {
+            return new \WP_Error('taipb_conversation_input', 'The conversation is too long to continue. Start a new one.', ['status' => 400]);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
         }
 
         try {
             $model = (string) $request->get_param('model');
             $client = ($this->client_factory)($model !== '' ? $model : null);
             $turn = ConversationTurn::propose($client, $target, $title, $messages);
-        } catch (\InvalidArgumentException | \LengthException $e) {
-            return new \WP_Error('taipb_conversation_input', $e->getMessage(), ['status' => 400]);
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
 
         $proposal = $turn['proposal'];
-        $messages[] = ['role' => 'assistant', 'content' => $proposal->markup];
+        // A long reply stays out of the history (the validator refuses long messages); the proposal itself is kept separately.
+        $reply = mb_strlen($proposal->markup) > self::HISTORY_REPLY_CHARS
+            ? '[A proposal of ' . mb_strlen($proposal->markup) . ' characters was prepared. It is shown separately and is not kept in the history.]'
+            : $proposal->markup;
+        $messages[] = ['role' => 'assistant', 'content' => $reply];
+        $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
+        $usage[] = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
         $payload['title'] = $title;
-        $payload['messages'] = $messages;
+        $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
         $payload['proposal'] = [
             'target' => $proposal->target, 'title' => $proposal->title, 'markup' => $proposal->markup,
             'references' => $proposal->references, 'context' => $proposal->inspection['context'],
         ];
-        $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
-        $usage[] = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
-        $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
+        // Older turns are dropped (oldest pair first) rather than losing a reply that was paid for.
+        $payload['messages'] = $messages;
+        while (!$this->fits($payload) && count($payload['messages']) > 2) {
+            $payload['messages'] = array_slice($payload['messages'], 2);
+        }
+        if (!$this->fits($payload)) {
+            $this->keepUsage($uuid, $payload['usage']);
+            return new \WP_Error('taipb_conversation_too_large', 'The proposal is too large to keep. Ask for a smaller page.', ['status' => 413]);
+        }
         $revision = ConversationStore::save($uuid, $row['revision'], $payload);
         if ($revision === 0) {
+            $this->keepUsage($uuid, $payload['usage']);
             return new \WP_Error('taipb_conversation_stale', 'The conversation changed while the reply was prepared. Reload it. The reply was not kept.', ['status' => 409]);
         }
         return $this->respond($this->view($uuid, $revision, $payload));
@@ -186,23 +218,32 @@ final class ConversationRestController
         if ($row === null) {
             return $this->missing();
         }
-        if ($row['revision'] !== (int) $request->get_param('revision')) {
-            return $this->stale();
-        }
-        $payload = $row['payload'];
-        $stored = $payload['proposal'] ?? null;
-        if (!is_array($stored)) {
-            return new \WP_Error('taipb_conversation_no_proposal', 'There is no proposal to apply.', ['status' => 409]);
-        }
         $requestId = strtolower((string) $request->get_param('request_id'));
         if (!wp_is_uuid($requestId, 4)) {
             return new \WP_Error('taipb_conversation_request', 'request_id must be a version 4 UUID.', ['status' => 400]);
         }
+        $payload = $row['payload'];
+        if (is_array($payload['applied'] ?? null)) {
+            return new \WP_Error('taipb_conversation_applied', 'This conversation already created a draft.', ['status' => 409]);
+        }
+        $claim = is_array($payload['applying'] ?? null) ? $payload['applying'] : null;
+        $retry = $claim !== null && hash_equals((string) ($claim['request_id'] ?? ''), $requestId);
+        if ($claim !== null && !$retry) {
+            return new \WP_Error('taipb_conversation_applying', 'Another request is creating a draft from this conversation. Retry that request.', ['status' => 409]);
+        }
+        // A retry of an uncertain apply carries the revision from before the claim.
+        if (!$retry && $row['revision'] !== (int) $request->get_param('revision')) {
+            return $this->stale();
+        }
+        $stored = $payload['proposal'] ?? null;
+        if (!is_array($stored)) {
+            return new \WP_Error('taipb_conversation_no_proposal', 'There is no proposal to apply.', ['status' => 409]);
+        }
 
         try {
             $proposal = DraftProposal::inspect((array) $stored['context'], (string) $stored['title'], (string) $stored['markup'], (array) $stored['references']);
-        } catch (\RuntimeException | \InvalidArgumentException $e) {
-            return new \WP_Error('taipb_conversation_changed', $e->getMessage(), ['status' => 409]);
+        } catch (\RuntimeException | \InvalidArgumentException) {
+            return new \WP_Error('taipb_conversation_changed', 'The page or site changed since this proposal was made. Ask for a fresh proposal.', ['status' => 409]);
         }
         // The person confirms by sending the digest of what they reviewed. The server then issues the review token itself.
         if (!hash_equals($proposal->digest(), (string) $request->get_param('digest'))) {
@@ -211,17 +252,54 @@ final class ConversationRestController
         if (!$proposal->inspection['validation']['valid']) {
             return new \WP_Error('taipb_conversation_invalid', 'The proposal did not pass validation and cannot be applied.', ['status' => 422]);
         }
+
+        // Claim the conversation first: only the request that wins this compare-and-set may create a draft.
+        $revision = $row['revision'];
+        if (!$retry) {
+            $claimed = $payload;
+            $claimed['applying'] = ['request_id' => $requestId, 'digest' => $proposal->digest(), 'at' => time()];
+            $revision = ConversationStore::save($uuid, $row['revision'], $claimed);
+            if ($revision === 0) {
+                return $this->stale();
+            }
+            $payload = $claimed;
+        }
+
         try {
             $result = DraftService::apply($proposal, $proposal->reviewToken($requestId), $requestId);
         } catch (\Throwable $e) {
-            return $this->failure($e);
+            $message = $e->getMessage();
+            foreach (['Draft commit uncertain', 'Draft rollback uncertain', 'Incomplete earlier request', 'Lost transaction'] as $uncertain) {
+                if (str_starts_with($message, $uncertain)) {
+                    // The claim stays, so only a retry with this request_id can continue.
+                    return new \WP_Error('taipb_apply_uncertain', 'The result is uncertain. Retry with the same request_id.', ['status' => 409]);
+                }
+            }
+            unset($payload['applying']);
+            ConversationStore::save($uuid, $revision, $payload); // release the claim; losing this race only leaves it for the same request_id
+            $this->log('apply', $e);
+            return str_starts_with($message, 'Proposal changed')
+                ? new \WP_Error('taipb_conversation_changed', 'The page changed since this proposal was made. Ask for a fresh proposal.', ['status' => 409])
+                : new \WP_Error('taipb_conversation_failed', 'The draft could not be created.', ['status' => 502]);
         }
 
-        $payload['applied'] = ['post_id' => $result['post_id'], 'receipt' => $result['receipt'], 'at' => time()];
-        $payload['proposal'] = null;
-        $revision = ConversationStore::save($uuid, $row['revision'], $payload);
-        // The draft exists even when this bookkeeping write loses a race, so report success either way.
+        // The draft exists. Record it against whatever revision is current, so it can never be applied twice.
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $current = ConversationStore::load($uuid);
+            if ($current === null) {
+                break;
+            }
+            $payload = $current['payload'];
+            $payload['applied'] = ['post_id' => $result['post_id'], 'receipt' => $result['receipt'], 'at' => time()];
+            $payload['proposal'] = null;
+            unset($payload['applying']);
+            $revision = ConversationStore::save($uuid, $current['revision'], $payload);
+            if ($revision !== 0) {
+                break;
+            }
+        }
         $body = $this->view($uuid, $revision ?: $row['revision'], $payload);
+        $body['applied'] = $body['applied'] ?? ['post_id' => $result['post_id'], 'receipt' => $result['receipt']];
         $body['replayed'] = $result['replayed'];
         $body['edit_url'] = get_edit_post_link($result['post_id'], 'raw');
         return $this->respond($body);
@@ -273,22 +351,65 @@ final class ConversationRestController
         return new \WP_Error('taipb_conversation_stale', 'The conversation changed. Reload it and try again.', ['status' => 409]);
     }
 
-    /** Status from the failure's kind. Provider text never reaches the browser unredacted. */
+    /** Plugin-owned messages that may be shown as they are (all are fixed strings in DraftProposal, ConversationTurn and HandoffWorkflow). */
+    private const SHOWN = [
+        'Page conversations are unavailable or unauthorized.', 'Only ordinary editable page drafts are supported.',
+        'Close the active editor and retry after its lock expires.', 'Cannot create pages.', 'Draft or site context changed. Review a fresh proposal.',
+        'Incomplete response. No proposal was prepared.',
+    ];
+
+    /** Fixed messages only: provider text is logged (redacted) and never returned. */
     private function failure(\Throwable $e): \WP_Error
     {
-        $text = Redact::credentials($e->getMessage());
-        if ($e instanceof \RuntimeException && str_contains($text, 'rate limit')) {
-            return new \WP_Error('taipb_rate_limit', $text, ['status' => 429]);
-        }
-        if ($e instanceof \RuntimeException && (stripos($text, 'unavailable') !== false || str_contains($text, 'Draft or site context')
-            || str_contains($text, 'Only ordinary') || str_contains($text, 'Close the active editor') || str_contains($text, 'pending')
-            || str_contains($text, 'Cannot create pages') || str_contains($text, 'Incomplete response'))) {
+        $text = $e->getMessage();
+        if (in_array($text, self::SHOWN, true) || ($e instanceof \RuntimeException && str_starts_with($text, 'Development is pending'))) {
             return new \WP_Error('taipb_conversation_refused', $text, ['status' => 409]);
         }
-        if ($e instanceof \RuntimeException && str_contains($text, 'API key')) {
-            return new \WP_Error('taipb_no_key', $text, ['status' => 401]);
+        $this->log('turn', $e);
+        if ($e instanceof \RuntimeException && stripos($text, 'rate limit') !== false) {
+            return new \WP_Error('taipb_rate_limit', 'Rate limit reached. Please wait and try again.', ['status' => 429]);
+        }
+        if ($e instanceof \RuntimeException && (str_starts_with($text, 'Invalid API key') || stripos($text, 'API key is not configured') !== false)) {
+            return new \WP_Error('taipb_no_key', 'The provider API key is missing or was rejected. Check the plugin settings.', ['status' => 401]);
+        }
+        if ($e instanceof \RuntimeException && (str_starts_with($text, 'Unknown model provider') || str_contains($text, 'does not support conversations'))) {
+            return new \WP_Error('taipb_conversation_model', 'The selected model cannot be used for conversations.', ['status' => 400]);
         }
         return new \WP_Error('taipb_conversation_failed', 'The request could not be completed.', ['status' => 502]);
+    }
+
+    private function log(string $stage, \Throwable $e): void
+    {
+        // Redacted, server-side only.
+        error_log('[taipb conversations] ' . $stage . ' failed: ' . get_class($e) . ' ' . Redact::credentials($e->getMessage())); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational log; credentials are redacted and nothing is returned to the browser.
+    }
+
+    /** A title that survives DraftProposal::inspect unchanged (sanitized, bounded), or '' when nothing is left. */
+    private function title(string $text): string
+    {
+        $text = trim(sanitize_text_field($text));
+        $text = trim(sanitize_text_field(mb_substr($text, 0, self::MAX_TITLE_CHARS)));
+        return $text;
+    }
+
+    private function fits(array $payload): bool
+    {
+        $json = wp_json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32);
+        return is_string($json) && strlen($json) <= ConversationStore::MAX_BYTES;
+    }
+
+    /** Billed usage is kept even when the reply cannot be: add it to the conversation as it is now. */
+    private function keepUsage(string $uuid, array $usage): void
+    {
+        $current = ConversationStore::load($uuid);
+        if ($current === null) {
+            return;
+        }
+        $payload = $current['payload'];
+        $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
+        if ($this->fits($payload)) {
+            ConversationStore::save($uuid, $current['revision'], $payload);
+        }
     }
 
     private function respond(array $data, int $status = 200): \WP_REST_Response
