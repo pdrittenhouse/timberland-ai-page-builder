@@ -132,11 +132,15 @@ final class DraftService
             }
             return ['post_id' => $id, 'receipt' => $receipt, 'replayed' => false];
         } catch (\Throwable $error) {
-            $runtime->release_write_lock(false, true);
+            $rolledBack = $runtime->release_write_lock(false, true);
             GuardedSave::outer_transaction_failed();
             GenerationReceipt::reset();
             if ($id) {
                 clean_post_cache($id);
+            }
+            if ($rolledBack === HandoffRuntime::TX_ROLLBACK_FAILED) {
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- the original error is chained for diagnostics only; refusal text is returned as JSON, never echoed as HTML.
+                throw new \RuntimeException('Draft rollback uncertain. Reconcile with the same request key before retrying.', 0, $error);
             }
             throw $error;
         } finally {

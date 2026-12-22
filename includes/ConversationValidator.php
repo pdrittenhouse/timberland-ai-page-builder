@@ -13,6 +13,8 @@ if (!defined('ABSPATH')) {
 final class ConversationValidator
 {
     /** `max_tool_turns` is a stop, not an error: past it the loop asks for a final answer. */
+    private const MAX_TOOL_RESULT_BYTES = 16384;
+
     public const DEFAULT_LIMITS = [
         'max_messages' => 40,
         'max_message_chars' => 20000,
@@ -126,8 +128,12 @@ final class ConversationValidator
                 throw new \RuntimeException('Tool unavailable or dispatch budget exhausted.');
             }
             $result = $dispatch($name, $input);
-            if (!is_string($result) || strlen($result) > 16384) {
-                throw new \LengthException('Invalid or oversized tool result.');
+            if (!is_string($result)) {
+                throw new \LengthException('Invalid tool result.');
+            }
+            if (strlen($result) > self::MAX_TOOL_RESULT_BYTES) {
+                // A paid provider call is already in flight. Tell the model to ask for less instead of ending the turn.
+                return 'UNAVAILABLE: the result was too large to return. Nothing was served. Request fewer blocks or fields per call.';
             }
             return $result;
         };

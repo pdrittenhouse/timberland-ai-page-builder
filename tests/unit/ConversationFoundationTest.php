@@ -30,6 +30,19 @@ final class ConversationFoundationTest extends TestCase
         $dispatch('publish', []);
     }
 
+    public function test_oversized_tool_result_is_returned_as_actionable_text_not_an_exception(): void
+    {
+        $dispatch = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', 16385));
+        $result = $dispatch('lookup', []);
+        self::assertStringStartsWith('UNAVAILABLE:', $result);
+        self::assertStringContainsString('fewer blocks', $result);
+        $ok = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', 16384));
+        self::assertSame(16384, strlen($ok('lookup', [])));
+        $bad = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => 5);
+        $this->expectException(\LengthException::class);
+        $bad('lookup', []);
+    }
+
     public function test_byte_bound_in_addition_to_character_limit(): void
     {
         $this->expectException(\LengthException::class);
