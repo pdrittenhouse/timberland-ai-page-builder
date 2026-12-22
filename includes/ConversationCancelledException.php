@@ -8,7 +8,8 @@ if (!defined('ABSPATH')) {
 
 final class ConversationCancelledException extends \RuntimeException
 {
-    public function __construct(string $message = 'Conversation cancelled.')
+    /** @param list<array<string,mixed>> $calls Provider calls already made (and billed) before the cancellation. */
+    public function __construct(string $message = 'Conversation cancelled.', public readonly array $calls = [])
     {
         parent::__construct($message);
     }

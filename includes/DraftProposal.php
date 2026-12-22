@@ -72,8 +72,15 @@ final class DraftProposal
                 throw new \InvalidArgumentException('Expected an opaque reference identity.');
             }
         }
+        // Canonical block serialization (what core's kses pass would produce): spacing, escapes and `wp:core/` prefixes stop being a reason to reject.
+        $canonicalErrors = [];
+        $markup = self::canonicalize($markup, $canonicalErrors);
+        $title = sanitize_post_field('post_title', $title, max(0, $target), 'db') ?: $title; // what WordPress will store for this user
         $names = StructureContract::markup_blocks($markup);
         $validation = self::validate($markup);
+        foreach ($canonicalErrors as $error) {
+            $validation['errors'][] = $error;
+        }
         $registry = \WP_Block_Type_Registry::get_instance();
         foreach ($names as $name) {
             if (!$registry->is_registered($name)) {
@@ -84,7 +91,7 @@ final class DraftProposal
         if ($safe !== $markup && self::normalizeVoidTags($safe) !== self::normalizeVoidTags($markup)) {
             $validation['errors'][] = 'Markup requires unsafe HTML filtering.';
         }
-        if (str_contains($markup, '[') && preg_match('/' . get_shortcode_regex() . '/', $markup) !== 0) {
+        if (str_contains($markup, '[') && (preg_match('/' . get_shortcode_regex() . '/', $markup) !== 0 || self::looksLikeShortcode($markup))) {
             $validation['errors'][] = 'Executable shortcodes are unsupported.';
         }
         $patterns = [];
@@ -96,6 +103,44 @@ final class DraftProposal
                 'fields' => ['post_title', 'post_content'], 'references' => $references],
             'validation' => $validation, 'fidelity' => 'not-assessed', 'verification' => 'not-run',
         ]);
+    }
+
+    /**
+     * Shortcodes that are not registered now (front-end only, or from a plugin activated later) still run when the page renders, so any text that
+     * has the shape [name] or [name attr="x"] is refused. `[[name]]` is WordPress's own literal form and is allowed.
+     */
+    private static function looksLikeShortcode(string $markup): bool
+    {
+        $text = preg_replace('/<!--.*?-->/s', '', $markup) ?? $markup;
+        return 1 === preg_match('/(?<!\[)\[\/?[A-Za-z][\w-]*(?:\s[^\[\]]*)?\](?!\])/', $text);
+    }
+
+    /**
+     * Re-serialises through core's block parser. Refuses attributes that are not valid JSON, because the parser would drop them silently.
+     *
+     * @param list<string> $errors set by this method
+     */
+    private static function canonicalize(string $markup, array &$errors): string
+    {
+        $errors = [];
+        if (!str_contains($markup, '<!-- wp:')) {
+            return $markup;
+        }
+        if (preg_match_all('/<!--\s+wp:[a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?\s+(\{(?:(?!-->).)*\})\s+\/?-->/s', $markup, $found)) {
+            foreach ($found[1] as $json) {
+                if (!is_array(json_decode($json, true))) {
+                    $errors[] = 'Block attributes are not valid JSON.';
+                    return $markup;
+                }
+            }
+        }
+        $canonical = serialize_blocks(parse_blocks($markup));
+        // Canonical output must be stable, or the apply-time re-inspection would see a different proposal.
+        if (serialize_blocks(parse_blocks($canonical)) !== $canonical) {
+            $errors[] = 'Markup has no stable canonical form.';
+            return $markup;
+        }
+        return $canonical;
     }
 
     /** WordPress may reorder quoted attributes and omit the optional slash on void tags.

@@ -197,11 +197,47 @@ final class ConversationStore
             'eraser_friendly_name' => 'AI Page Builder conversations',
             'callback' => static function (string $email): array {
                 $user = get_user_by('email', $email);
-                $removed = $user && self::erase($user->ID) > 0;
-                return ['items_removed' => $removed, 'items_retained' => false, 'messages' => [], 'done' => true];
+                $result = $user ? self::eraseEverywhere($user->ID) : ['removed' => 0, 'failed' => []];
+                $messages = [];
+                foreach ($result['failed'] as $site) {
+                    $messages[] = sprintf('AI Page Builder conversations on site %d could not be erased. Retry the request.', $site);
+                }
+                // Core expects a result array here, never an exception. A failure is reported as retained data.
+                return ['items_removed' => $result['removed'] > 0, 'items_retained' => $result['failed'] !== [], 'messages' => $messages, 'done' => true];
             },
         ];
         return $erasers;
+    }
+
+    /**
+     * Erases the owner's history on every site of a multisite network (just this site otherwise). Never throws: it is called from core hooks
+     * that expect no exception. Sites that fail are listed so the caller can report them.
+     *
+     * @return array{removed:int, failed:list<int>}
+     */
+    public static function eraseEverywhere(int $owner): array
+    {
+        $sites = is_multisite() ? get_sites(['fields' => 'ids', 'number' => 0]) : [get_current_blog_id()];
+        $removed = 0;
+        $failed = [];
+        foreach ($sites as $site) {
+            $site = (int) $site;
+            $switch = is_multisite() && $site !== get_current_blog_id();
+            try {
+                if ($switch) {
+                    switch_to_blog($site);
+                }
+                $removed += self::erase($owner);
+            } catch (\Throwable $e) {
+                $failed[] = $site;
+                error_log('AI Page Builder: could not erase conversation history on site ' . $site . '.');
+            } finally {
+                if ($switch) {
+                    restore_current_blog();
+                }
+            }
+        }
+        return ['removed' => $removed, 'failed' => $failed];
     }
 
     /** Site-local deletion for account removal and approved WordPress erasure requests. */

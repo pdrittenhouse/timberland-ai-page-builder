@@ -98,6 +98,40 @@ foreach ([
 foreach (['[gallery]', '<img src="test" onerror="bad()"/>'] as $unsafe) {
     expectPhase(!Proposal::inspect($context, 'Unsafe', str_replace('Hello', $unsafe, $markup))->inspection['validation']['valid'], 'executable content rejected');
 }
+// Deferred review findings: reply cleanup, canonical block JSON, role-dependent titles, runtime shortcodes, multisite-safe erasure.
+expectPhase(ConversationTurn::markupFromReply("Here is the page:\n```html\n" . $markup . "\n```\nTell me what to change.") === $markup, 'fenced reply with prose is reduced to blocks');
+expectPhase(ConversationTurn::markupFromReply($markup) === $markup && ConversationTurn::markupFromReply('no blocks here') === 'no blocks here', 'plain replies pass through');
+$loose = '<!-- wp:core/paragraph {"align":"center", "className":"note"} --><p class="has-text-align-center note">Hello</p><!-- /wp:core/paragraph -->';
+$canon = Proposal::inspect($context, 'Canonical', $loose);
+expectPhase($canon->inspection['validation']['valid'] && !str_contains($canon->markup, 'wp:core/') && !str_contains($canon->markup, '", "'), 'non-canonical block JSON is canonicalized, not rejected');
+expectPhase(Proposal::inspect($context, 'Canonical', $canon->markup)->markup === $canon->markup, 'canonical form is stable');
+$canonKey = wp_generate_uuid4();
+$canonPost = applyPhase($canon, $canonKey)['post_id'];
+expectPhase(get_post_field('post_content', $canonPost, 'raw') === $canon->markup, 'the reviewed canonical markup is what is stored');
+expectPhase(!Proposal::inspect($context, 'Broken', '<!-- wp:paragraph {"align":center} --><p>Hello</p><!-- /wp:paragraph -->')->inspection['validation']['valid'], 'attributes that are not valid JSON are refused, never dropped');
+foreach (['[not_registered_anywhere foo="1"]', '[sic]', '[/closing]'] as $runtime) {
+    expectPhase(!Proposal::inspect($context, 'Runtime shortcode', str_replace('Hello', $runtime, $markup))->inspection['validation']['valid'], 'shortcode-shaped text refused: ' . $runtime);
+}
+expectPhase(Proposal::inspect($context, 'Literal', str_replace('Hello', '[[not_a_shortcode]]', $markup))->inspection['validation']['valid'], 'WordPress literal form [[name]] allowed');
+$withoutUnfiltered = static fn(array $caps, string $cap): array => $cap === 'unfiltered_html' ? ['do_not_allow'] : $caps;
+add_filter('map_meta_cap', $withoutUnfiltered, 10, 2);
+kses_init();
+expectPhase(!current_user_can('unfiltered_html'), 'fixture user lacks unfiltered_html');
+$ampContext = Proposal::context(0);
+$amp = Proposal::inspect($ampContext, 'Tom & Jerry', $markup);
+expectPhase($amp->title === 'Tom &amp; Jerry', 'title is previewed as WordPress will store it for this role');
+$ampPost = applyPhase($amp, wp_generate_uuid4())['post_id'];
+expectPhase(get_post_field('post_title', $ampPost, 'raw') === 'Tom &amp; Jerry', 'a title with & applies for a user without unfiltered_html');
+remove_filter('map_meta_cap', $withoutUnfiltered, 10);
+kses_init();
+expectPhase(current_user_can('unfiltered_html'), 'fixture user restored');
+$eraseUuid = wp_generate_uuid4();
+Store::save($eraseUuid, 0, $payload);
+$erased = Store::eraseEverywhere($owner);
+expectPhase($erased['removed'] >= 1 && $erased['failed'] === [] && Store::load($eraseUuid) === null, 'eraseEverywhere removes the history without throwing');
+$eraser = Store::erasers([])['taipb-conversations']['callback'];
+$eraserResult = $eraser(wp_get_current_user()->user_email);
+expectPhase(array_keys($eraserResult) === ['items_removed', 'items_retained', 'messages', 'done'] && $eraserResult['items_retained'] === false, 'eraser returns a result array');
 $retries = $wpdb->reconnect_retries;
 $key = wp_generate_uuid4();
 refusePhase(fn() => Draft::apply($p, str_repeat('0',64), $key), 'unconfirmed');
@@ -153,6 +187,23 @@ remove_filter('wp_insert_post_data', $mutate);
 expectPhase($wpdb->reconnect_retries === $retries, 'reconnection policy restored');
 expectPhase($before === (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='page'"), 'write rolled back');
 expectPhase(!applyPhase($p, $retry)['replayed'], 'retry after rollback');
+
+// A ROLLBACK that fails must surface as "uncertain", never as the original, reassuring error. The `query` filter turns ROLLBACK into a syntax error, which
+// makes wpdb::query() return false while the transaction stays open, exactly as after a lost statement. The test then rolls back by hand.
+$beforeUncertain = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='page'");
+$breakRollback = static fn(string $query): string => 0 === strcasecmp(trim($query), 'ROLLBACK') ? 'ROLLBACK_BROKEN_ON_PURPOSE' : $query;
+$wpdb->suppress_errors(true);
+add_filter('query', $breakRollback);
+add_filter('wp_insert_post_data', $mutate);
+try {
+    refusePhase(fn() => applyPhase($p, wp_generate_uuid4()), 'rollback uncertain');
+} finally {
+    remove_filter('query', $breakRollback);
+    remove_filter('wp_insert_post_data', $mutate);
+    $wpdb->query('ROLLBACK'); // end whatever the failed rollback left open
+    $wpdb->suppress_errors(false);
+}
+expectPhase($beforeUncertain === (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type='page'"), 'nothing was left behind after the uncertain rollback');
 
 $table = $wpdb->prefix . 'taipb_conversations';
 $wpdb->update($table, ['updated_at' => strtotime('-2 months')], ['uuid' => $uuid]);

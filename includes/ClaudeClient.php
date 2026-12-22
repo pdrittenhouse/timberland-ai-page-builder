@@ -339,6 +339,9 @@ class ClaudeClient implements LLMClientInterface, ConversationClient
                 // @phpstan-ignore-next-line argument.type
                 $messages[] = MessageParam::with(role: 'user', content: $results);
             }
+        } catch (ConversationCancelledException $e) {
+            // Billed calls must reach the caller's usage record even when the turn is abandoned.
+            throw new ConversationCancelledException($e->getMessage(), $calls); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- an internal message and token counts, never output.
         } catch (AuthenticationError $e) {
             throw new \RuntimeException('Invalid API key: ' . Redact::credentials($e->getMessage()));
         } catch (RateLimitError $e) {

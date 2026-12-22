@@ -282,6 +282,9 @@ class OpenAIClient implements LLMClientInterface, ConversationClient
                     ];
                 }
             }
+        } catch (ConversationCancelledException $e) {
+            // Billed calls must reach the caller's usage record even when the turn is abandoned.
+            throw new ConversationCancelledException($e->getMessage(), $calls); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- an internal message and token counts, never output.
         } catch (\OpenAI\Exceptions\ErrorException $e) {
             throw new \RuntimeException('OpenAI API error: ' . Redact::credentials($e->getMessage()));
         } catch (\OpenAI\Exceptions\TransporterException $e) {

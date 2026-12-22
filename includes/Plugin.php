@@ -33,8 +33,24 @@ class Plugin
         add_action(ConversationRuntime::CRON, [ConversationStore::class, 'prune']);
 
         add_action('deleted_user', static function (int $id): void {
-            ConversationStore::erase($id);
+            ConversationStore::eraseEverywhere($id); // network-wide on multisite; never throws inside the core hook
         });
+        // Removing a user from one site of a network leaves their account but ends their history there.
+        add_action('remove_user_from_blog', static function (int $id, int $blog): void {
+            $switch = is_multisite() && $blog !== get_current_blog_id();
+            try {
+                if ($switch) {
+                    switch_to_blog($blog);
+                }
+                ConversationStore::erase($id);
+            } catch (\Throwable $e) {
+                error_log('AI Page Builder: could not erase conversation history for a removed site member.');
+            } finally {
+                if ($switch) {
+                    restore_current_blog();
+                }
+            }
+        }, 10, 2);
         add_filter('wp_privacy_personal_data_exporters', [ConversationStore::class, 'exporters']);
         add_filter('wp_privacy_personal_data_erasers', [ConversationStore::class, 'erasers']);
 

@@ -39,9 +39,25 @@ final class ConversationTurn
             throw new \RuntimeException('Incomplete response. No proposal was prepared.');
         }
         return [
-            'proposal' => DraftProposal::inspect($context, $title, $answer['content'], $references),
+            'proposal' => DraftProposal::inspect($context, $title, self::markupFromReply($answer['content']), $references),
             'model' => $answer['model'],
             'calls' => $answer['calls'],
         ];
+    }
+
+    /** Same rules as MarkupGenerator: drop code fences and any prose around the block comments. A reply with no block comment is left for inspect() to reject. */
+    public static function markupFromReply(string $reply): string
+    {
+        $markup = preg_replace('/^```(?:html|xml|php|plaintext)?[ \t]*\r?\n?/im', '', $reply) ?? $reply;
+        $markup = preg_replace('/\r?\n?```[ \t]*$/m', '', $markup) ?? $markup;
+        $first = strpos($markup, '<!-- wp:');
+        if (false !== $first && $first > 0) {
+            $markup = substr($markup, $first);
+        }
+        $last = strrpos($markup, '-->');
+        if (false !== $last) {
+            $markup = substr($markup, 0, $last + 3);
+        }
+        return trim($markup);
     }
 }
