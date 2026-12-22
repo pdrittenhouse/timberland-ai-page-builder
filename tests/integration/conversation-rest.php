@@ -175,6 +175,26 @@ Store::save($tr, $row['revision'], $row['payload']);
 wp_update_post(['ID' => $dr, 'post_content' => '<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->']);
 $rel = call('POST', "/conversations/$tr/apply", ['request_id' => $ridr, 'digest' => $trd['proposal']['digest'], 'revision' => 1]);
 ok($rel->get_status() === 409 && !isset(Store::load($tr)['payload']['applying']), 'stale claim on a changed page is released');
+// A request_id already used by another conversation is never reported as this one's result.
+$x1 = call('POST', '/conversations')->get_data()['uuid'];
+$x1d = call('POST', "/conversations/$x1/turn", ['message' => 'One', 'revision' => 1])->get_data();
+$fake->reply = '<!-- wp:paragraph --><p>Other</p><!-- /wp:paragraph -->';
+$x2 = call('POST', '/conversations')->get_data()['uuid'];
+$x2d = call('POST', "/conversations/$x2/turn", ['message' => 'Two', 'revision' => 1])->get_data();
+$fake->reply = $markup;
+$ridx = wp_generate_uuid4();
+ok(call('POST', "/conversations/$x1/apply", ['request_id' => $ridx, 'digest' => $x1d['proposal']['digest'], 'revision' => $x1d['revision']])->get_status() === 200, 'first use of a request id');
+$reuse = call('POST', "/conversations/$x2/apply", ['request_id' => $ridx, 'digest' => $x2d['proposal']['digest'], 'revision' => $x2d['revision']]);
+$after2 = Store::load($x2)['payload'];
+ok($reuse->get_status() === 409 && $reuse->get_data()['code'] === 'taipb_request_reused' && !isset($after2['applied']) && !isset($after2['applying']), 'reused request id refused, conversation stays usable');
+// Non-ASCII history is trimmed by size, not just by characters.
+delete_transient('taipb_rate_hour_' . $owner); delete_transient('taipb_rate_day_' . $owner); // earlier checks used the hourly allowance
+$cjk = call('POST', '/conversations')->get_data(); $cu = $cjk['uuid']; $crev = 1;
+for ($i = 0; $i < 6; ++$i) {
+    $cr = call('POST', "/conversations/$cu/turn", ['message' => str_repeat('菊', 9000), 'revision' => $crev]);
+    ok($cr->get_status() === 200, "long non-ASCII turn $i");
+    $crev = $cr->get_data()['revision'];
+}
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";

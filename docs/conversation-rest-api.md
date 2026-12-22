@@ -22,3 +22,5 @@ Errors: `400` input or model, `401` no/rejected API key, `404` missing/off, `409
 Sizes: a message is limited to 20,000 characters. A proposal over 19,000 characters is kept as the proposal but replaced by a short note in the history (so such pages can be applied but the model cannot see them on the next turn). The oldest message pairs are dropped before a turn when the history nears the provider limits (40 messages / 100,000 characters) and when the conversation outgrows storage (128 KB); a single proposal too large to store is refused with `413`, and its billed usage is still recorded. Message text is stored as typed (it is data, never rendered by the server).
 
 Limits: a request is synchronous, so a turn cannot be cancelled mid-flight (the browser may abort; the server finishes its provider call and discards the reply if the revision moved).
+
+Known limit: `outcome()` is a plain read. If two retries with the same `request_id` run at the same instant, one may release the claim just before the other commits; the draft table's unique key still prevents a second draft for that `request_id`, and a different `request_id` could only claim afterwards.

@@ -157,7 +157,8 @@ final class ConversationRestController
         $messages = is_array($payload['messages'] ?? null) ? array_values($payload['messages']) : [];
         $messages[] = ['role' => 'user', 'content' => $message];
         // Oldest pairs make room first, so a long conversation keeps working instead of ending at the validator's limits.
-        while (count($messages) > 1 && (count($messages) > 39 || array_sum(array_map(static fn($m) => mb_strlen((string) $m['content']), $messages)) > 90000)) {
+        while (count($messages) > 1 && (count($messages) > 39 || array_sum(array_map(static fn($m) => mb_strlen((string) $m['content']), $messages)) > 90000
+            || strlen((string) wp_json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) > 90000)) {
             $messages = array_slice($messages, 2);
         }
         $target = (int) ($payload['target'] ?? 0);
@@ -243,7 +244,12 @@ final class ConversationRestController
         // A retry first asks the draft table: if the earlier attempt did commit, nothing else (page hash, handoffs) can matter any more.
         if ($retry) {
             $done = DraftService::outcome($requestId);
-            if ($done['post_id'] > 0 && current_user_can('edit_post', $done['post_id'])) {
+            if ($done['exists'] && !hash_equals($done['digest'], (string) ($claim['digest'] ?? ''))) {
+                // The key belongs to a different proposal: nothing of this conversation's was made.
+                $this->release($uuid, $requestId);
+                return new \WP_Error('taipb_request_reused', 'That request_id was already used for something else. Use a new one.', ['status' => 409]);
+            }
+            if ($done['post_id'] > 0) {
                 return $this->finish($uuid, ['post_id' => $done['post_id'], 'receipt' => $done['receipt'], 'replayed' => true], $payload, $row['revision']);
             }
         }
@@ -268,6 +274,9 @@ final class ConversationRestController
             return new \WP_Error('taipb_conversation_digest', 'The proposal changed since it was reviewed. Review it again.', ['status' => 409]);
         }
         if (!$proposal->inspection['validation']['valid']) {
+            if ($retry && !DraftService::outcome($requestId)['exists']) {
+                $this->release($uuid, $requestId);
+            }
             return new \WP_Error('taipb_conversation_invalid', 'The proposal did not pass validation and cannot be applied.', ['status' => 422]);
         }
 
@@ -287,14 +296,22 @@ final class ConversationRestController
             $result = DraftService::apply($proposal, $proposal->reviewToken($requestId), $requestId);
         } catch (\Throwable $e) {
             $this->log('apply', $e);
-            // The draft table says what really happened, whatever the error was.
-            $done = DraftService::outcome($requestId);
-            if ($done['post_id'] > 0) {
-                return $this->finish($uuid, ['post_id' => $done['post_id'], 'receipt' => $done['receipt'], 'replayed' => true], $payload, $revision);
+            $text = $e->getMessage();
+            $uncertain = str_starts_with($text, 'Draft rollback uncertain'); // the connection may still hold this request's own uncommitted row
+            if (!$uncertain) {
+                // The draft table says what really happened, whatever the error was, but only for this proposal's own row.
+                $done = DraftService::outcome($requestId);
+                if ($done['exists'] && !hash_equals($done['digest'], $proposal->digest())) {
+                    $this->release($uuid, $requestId);
+                    return new \WP_Error('taipb_request_reused', 'That request_id was already used for something else. Use a new one.', ['status' => 409]);
+                }
+                if ($done['post_id'] > 0) {
+                    return $this->finish($uuid, ['post_id' => $done['post_id'], 'receipt' => $done['receipt'], 'replayed' => true], $payload, $revision);
+                }
+                $uncertain = $done['exists'];
             }
-            $uncertain = $done['exists'];
             foreach (['Draft commit uncertain', 'Draft rollback uncertain', 'Incomplete earlier request', 'Lost transaction', 'Could not verify retry'] as $prefix) {
-                $uncertain = $uncertain || str_starts_with($e->getMessage(), $prefix);
+                $uncertain = $uncertain || str_starts_with($text, $prefix);
             }
             if ($uncertain) {
                 // The claim stays, so only a retry with this request_id can continue.
