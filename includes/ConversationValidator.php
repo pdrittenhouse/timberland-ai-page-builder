@@ -12,9 +12,9 @@ if (!defined('ABSPATH')) {
  */
 final class ConversationValidator
 {
-    /** `max_tool_turns` is a stop, not an error: past it the loop asks for a final answer. */
     private const MAX_TOOL_RESULT_BYTES = 16384;
 
+    /** `max_tool_turns` is a stop, not an error: past it the loop asks for a final answer. */
     public const DEFAULT_LIMITS = [
         'max_messages' => 40,
         'max_message_chars' => 20000,
