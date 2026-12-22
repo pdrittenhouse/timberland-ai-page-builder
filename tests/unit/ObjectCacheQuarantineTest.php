@@ -236,6 +236,7 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_delete_multiple')->alias(fn($k, $g = '') => []);
         Functions\when('wp_cache_supports')->justReturn(false);
         self::assertFalse(ObjectCacheQuarantine::probe(), 'a cache whose functions bypass the global cannot be isolated');
+        self::assertSame([], $own->data, 'the probe removed every entry it wrote to the installed cache');
     }
 
     public function test_probe_refuses_a_global_ignoring_cache_even_when_it_supports_flush_group(): void

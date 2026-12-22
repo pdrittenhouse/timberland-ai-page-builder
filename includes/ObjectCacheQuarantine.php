@@ -111,13 +111,17 @@ final class ObjectCacheQuarantine
         } catch (\Throwable $e) {
             if (self::$original !== null) {
                 self::$outcome = self::ROLLED_BACK;
-                self::leave();
+                try {
+                    self::leave();
+                } catch (\Throwable $ignored) {
+                    // the probe still answers false; the cleanup below runs once the swap is gone
+                }
             }
             return false;
         } finally {
             // Whatever happened, leave no probe entry in the installed cache (each delete isolated: the cache may be the thing that is broken).
             if (self::$original === null) {
-                foreach ([[$survivor, $flushGroup], [$deleteSurvivor, $group]] + array_map(static fn($k) => [$k, $group], array_values($keys)) as [$cleanKey, $cleanGroup]) {
+                foreach (array_merge([[$survivor, $flushGroup], [$deleteSurvivor, $group]], array_map(static fn($k) => [$k, $group], array_values($keys))) as [$cleanKey, $cleanGroup]) {
                     try {
                         wp_cache_delete($cleanKey, $cleanGroup);
                     } catch (\Throwable $ignored) {
