@@ -71,7 +71,8 @@ okCache($result['post_id'] === $id && !$result['replayed'], 'update applied unde
 okCache(get_post($id)->post_content === block($new), 'same process reads the committed content');
 okCache(!cacheHas('original text'), 'stale original is gone from the persistent cache');
 $boot = dirname(rtrim(ABSPATH, '/')) . '/boot.php';
-if (is_file($boot)) {
+okCache(is_file($boot), 'harness boot.php is available for multi-process checks');
+{
     $out = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($boot) . ' 1 ' . escapeshellarg(__DIR__ . '/object-cache-read.php') . ' ' . $id . ' 2>&1');
     okCache(trim((string) $out) === block($new), 'a fresh process reads the committed content');
 }
@@ -121,8 +122,7 @@ okCache(get_post_meta($made['post_id'], '_taipb_generation_state', true)['receip
 okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache', 'real cache object restored after every write');
 
 // 6. While another process holds an open draft transaction, nothing uncommitted is visible in the shared cache or to readers.
-$boot = dirname(rtrim(ABSPATH, '/')) . '/boot.php';
-if (is_file($boot)) {
+{
     $held = 'HELD-' . bin2hex(random_bytes(4));
     $dir = sys_get_temp_dir() . '/taipb-oc-' . bin2hex(random_bytes(4));
     mkdir($dir);
@@ -137,11 +137,46 @@ if (is_file($boot)) {
     okCache(!cacheHas($held), 'uncommitted content is not in the shared cache while the transaction is open');
     okCache(dbContent($id) === block($marker), 'other connections still read the committed content');
     okCache(get_post($id)->post_content === block($marker), 'a concurrent reader is served committed content');
+    // The reader's own cache fill during the open transaction is the stale copy that commit must displace.
+    get_post_meta($id, '_taipb_generation_state', true);
+    okCache(cacheHas(block($marker)), 'the reader warmed the shared cache with the pre-commit content');
     touch($dir . '/release');
     $output = stream_get_contents($pipes[1]);
     proc_close($proc);
     okCache(str_contains((string) $output, '"replayed":false'), 'writer committed after release');
     okCache(dbContent($id) === block($held), 'committed content is stored');
-    clean_post_cache($id);
-    okCache(!cacheHas(block($marker)) || get_post($id)->post_content === block($held), 'readers see the new commit');
+    // An in-request copy lives until the request ends (as with Redis or Memcached drop-ins), so a NEW request is what must see the commit.
+    $fresh = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($boot) . ' 1 ' . escapeshellarg(__DIR__ . '/object-cache-read.php') . ' ' . $id . ' 2>&1');
+    okCache(trim((string) $fresh) === block($held), 'a new request, after the reader warmed the cache, sees the commit with no manual invalidation');
+    wp_cache_flush_runtime();
+    okCache(get_post($id)->post_content === block($held), 'the reader sees the commit once its in-request copy is gone');
+    okCache(!cacheHas(block($marker)), 'the stale pre-commit copy is gone from the shared cache');
 }
+
+// 7. Side effects of hooks inside the transaction: user meta, a transient, and a receipt created before the table existed.
+$legacy = bin2hex(random_bytes(24));
+set_transient('taipb_generation_' . $legacy, ['legacy' => true], 600);
+update_user_meta(1, 'oc_user_meta', 'before');
+get_user_meta(1, 'oc_user_meta', true);
+$hook = static function (): void {
+    update_user_meta(1, 'oc_user_meta', 'after');
+    set_transient('oc_hook_transient', 'kept', 600);
+    \TimberlandAIPageBuilder\ReceiptStore::delete($GLOBALS['oc_legacy']);
+};
+$GLOBALS['oc_legacy'] = $legacy;
+okCache(\TimberlandAIPageBuilder\ReceiptStore::get($legacy) === ['legacy' => true], 'a pre-table receipt is readable outside a draft');
+add_action('wp_after_insert_post', $hook);
+$side = applyCache(0, block('side effects ' . bin2hex(random_bytes(3))), 'Side effects', wp_generate_uuid4());
+remove_action('wp_after_insert_post', $hook);
+okCache(get_user_meta(1, 'oc_user_meta', true) === 'after', 'user meta changed in the transaction is not served stale');
+okCache(get_transient('oc_hook_transient') === 'kept', 'a transient stored by a hook in a committed draft survives');
+okCache(false === get_transient('taipb_generation_' . $legacy), 'a pre-table receipt consumed in the transaction is consumed in the shared cache');
+
+// 8. A fatal error after COMMIT (simulated: the shutdown fallback) restores the real cache and invalidates.
+$warm = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Shutdown', 'post_content' => block('before fatal')], true);
+get_post($warm);
+\TimberlandAIPageBuilder\ObjectCacheQuarantine::enter();
+wp_update_post(['ID' => $warm, 'post_content' => block('after commit')]);
+\TimberlandAIPageBuilder\ObjectCacheQuarantine::outcome('committed');
+\TimberlandAIPageBuilder\ObjectCacheQuarantine::leave(); // what register_shutdown_function runs
+okCache(get_class($GLOBALS['wp_object_cache']) === 'WP_Object_Cache' && get_post($warm)->post_content === block('after commit'), 'shutdown fallback restores the cache and serves the committed post');

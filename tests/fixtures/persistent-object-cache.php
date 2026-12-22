@@ -14,6 +14,8 @@ class WP_Object_Cache
     private array $global = [];
     private array $nonPersistent = [];
     private array $local = [];
+    /** In-request copy of entries fetched or written, as the Redis and Memcached drop-ins keep. A stale copy here survives until deleted. */
+    private array $runtime = [];
     private string $prefix = '';
 
     public function __construct()
@@ -70,6 +72,7 @@ class WP_Object_Cache
             return true;
         }
         $this->with(static function (array &$d) use ($k, $data): void { $d[$k] = $data; });
+        $this->runtime[$k] = $data;
         return true;
     }
 
@@ -82,10 +85,18 @@ class WP_Object_Cache
     public function get($key, $group = 'default', $force = false, &$found = null)
     {
         $k = $this->k((string) $key, (string) $group);
+        if ($this->persistent((string) $group) && !$force && array_key_exists($k, $this->runtime)) {
+            $found = true;
+            return is_object($this->runtime[$k]) ? clone $this->runtime[$k] : $this->runtime[$k];
+        }
         $store = $this->persistent((string) $group) ? $this->with(static fn(array &$d) => $d) : $this->local;
         $found = array_key_exists($k, $store);
         if (!$found) {
+            unset($this->runtime[$k]);
             return false;
+        }
+        if ($this->persistent((string) $group)) {
+            $this->runtime[$k] = $store[$k];
         }
         return is_object($store[$k]) ? clone $store[$k] : $store[$k];
     }
@@ -93,6 +104,7 @@ class WP_Object_Cache
     public function delete($key, $group = 'default', $deprecated = false): bool
     {
         $k = $this->k((string) $key, (string) $group);
+        unset($this->runtime[$k]);
         if (!$this->persistent((string) $group)) {
             $had = array_key_exists($k, $this->local);
             unset($this->local[$k]);
@@ -126,6 +138,7 @@ class WP_Object_Cache
     public function flush(): bool
     {
         $this->local = [];
+        $this->runtime = [];
         $this->with(static function (array &$d): void { $d = []; });
         return true;
     }
@@ -133,6 +146,11 @@ class WP_Object_Cache
     public function flush_group($group): bool
     {
         $needle = '' === $group ? 'default|' : $group . '|';
+        foreach (array_keys($this->runtime) as $rk) {
+            if (str_contains($rk, $needle)) {
+                unset($this->runtime[$rk]);
+            }
+        }
         $this->with(function (array &$d) use ($needle): void {
             foreach (array_keys($d) as $k) {
                 if (str_contains($k, $needle)) {
@@ -165,6 +183,7 @@ class WP_Object_Cache
     public function reset(): void
     {
         $this->local = [];
+        $this->runtime = [];
     }
 }
 

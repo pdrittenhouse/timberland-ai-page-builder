@@ -7,25 +7,17 @@ namespace TimberlandAIPageBuilder;
 defined('ABSPATH') || exit;
 
 /**
- * Generation-receipt rows with transient semantics (TTL, read, one-time delete) that can live in the database.
+ * Generation-receipt rows with transient semantics (TTL, read, one-time delete) that live in the database whenever the conversation schema is installed.
  *
  * WordPress keeps transients only in the object cache when a persistent cache is active, which makes them neither transactional nor guaranteed to survive
- * eviction. Inside a draft write the row is therefore stored in a plugin table so it commits or rolls back with the page. Reads check the table first and
- * fall back to the transient, so receipts created by one-shot flows keep working unchanged.
+ * eviction. Rows in a plugin table commit or roll back with a draft write and are never evicted. Receipts created before the table existed are still
+ * transients: reads fall back to them (from the shared cache while a draft transaction is isolated from it) and deleting one consumes it.
  */
 final class ReceiptStore
 {
-    private static bool $durable = false;
-
-    /** True while a draft transaction is open: new rows go to the database table. */
-    public static function durable(bool $on): void
-    {
-        self::$durable = $on;
-    }
-
     public static function set(string $receipt, array $row, int $ttl): bool
     {
-        if (!self::$durable || !self::available()) {
+        if (!self::available()) {
             return set_transient('taipb_generation_' . $receipt, $row, $ttl);
         }
         global $wpdb;
@@ -53,6 +45,10 @@ final class ReceiptStore
                 return is_array($row) ? $row : false;
             }
         }
+        if (ObjectCacheQuarantine::active()) {
+            [$found, $value] = ObjectCacheQuarantine::peekOriginal('taipb_generation_' . $receipt, 'transient');
+            return $found ? $value : false;
+        }
         return get_transient('taipb_generation_' . $receipt);
     }
 
@@ -67,6 +63,12 @@ final class ReceiptStore
                 'DELETE FROM %i WHERE receipt_id = %s AND expires_at > %d',
                 ConversationStore::receiptTable(), $receipt, time()
             ));
+        }
+        if (!$removed && ObjectCacheQuarantine::active()) {
+            // Consumed in the isolated cache, which records the deletion and applies it to the shared cache after commit.
+            [$found] = ObjectCacheQuarantine::peekOriginal('taipb_generation_' . $receipt, 'transient');
+            delete_transient('taipb_generation_' . $receipt);
+            return $found;
         }
         return delete_transient('taipb_generation_' . $receipt) || $removed;
     }

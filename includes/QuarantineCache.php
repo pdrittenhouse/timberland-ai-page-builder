@@ -14,6 +14,11 @@ final class QuarantineCache
     /** @var array<string,true> */
     private array $global = [];
     private string $prefix = '';
+    /** @var array<string,array{group:string,key:string,deleted:bool,value:mixed,expire:int}> every entry written or deleted, for invalidation after commit */
+    private array $touched = [];
+    /** @var array<string,true> */
+    private array $flushedGroups = [];
+    private bool $flushedAll = false;
 
     public function __construct()
     {
@@ -21,6 +26,31 @@ final class QuarantineCache
         // Core's global groups, so multisite keys are not prefixed per site.
         $this->add_global_groups(['blog-details', 'blog-id-cache', 'blog-lookup', 'global-posts', 'networks', 'sites', 'site-details',
             'site-options', 'site-transient', 'users', 'userlogins', 'useremail', 'userslugs', 'user_meta', 'usermeta', 'signups', 'site-queue']);
+    }
+
+    /** @return list<array{group:string,key:string,deleted:bool,value:mixed,expire:int}> */
+    public function touched(): array
+    {
+        return array_values($this->touched);
+    }
+
+    /** @return list<string> */
+    public function flushedGroups(): array
+    {
+        return array_keys($this->flushedGroups);
+    }
+
+    public function flushedAll(): bool
+    {
+        return $this->flushedAll;
+    }
+
+    private function record(string $group, string $key, bool $deleted, $value = null, int $expire = 0): void
+    {
+        $keep = in_array($group, ['transient', 'site-transient'], true) && !$deleted;
+        $this->touched[$this->scope($group) . "\0" . $key] = [
+            'group' => $group, 'key' => $key, 'deleted' => $deleted, 'value' => $keep ? $value : null, 'expire' => $expire,
+        ];
     }
 
     private function group(?string $group): string
@@ -72,7 +102,9 @@ final class QuarantineCache
         if (!is_int($key) && !is_string($key) || '' === (string) $key) {
             return false;
         }
-        $this->cache[$this->scope($this->group($group))][(string) $key] = is_object($data) ? clone $data : $data;
+        $group = $this->group($group);
+        $this->cache[$this->scope($group)][(string) $key] = is_object($data) ? clone $data : $data;
+        $this->record($group, (string) $key, false, $data, (int) $expire);
         return true;
     }
 
@@ -108,7 +140,10 @@ final class QuarantineCache
 
     public function delete($key, $group = 'default', $deprecated = false): bool
     {
-        $scope = $this->scope($this->group($group));
+        $group = $this->group($group);
+        $scope = $this->scope($group);
+        // Recorded even when absent here: the entry may exist in the shared cache, which this transaction cannot see.
+        $this->record($group, (string) $key, true);
         if (!isset($this->cache[$scope]) || !array_key_exists((string) $key, $this->cache[$scope])) {
             return false;
         }
@@ -148,6 +183,7 @@ final class QuarantineCache
 
     public function flush(): bool
     {
+        $this->flushedAll = true;
         $this->cache = [];
         return true;
     }
@@ -159,6 +195,7 @@ final class QuarantineCache
 
     public function flush_group($group): bool
     {
+        $this->flushedGroups[$this->group($group)] = true;
         unset($this->cache[$this->scope($this->group($group))]);
         return true;
     }

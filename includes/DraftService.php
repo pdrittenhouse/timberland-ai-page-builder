@@ -33,6 +33,15 @@ final class DraftService
         }
     }
 
+    private static function commit(HandoffRuntime $runtime): bool
+    {
+        $done = $runtime->release_write_lock(true, true) === HandoffRuntime::TX_COMMITTED;
+        if ($done) {
+            ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::COMMITTED);
+        }
+        return $done;
+    }
+
     private static function persist(DraftProposal $proposal, string $requestId): array
     {
         global $wpdb;
@@ -66,12 +75,11 @@ final class DraftService
             || false === $wpdb->query('START TRANSACTION')) {
             throw new \RuntimeException('Could not start draft transaction.');
         }
-        if ($quarantine) {
-            ObjectCacheQuarantine::enter();
-        }
-        ReceiptStore::durable(true);
         GuardedSave::enter_outer_transaction();
         try {
+            if ($quarantine) {
+                ObjectCacheQuarantine::enter();
+            }
             if (false === $wpdb->query('SAVEPOINT taipb_draft')) {
                 throw new \RuntimeException('Draft savepoints unavailable.');
             }
@@ -92,7 +100,7 @@ final class DraftService
                 if (!current_user_can('edit_post', $id)) {
                     throw new \RuntimeException('The original result is no longer accessible.');
                 }
-                if ($runtime->release_write_lock(true, true) !== HandoffRuntime::TX_COMMITTED) {
+                if (!self::commit($runtime)) {
                     throw new \RuntimeException('Could not verify retry.');
                 }
                 return ['post_id' => $id, 'receipt' => $row['receipt'], 'replayed' => true];
@@ -136,12 +144,15 @@ final class DraftService
             }
             if ($connection !== $wpdb->dbh || false === $wpdb->query('RELEASE SAVEPOINT taipb_write')
                 || 1 !== $wpdb->update($table, ['post_id' => $id, 'receipt' => $receipt], ['request_key' => $key])
-                || $runtime->release_write_lock(true, true) !== HandoffRuntime::TX_COMMITTED) {
+                || !self::commit($runtime)) {
                 throw new \RuntimeException('Draft commit uncertain. Reconcile with the same request key.');
             }
             return ['post_id' => $id, 'receipt' => $receipt, 'replayed' => false];
         } catch (\Throwable $error) {
             $rolledBack = $runtime->release_write_lock(false, true);
+            if ($rolledBack === HandoffRuntime::TX_ROLLED_BACK) {
+                ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
+            }
             GuardedSave::outer_transaction_failed();
             GenerationReceipt::reset();
             if ($id) {
@@ -154,7 +165,6 @@ final class DraftService
             throw $error;
         } finally {
             GuardedSave::leave_outer_transaction();
-            ReceiptStore::durable(false);
             if ($quarantine) {
                 ObjectCacheQuarantine::leave($id ?: null);
             }

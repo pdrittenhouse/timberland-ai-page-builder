@@ -32,6 +32,13 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_set')->alias(fn($k, $v, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->set($k, $v, $g, $e));
         Functions\when('wp_cache_get')->alias(fn($k, $g = '', $f = false, &$found = null) => $GLOBALS['wp_object_cache']->get($k, $g, $f, $found));
         Functions\when('wp_cache_delete')->alias(fn($k, $g = '') => $GLOBALS['wp_object_cache']->delete($k, $g));
+        Functions\when('wp_cache_add')->alias(fn($k, $v, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->add($k, $v, $g, $e));
+        Functions\when('wp_cache_replace')->alias(fn($k, $v, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->replace($k, $v, $g, $e));
+        Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => $GLOBALS['wp_object_cache']->incr($k, $o, $g));
+        Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => $GLOBALS['wp_object_cache']->set_multiple($d, $g, $e));
+        Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => $GLOBALS['wp_object_cache']->get_multiple($k, $g, $f));
+        Functions\when('wp_cache_supports')->justReturn(true);
+        Functions\when('wp_cache_flush_group')->alias(fn($g) => $GLOBALS['wp_object_cache']->flush_group($g));
     }
 
     private function sharedCache(): object
@@ -76,32 +83,83 @@ final class ObjectCacheQuarantineTest extends TestCase
         $real->set('k', 'committed', 'posts');
         $GLOBALS['wp_object_cache'] = $real;
         $this->routeThroughGlobal();
-        Functions\expect('clean_post_cache')->once()->with(42);
+        Functions\when('clean_post_cache')->justReturn(null);
 
         ObjectCacheQuarantine::enter();
         self::assertNotSame($real, $GLOBALS['wp_object_cache']);
         self::assertFalse(wp_cache_get('k', 'posts'), 'reads inside do not see the shared cache, so they come from the database');
         wp_cache_set('k', 'uncommitted', 'posts');
         self::assertSame('uncommitted', wp_cache_get('k', 'posts'));
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
         ObjectCacheQuarantine::leave(42);
 
         self::assertSame($real, $GLOBALS['wp_object_cache']);
         self::assertSame('committed', $real->data['posts|k'], 'the shared cache is untouched');
     }
 
-    public function test_changed_options_and_post_meta_are_invalidated_after_leaving(): void
+    public function test_every_touched_key_is_dropped_from_the_shared_cache_after_a_commit(): void
+    {
+        $real = $this->sharedCache();
+        $GLOBALS['wp_object_cache'] = $real;
+        $this->routeThroughGlobal();
+        Functions\when('clean_post_cache')->justReturn(null);
+        ObjectCacheQuarantine::enter();
+        wp_cache_set('77', 'meta', 'post_meta');
+        wp_cache_set('1', 'um', 'user_meta');
+        wp_cache_set('alloptions', [], 'options');
+        wp_cache_set('hook_tr', 'kept', 'transient', 600);
+        wp_cache_delete('consumed', 'transient');
+        $deleted = [];
+        $set = [];
+        Functions\when('wp_cache_delete')->alias(function ($k, $g = '') use (&$deleted) { $deleted[] = $g . '|' . $k; return true; });
+        Functions\when('wp_cache_set')->alias(function ($k, $v, $g = '', $e = 0) use (&$set) { $set[$g . '|' . $k] = [$v, $e]; return true; });
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::COMMITTED);
+        ObjectCacheQuarantine::leave(5);
+        foreach (['post_meta|77', 'user_meta|1', 'options|alloptions', 'transient|hook_tr', 'transient|consumed', 'counts|posts-page'] as $expected) {
+            self::assertContains($expected, $deleted);
+        }
+        self::assertSame(['transient|hook_tr' => ['kept', 600]], $set, 'a committed hook transient is replayed; the consumed one stays deleted');
+    }
+
+    public function test_a_certain_rollback_needs_no_invalidation_and_an_uncertain_one_does_not_replay(): void
     {
         $GLOBALS['wp_object_cache'] = $this->sharedCache();
         $this->routeThroughGlobal();
+        $calls = [];
+        Functions\when('clean_post_cache')->alias(function () use (&$calls) { $calls[] = 'clean'; });
         ObjectCacheQuarantine::enter();
-        ObjectCacheQuarantine::noteOption('some_option');
-        ObjectCacheQuarantine::notePostMeta(1, 77);
+        wp_cache_set('k', 'v', 'transient', 60);
+        Functions\when('wp_cache_delete')->alias(function ($k, $g = '') use (&$calls) { $calls[] = "del $g|$k"; return true; });
+        Functions\when('wp_cache_set')->alias(function () use (&$calls) { $calls[] = 'set'; return true; });
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
+        ObjectCacheQuarantine::leave(5);
+        self::assertSame([], $calls, 'the shared cache was never written, so nothing is touched');
+
+        ObjectCacheQuarantine::enter();
+        $GLOBALS['wp_object_cache']->set('k', 'v', 'transient', 60);
+        ObjectCacheQuarantine::leave(5); // outcome unknown, e.g. COMMIT failed or the process died
+        self::assertContains('del transient|k', $calls);
+        self::assertNotContains('set', $calls, 'an uncertain outcome never replays writes');
+    }
+
+    public function test_leave_is_safe_twice_and_one_failing_step_does_not_stop_the_rest(): void
+    {
+        $real = $this->sharedCache();
+        $GLOBALS['wp_object_cache'] = $real;
+        $this->routeThroughGlobal();
+        Functions\when('clean_post_cache')->alias(function () { throw new \RuntimeException('hook failed'); });
+        ObjectCacheQuarantine::enter();
+        wp_cache_set('a', 1, 'posts');
         $deleted = [];
         Functions\when('wp_cache_delete')->alias(function ($k, $g = '') use (&$deleted) { $deleted[] = $g . '|' . $k; return true; });
-        ObjectCacheQuarantine::leave();
-        foreach (['options|some_option', 'options|notoptions', 'options|alloptions', 'post_meta|77', 'counts|posts-page'] as $expected) {
-            self::assertContains($expected, $deleted);
-        }
+        ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::COMMITTED);
+        $log = ini_set('error_log', sys_get_temp_dir() . '/taipb-test-error.log');
+        ObjectCacheQuarantine::leave(9);
+        ObjectCacheQuarantine::leave(9);
+        ini_set('error_log', (string) $log);
+        self::assertSame($real, $GLOBALS['wp_object_cache']);
+        self::assertContains('posts|a', $deleted, 'later steps ran after the failing hook');
+        self::assertFalse(ObjectCacheQuarantine::active());
     }
 
     public function test_probe_accepts_a_cache_that_routes_through_the_global(): void
@@ -119,6 +177,35 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_cache_set')->alias(fn($k, $v, $g = '', $e = 0) => $own->set($k, $v, $g, $e));
         Functions\when('wp_cache_get')->alias(fn($k, $g = '', $f = false, &$found = null) => $own->get($k, $g, $f, $found));
         Functions\when('wp_cache_delete')->alias(fn($k, $g = '') => $own->delete($k, $g));
+        Functions\when('wp_cache_add')->alias(fn($k, $v, $g = '', $e = 0) => $own->set($k, $v, $g, $e));
+        Functions\when('wp_cache_replace')->alias(fn($k, $v, $g = '', $e = 0) => $own->set($k, $v, $g, $e));
+        Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => 2);
+        Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => []);
+        Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => []);
+        Functions\when('wp_cache_supports')->justReturn(false);
         self::assertFalse(ObjectCacheQuarantine::probe(), 'a cache whose functions bypass the global cannot be isolated');
+    }
+
+    public function test_probe_refuses_a_global_ignoring_cache_even_when_it_supports_flush_group(): void
+    {
+        // Regression: flushing the sentinel group inside the swap once erased the evidence of a leak and let this cache pass.
+        $GLOBALS['wp_object_cache'] = $this->sharedCache();
+        $own = $this->sharedCache();
+        Functions\when('wp_cache_set')->alias(fn($k, $v, $g = '', $e = 0) => $own->set($k, $v, $g, $e));
+        Functions\when('wp_cache_get')->alias(fn($k, $g = '', $f = false, &$found = null) => $own->get($k, $g, $f, $found));
+        Functions\when('wp_cache_delete')->alias(fn($k, $g = '') => $own->delete($k, $g));
+        Functions\when('wp_cache_add')->alias(fn($k, $v, $g = '', $e = 0) => $own->set($k, $v, $g, $e));
+        Functions\when('wp_cache_replace')->alias(fn($k, $v, $g = '', $e = 0) => $own->set($k, $v, $g, $e));
+        Functions\when('wp_cache_incr')->alias(fn($k, $o = 1, $g = '') => 2);
+        Functions\when('wp_cache_set_multiple')->alias(fn($d, $g = '', $e = 0) => []);
+        Functions\when('wp_cache_get_multiple')->alias(fn($k, $g = '', $f = false) => []);
+        Functions\when('wp_cache_supports')->justReturn(true);
+        Functions\when('wp_cache_flush_group')->alias(function ($g) use ($own) {
+            foreach (array_keys($own->data) as $k) {
+                unset($own->data[$k]);
+            }
+            return true;
+        });
+        self::assertFalse(ObjectCacheQuarantine::probe());
     }
 }
