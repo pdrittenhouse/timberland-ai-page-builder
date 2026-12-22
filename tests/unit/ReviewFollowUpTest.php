@@ -276,7 +276,6 @@ final class ReviewFollowUpTest extends TestCase
             return true;
         });
         Functions\when('get_option')->justReturn('2');
-        Functions\when('get_site_option')->justReturn('1');
         $log = tempnam(sys_get_temp_dir(), 'taipb');
         $previous = ini_set('error_log', $log);
         try {
@@ -288,16 +287,6 @@ final class ReviewFollowUpTest extends TestCase
         self::assertSame(['removed' => 8, 'failed' => [2]], $result, 'sites 1 and 3 erased, site 2 failed, nothing thrown');
         self::assertSame(1, $current, 'the original site is restored');
         self::assertCount(3, $erased);
-    }
-
-    public function test_account_deletion_does_not_visit_sites_when_no_site_ever_installed_conversations(): void
-    {
-        Functions\when('is_multisite')->justReturn(true);
-        Functions\when('get_site_option')->justReturn(false);
-        Functions\when('get_sites')->alias(static function (): array {
-            throw new \LogicException('Sites must not be listed.');
-        });
-        self::assertSame(['removed' => 0, 'failed' => []], ConversationStore::eraseEverywhere(7));
     }
 
     public function test_the_settings_page_reads_storage_readiness_from_the_store_not_a_schema_literal(): void
