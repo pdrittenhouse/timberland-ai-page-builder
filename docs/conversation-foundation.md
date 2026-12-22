@@ -8,7 +8,7 @@ The plugin requires PHP 8.1+. Conversation discovery requires WordPress 6.5+, AC
 
 At late init, opt-in reconciles schema version 1 through dbDelta, including already active installs. Each site's prefix owns its tables. A newer schema must never be downgraded. Disable the switch before reverting code. Keep a database backup before migration. Re-enable with the matching schema and recheck retention, the scheduler and existing conversations. A failed or incomplete migration must not be treated as ready.
 
-Draft writes require a dedicated mysqli transaction, InnoDB and local object caching. Persistent external caches, nested transactions, database routers, and hooks that commit implicitly are unsupported. Database rollback cannot undo third-party mail, indexing or remote side effects. Evaluate extensions before enabling on any host.
+Draft writes require a dedicated mysqli transaction, InnoDB and local object caching. Persistent external caches (analysis and proposed path: [object-cache-compatibility.md](object-cache-compatibility.md)), nested transactions, database routers, and hooks that commit implicitly are unsupported. Database rollback cannot undo third-party mail, indexing or remote side effects. Evaluate extensions before enabling on any host.
 
 ## Existing paths and authority
 
