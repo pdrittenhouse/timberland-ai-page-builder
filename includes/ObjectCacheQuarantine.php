@@ -107,11 +107,6 @@ final class ObjectCacheQuarantine
                 $leaked = $leaked || false !== wp_cache_get($key, $group, true);
             }
             $flushEscaped = ($canFlushGroup && 'real' !== wp_cache_get($survivor, $flushGroup, true)) || 'real' !== wp_cache_get($deleteSurvivor, $group, true);
-            foreach ($keys as $key) {
-                wp_cache_delete($key, $group);
-            }
-            wp_cache_delete($survivor, $flushGroup);
-            wp_cache_delete($deleteSurvivor, $group);
             return $inside && !$leaked && !$flushEscaped;
         } catch (\Throwable $e) {
             if (self::$original !== null) {
@@ -119,6 +114,17 @@ final class ObjectCacheQuarantine
                 self::leave();
             }
             return false;
+        } finally {
+            // Whatever happened, leave no probe entry in the installed cache (each delete isolated: the cache may be the thing that is broken).
+            if (self::$original === null) {
+                foreach ([[$survivor, $flushGroup], [$deleteSurvivor, $group]] + array_map(static fn($k) => [$k, $group], array_values($keys)) as [$cleanKey, $cleanGroup]) {
+                    try {
+                        wp_cache_delete($cleanKey, $cleanGroup);
+                    } catch (\Throwable $ignored) {
+                        // best effort; the entries expire after 60 seconds
+                    }
+                }
+            }
         }
     }
 

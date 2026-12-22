@@ -55,6 +55,7 @@ final class ObjectCacheQuarantineTest extends TestCase
             public function set($k, $v, $g = '', $e = 0): bool { $this->data[$g . '|' . $k] = $v; return true; }
             public function get($k, $g = '', $f = false, &$found = null) { $found = isset($this->data[$g . '|' . $k]); return $this->data[$g . '|' . $k] ?? false; }
             public function delete($k, $g = ''): bool { unset($this->data[$g . '|' . $k]); return true; }
+            public function __call($n, $a) { return false; }
         };
     }
 
@@ -183,22 +184,30 @@ final class ObjectCacheQuarantineTest extends TestCase
     }
 
     /** @dataProvider unsupportedRouting */
-    public function test_probe_refuses_a_drop_in_whose_write_path_uses_a_method_the_quarantine_lacks(string $function, callable $route): void
+    public function test_probe_refuses_a_drop_in_whose_write_path_uses_a_method_the_quarantine_lacks(string $function, callable $route, string $name = ''): void
     {
         // Regression (review 7): __call used to swallow such a call, so a delete or flush that never reached the private cache passed the probe.
         $GLOBALS['wp_object_cache'] = $this->sharedCache();
         $this->routeThroughGlobal();
         Functions\when($function)->alias($route);
         self::assertFalse(ObjectCacheQuarantine::probe());
+        if ('delete' !== $name) { // when delete itself is broken the probe cannot clean up either
+            self::assertSame([], $GLOBALS['wp_object_cache']->data, 'a refused probe leaves no entry in the installed cache');
+        }
     }
 
     public static function unsupportedRouting(): array
     {
         return [
-            'delete' => ['wp_cache_delete', fn($k, $g = '') => $GLOBALS['wp_object_cache']->remove($k, $g)],
+            'delete' => ['wp_cache_delete', fn($k, $g = '') => $GLOBALS['wp_object_cache']->remove($k, $g), 'delete'],
             'delete_multiple' => ['wp_cache_delete_multiple', fn($k, $g = '') => $GLOBALS['wp_object_cache']->remove_many($k, $g)],
             'decr' => ['wp_cache_decr', fn($k, $o = 1, $g = '') => $GLOBALS['wp_object_cache']->decrease($k, $o, $g)],
             'flush_group' => ['wp_cache_flush_group', fn($g) => $GLOBALS['wp_object_cache']->flush_a_group($g)],
+            // Behaviour is correct, but an unknown method is also called: only the unsupported-call rule can refuse these.
+            'audited delete' => ['wp_cache_delete', fn($k, $g = '') => [$GLOBALS['wp_object_cache']->audit($k), $GLOBALS['wp_object_cache']->delete($k, $g)][1]],
+            'audited delete_multiple' => ['wp_cache_delete_multiple', fn($k, $g = '') => [$GLOBALS['wp_object_cache']->audit($k), $GLOBALS['wp_object_cache']->delete_multiple($k, $g)][1]],
+            'audited decr' => ['wp_cache_decr', fn($k, $o = 1, $g = '') => [$GLOBALS['wp_object_cache']->audit($k), $GLOBALS['wp_object_cache']->decr($k, $o, $g)][1]],
+            'audited flush_group' => ['wp_cache_flush_group', fn($g) => [$GLOBALS['wp_object_cache']->audit($g), $GLOBALS['wp_object_cache']->flush_group($g)][1]],
         ];
     }
 
