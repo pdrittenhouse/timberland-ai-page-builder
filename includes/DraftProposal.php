@@ -75,7 +75,12 @@ final class DraftProposal
         // Canonical block serialization (what core's kses pass would produce): spacing, escapes and `wp:core/` prefixes stop being a reason to reject.
         $canonicalErrors = [];
         $markup = self::canonicalize($markup, $canonicalErrors);
-        $title = sanitize_post_field('post_title', $title, max(0, $target), 'db') ?: $title; // what WordPress will store for this user
+        // What WordPress will store for this user. The kses title filter expects slashed input and returns slashed output, as wp_insert_post() receives it.
+        $stored = wp_unslash(sanitize_post_field('post_title', wp_slash($title), max(0, $target), 'db'));
+        if (!is_string($stored) || trim($stored) === '') {
+            throw new \InvalidArgumentException('Invalid title or reference count.');
+        }
+        $title = $stored;
         $names = StructureContract::markup_blocks($markup);
         $validation = self::validate($markup);
         foreach ($canonicalErrors as $error) {
@@ -91,7 +96,7 @@ final class DraftProposal
         if ($safe !== $markup && self::normalizeVoidTags($safe) !== self::normalizeVoidTags($markup)) {
             $validation['errors'][] = 'Markup requires unsafe HTML filtering.';
         }
-        if (str_contains($markup, '[') && (preg_match('/' . get_shortcode_regex() . '/', $markup) !== 0 || self::looksLikeShortcode($markup))) {
+        if (str_contains($markup, '[') && (preg_match('/' . get_shortcode_regex() . '/', $markup) !== 0 || self::hasShortcodeText($markup, parse_blocks($markup)))) {
             $validation['errors'][] = 'Executable shortcodes are unsupported.';
         }
         $patterns = [];
@@ -107,12 +112,33 @@ final class DraftProposal
 
     /**
      * Shortcodes that are not registered now (front-end only, or from a plugin activated later) still run when the page renders, so any text that
-     * has the shape [name] or [name attr="x"] is refused. `[[name]]` is WordPress's own literal form and is allowed.
+     * has the shape [name] or [name attr="x"] is refused, in the content and in block attribute strings. Only WordPress's literal form
+     * `[[name]]` (doubled on both sides) is allowed. A failing regex refuses.
      */
-    private static function looksLikeShortcode(string $markup): bool
+    private static function looksLikeShortcode(string $text): bool
     {
-        $text = preg_replace('/<!--.*?-->/s', '', $markup) ?? $markup;
-        return 1 === preg_match('/(?<!\[)\[\/?[A-Za-z][\w-]*(?:\s[^\[\]]*)?\](?!\])/', $text);
+        $literal = '/\[\[[A-Za-z_][\w.-]*(?:\s[^\[\]]*)?\/?\]\]/';
+        $text = preg_replace($literal, '', $text);
+        return null === $text || 0 !== preg_match('/\[\/?[A-Za-z_][\w.-]*(?:\s[^\[\]]*)?\/?\]/', $text);
+    }
+
+    private static function hasShortcodeText(string $markup, array $blocks): bool
+    {
+        $text = preg_replace('/<!--.*?-->/s', '', $markup);
+        if (null === $text || self::looksLikeShortcode($text)) {
+            return true;
+        }
+        $found = false;
+        $walk = static function (array $blocks) use (&$walk, &$found): void {
+            foreach ($blocks as $block) {
+                array_walk_recursive($block['attrs'], static function ($value) use (&$found): void {
+                    $found = $found || (is_string($value) && str_contains($value, '[') && self::looksLikeShortcode($value));
+                });
+                $walk($block['innerBlocks']);
+            }
+        };
+        $walk($blocks);
+        return $found;
     }
 
     /**
@@ -123,15 +149,20 @@ final class DraftProposal
     private static function canonicalize(string $markup, array &$errors): string
     {
         $errors = [];
-        if (!str_contains($markup, '<!-- wp:')) {
+        if (1 !== preg_match('/<!--\s+wp:/', $markup)) {
             return $markup;
         }
-        if (preg_match_all('/<!--\s+wp:[a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?\s+(\{(?:(?!-->).)*\})\s+\/?-->/s', $markup, $found)) {
-            foreach ($found[1] as $json) {
-                if (!is_array(json_decode($json, true))) {
-                    $errors[] = 'Block attributes are not valid JSON.';
-                    return $markup;
-                }
+        // The tokenizer's own pattern for a block comment's attributes: whatever core would take as attributes must decode, or core drops them silently.
+        $tokenizer = '/<!--\s+(?:\/)?wp:(?:[a-z][a-z0-9_-]*\/)?[a-z][a-z0-9_-]*\s+(?P<attrs>{(?:(?:[^}]+)|(?:}+(?=})))*+})?\s+(?:\/)?-->/s';
+        $matched = preg_match_all($tokenizer, $markup, $found);
+        if (false === $matched) {
+            $errors[] = 'Block attributes could not be checked.';
+            return $markup;
+        }
+        foreach ($found['attrs'] as $json) {
+            if ('' !== $json && !is_array(json_decode($json, true))) {
+                $errors[] = 'Block attributes are not valid JSON.';
+                return $markup;
             }
         }
         $canonical = serialize_blocks(parse_blocks($markup));

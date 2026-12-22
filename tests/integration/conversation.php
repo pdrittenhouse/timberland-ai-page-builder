@@ -112,6 +112,11 @@ expectPhase(!Proposal::inspect($context, 'Broken', '<!-- wp:paragraph {"align":c
 foreach (['[not_registered_anywhere foo="1"]', '[sic]', '[/closing]'] as $runtime) {
     expectPhase(!Proposal::inspect($context, 'Runtime shortcode', str_replace('Hello', $runtime, $markup))->inspection['validation']['valid'], 'shortcode-shaped text refused: ' . $runtime);
 }
+expectPhase(!Proposal::inspect($context, 'Attribute', '<!-- wp:paragraph {"content":"[later_plugin x=1]"} --><p>Hello</p><!-- /wp:paragraph -->')->inspection['validation']['valid'], 'shortcode text inside a block attribute is refused');
+foreach (['[foo]]', '[[foo]', '[foo/]'] as $lopsided) {
+    expectPhase(!Proposal::inspect($context, 'Lopsided', str_replace('Hello', $lopsided, $markup))->inspection['validation']['valid'], 'one-sided or self-closing shortcode refused: ' . $lopsided);
+}
+expectPhase(!Proposal::inspect($context, 'Opener', "<!--\nwp:paragraph {\"align\":center} --><p>Hello</p><!-- /wp:paragraph -->")->inspection['validation']['valid'], 'invalid attribute JSON is refused behind a newline opener');
 expectPhase(Proposal::inspect($context, 'Literal', str_replace('Hello', '[[not_a_shortcode]]', $markup))->inspection['validation']['valid'], 'WordPress literal form [[name]] allowed');
 $withoutUnfiltered = static fn(array $caps, string $cap): array => $cap === 'unfiltered_html' ? ['do_not_allow'] : $caps;
 add_filter('map_meta_cap', $withoutUnfiltered, 10, 2);
@@ -122,6 +127,11 @@ $amp = Proposal::inspect($ampContext, 'Tom & Jerry', $markup);
 expectPhase($amp->title === 'Tom &amp; Jerry', 'title is previewed as WordPress will store it for this role');
 $ampPost = applyPhase($amp, wp_generate_uuid4())['post_id'];
 expectPhase(get_post_field('post_title', $ampPost, 'raw') === 'Tom &amp; Jerry', 'a title with & applies for a user without unfiltered_html');
+foreach (['Rose\'s "Garden"', 'Back\\slash'] as $awkward) {
+    $quoted = Proposal::inspect($ampContext, $awkward, $markup);
+    $quotedPost = applyPhase($quoted, wp_generate_uuid4())['post_id'];
+    expectPhase($quoted->title === $awkward && get_post_field('post_title', $quotedPost, 'raw') === $awkward, 'quotes and backslashes in a title are stored unchanged for a user without unfiltered_html: ' . $awkward);
+}
 remove_filter('map_meta_cap', $withoutUnfiltered, 10);
 kses_init();
 expectPhase(current_user_can('unfiltered_html'), 'fixture user restored');

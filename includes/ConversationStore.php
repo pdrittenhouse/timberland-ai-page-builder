@@ -240,6 +240,25 @@ final class ConversationStore
         return ['removed' => $removed, 'failed' => $failed];
     }
 
+    /** One site only, never throwing (it runs inside core hooks). `$site` 0 means the current site. */
+    public static function eraseSite(int $owner, int $site = 0): int
+    {
+        $switch = $site > 0 && is_multisite() && $site !== get_current_blog_id();
+        try {
+            if ($switch) {
+                switch_to_blog($site);
+            }
+            return self::erase($owner);
+        } catch (\Throwable $e) {
+            error_log('AI Page Builder: could not erase conversation history on a site.');
+            return 0;
+        } finally {
+            if ($switch) {
+                restore_current_blog();
+            }
+        }
+    }
+
     /** Site-local deletion for account removal and approved WordPress erasure requests. */
     public static function erase(int $owner): int
     {

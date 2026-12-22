@@ -83,6 +83,9 @@ function taipb_cache_dump_raw(): array
         if ($backend === 'wpe') { // this drop-in stores through the Memcached extension, whose value encoding the Memcache extension cannot read
             $mc = new Memcached();
             $mc->addServer('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT);
+            if (!$mc->getVersion()) {
+                throw new RuntimeException('Cannot connect to Memcached with the Memcached extension.');
+            }
         } else {
             $mc = new Memcache();
             if (!$mc->connect('127.0.0.1', (int) TAIPB_TEST_MEMCACHED_PORT)) {
@@ -92,6 +95,9 @@ function taipb_cache_dump_raw(): array
         $out = [];
         foreach ($keys as $k) {
             $v = $mc->get($k);
+            if ($mc instanceof Memcached && Memcached::RES_SUCCESS !== $mc->getResultCode() && Memcached::RES_NOTFOUND !== $mc->getResultCode()) {
+                throw new RuntimeException('Memcached read failed for a listed key: ' . $mc->getResultMessage());
+            }
             $out[$k] = is_string($v) ? $v : serialize($v);
         }
         return $out;

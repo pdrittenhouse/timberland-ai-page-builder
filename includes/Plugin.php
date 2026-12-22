@@ -32,24 +32,18 @@ class Plugin
         add_action('init', [ConversationRuntime::class, 'boot'], 99);
         add_action(ConversationRuntime::CRON, [ConversationStore::class, 'prune']);
 
-        add_action('deleted_user', static function (int $id): void {
-            ConversationStore::eraseEverywhere($id); // network-wide on multisite; never throws inside the core hook
+        add_action('deleted_user', static function ($id): void {
+            $id = (int) $id;
+            // On a network wp_delete_user() fires this for one site while the account lives on; only a deleted account is erased everywhere.
+            if (is_multisite() && false !== get_userdata($id)) {
+                ConversationStore::eraseSite($id);
+                return;
+            }
+            ConversationStore::eraseEverywhere($id); // never throws inside the core hook
         });
         // Removing a user from one site of a network leaves their account but ends their history there.
-        add_action('remove_user_from_blog', static function (int $id, int $blog): void {
-            $switch = is_multisite() && $blog !== get_current_blog_id();
-            try {
-                if ($switch) {
-                    switch_to_blog($blog);
-                }
-                ConversationStore::erase($id);
-            } catch (\Throwable $e) {
-                error_log('AI Page Builder: could not erase conversation history for a removed site member.');
-            } finally {
-                if ($switch) {
-                    restore_current_blog();
-                }
-            }
+        add_action('remove_user_from_blog', static function ($id, $blog = 0): void {
+            ConversationStore::eraseSite((int) $id, (int) $blog);
         }, 10, 2);
         add_filter('wp_privacy_personal_data_exporters', [ConversationStore::class, 'exporters']);
         add_filter('wp_privacy_personal_data_erasers', [ConversationStore::class, 'erasers']);

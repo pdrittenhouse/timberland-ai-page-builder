@@ -108,6 +108,32 @@ final class ReviewFollowUpTest extends TestCase
         ];
     }
 
+    /** @dataProvider shortcodeText */
+    public function test_shortcode_shaped_text_is_refused_unless_it_is_the_literal_form(string $text, bool $refused): void
+    {
+        $check = new \ReflectionMethod(DraftProposal::class, 'looksLikeShortcode');
+        self::assertSame($refused, $check->invoke(null, $text));
+    }
+
+    public static function shortcodeText(): array
+    {
+        return [
+            'plain tag' => ['[gallery]', true],
+            'with attributes' => ['[gallery ids="1,2"]', true],
+            'closing tag' => ['[/caption]', true],
+            'self closing' => ['[foo/]', true],
+            'dotted and underscored names' => ['[_x] [foo.bar]', true],
+            'literal form' => ['[[gallery]]', false],
+            'literal form with attributes' => ['[[gallery ids="1"]]', false],
+            'one-sided right' => ['[foo]]', true],
+            'one-sided left' => ['[[foo]', true],
+            'literal beside a real one' => ['[[a]] [b]', true],
+            'numbers and punctuation' => ['[1] [2024] [ ] [?]', false],
+            'ordinary text' => ['Prices from $5 [see terms]', true],
+            'no brackets' => ['plain text', false],
+        ];
+    }
+
     public function test_cancellation_carries_the_calls_already_billed(): void
     {
         $e = new ConversationCancelledException('x', [['input_tokens' => 5]]);
