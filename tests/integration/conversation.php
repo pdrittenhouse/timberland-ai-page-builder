@@ -127,7 +127,7 @@ expectPhase(jsonRefused(Proposal::inspect($context, 'Bracket', '<!-- wp:paragrap
 expectPhase(!in_array('Block attributes are not valid JSON.', Proposal::inspect($context, 'Nested ok', '<!-- wp:group {"style":{"spacing":{"padding":"1rem"}},"layout":{"type":"flex"}} --><div class="wp-block-group"></div><!-- /wp:group -->')->inspection['validation']['errors'], true), 'valid nested JSON is not reported as invalid');
 expectPhase(jsonRefused(Proposal::inspect($context, 'Opener', "<!--\nwp:paragraph {\"align\":center} --><p>Hello</p><!-- /wp:paragraph -->")), 'invalid attribute JSON is refused behind a newline opener');
 expectPhase(shortcodeRefused(Proposal::inspect($context, 'Fake comment', '<!-- wp:paragraph --><p><a title="<!--">[later]</a><a title="-->">x</a></p><!-- /wp:paragraph -->')), 'a comment opener inside an attribute value cannot hide a shortcode');
-foreach (['[foo=bar]', '[foo/bar]', '[[x [b]]', '[[x[b]]'] as $odd) {
+foreach (['[foo=bar]', '[foo/bar]', '[[x [b]]', '[[x[b]]', '[later [[b]]'] as $odd) {
     expectPhase(shortcodeRefused(Proposal::inspect($context, 'Odd', str_replace('Hello', $odd, $markup))), 'shortcode with a non-space separator refused: ' . $odd);
 }
 expectPhase(Proposal::inspect($context, 'Literal', str_replace('Hello', '[[not_a_shortcode]]', $markup))->inspection['validation']['valid'], 'WordPress literal form [[name]] allowed');

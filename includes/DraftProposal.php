@@ -125,7 +125,8 @@ final class DraftProposal
     {
         // Tag names follow core's rule (anything but < > & / [ ] = whitespace and control characters); attributes may contain `[`, but a literal `[[...]]` may not, so it cannot swallow a real shortcode.
         $literal = '/\[\[[^<>&\/\[\]\x00-\x20=][^\[\]]*\]\]/';
-        $text = preg_replace($literal, '', $text);
+        // A literal's closing `]]` can supply the closing bracket of an enclosing shortcode (`[later [[b]]`), so it leaves one `]` behind.
+        $text = preg_replace($literal, ']', $text);
         return null === $text || 0 !== preg_match('/\[\/?[^<>&\/\[\]\x00-\x20=][^\]]*\]/', $text);
     }
 
