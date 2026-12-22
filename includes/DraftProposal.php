@@ -123,8 +123,8 @@ final class DraftProposal
      */
     private static function looksLikeShortcode(string $text): bool
     {
-        // Tag names follow core's rule (anything but < > & / [ ] = whitespace and control characters); attributes may contain `[`.
-        $literal = '/\[\[[^<>&\/\[\]\x00-\x20=][^\]]*\]\]/';
+        // Tag names follow core's rule (anything but < > & / [ ] = whitespace and control characters); attributes may contain `[`, but a literal `[[...]]` may not, so it cannot swallow a real shortcode.
+        $literal = '/\[\[[^<>&\/\[\]\x00-\x20=][^\[\]]*\]\]/';
         $text = preg_replace($literal, '', $text);
         return null === $text || 0 !== preg_match('/\[\/?[^<>&\/\[\]\x00-\x20=][^\]]*\]/', $text);
     }

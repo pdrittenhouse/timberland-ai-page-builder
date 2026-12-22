@@ -22,6 +22,9 @@ function expectPhase(bool $ok, string $label): void {
     }
     echo "OK $label\n";
 }
+function shortcodeRefused(Proposal $p): bool {
+    return in_array('Executable shortcodes are unsupported.', $p->inspection['validation']['errors'], true);
+}
 function jsonRefused(Proposal $p): bool {
     return in_array('Block attributes are not valid JSON.', $p->inspection['validation']['errors'], true);
 }
@@ -113,19 +116,19 @@ $canonPost = applyPhase($canon, $canonKey)['post_id'];
 expectPhase(get_post_field('post_content', $canonPost, 'raw') === $canon->markup, 'the reviewed canonical markup is what is stored');
 expectPhase(jsonRefused(Proposal::inspect($context, 'Broken', '<!-- wp:paragraph {"align":center} --><p>Hello</p><!-- /wp:paragraph -->')), 'attributes that are not valid JSON are refused, never dropped');
 foreach (['[not_registered_anywhere foo="1"]', '[sic]', '[/closing]'] as $runtime) {
-    expectPhase(!Proposal::inspect($context, 'Runtime shortcode', str_replace('Hello', $runtime, $markup))->inspection['validation']['valid'], 'shortcode-shaped text refused: ' . $runtime);
+    expectPhase(shortcodeRefused(Proposal::inspect($context, 'Runtime shortcode', str_replace('Hello', $runtime, $markup))), 'shortcode-shaped text refused: ' . $runtime);
 }
-expectPhase(!Proposal::inspect($context, 'Attribute', '<!-- wp:paragraph {"content":"[later_plugin x=1]"} --><p>Hello</p><!-- /wp:paragraph -->')->inspection['validation']['valid'], 'shortcode text inside a block attribute is refused');
+expectPhase(shortcodeRefused(Proposal::inspect($context, 'Attribute', '<!-- wp:paragraph {"content":"[later_plugin x=1]"} --><p>Hello</p><!-- /wp:paragraph -->')), 'shortcode text inside a block attribute is refused');
 foreach (['[foo]]', '[[foo]', '[foo/]'] as $lopsided) {
-    expectPhase(!Proposal::inspect($context, 'Lopsided', str_replace('Hello', $lopsided, $markup))->inspection['validation']['valid'], 'one-sided or self-closing shortcode refused: ' . $lopsided);
+    expectPhase(shortcodeRefused(Proposal::inspect($context, 'Lopsided', str_replace('Hello', $lopsided, $markup))), 'one-sided or self-closing shortcode refused: ' . $lopsided);
 }
 expectPhase(jsonRefused(Proposal::inspect($context, 'Nested', '<!-- wp:group {"style":{"a":1},"layout":{"type":"flex",}} --><div class="wp-block-group"></div><!-- /wp:group -->')), 'invalid JSON after a nested object is refused, not dropped');
 expectPhase(jsonRefused(Proposal::inspect($context, 'Bracket', '<!-- wp:paragraph {"a":[1} --><p>Hello</p><!-- /wp:paragraph -->')), 'invalid JSON containing a bracket is a validation error, not an exception');
 expectPhase(!in_array('Block attributes are not valid JSON.', Proposal::inspect($context, 'Nested ok', '<!-- wp:group {"style":{"spacing":{"padding":"1rem"}},"layout":{"type":"flex"}} --><div class="wp-block-group"></div><!-- /wp:group -->')->inspection['validation']['errors'], true), 'valid nested JSON is not reported as invalid');
 expectPhase(jsonRefused(Proposal::inspect($context, 'Opener', "<!--\nwp:paragraph {\"align\":center} --><p>Hello</p><!-- /wp:paragraph -->")), 'invalid attribute JSON is refused behind a newline opener');
-expectPhase(!Proposal::inspect($context, 'Fake comment', '<!-- wp:paragraph --><p><a title="<!--">[later]</a><a title="-->">x</a></p><!-- /wp:paragraph -->')->inspection['validation']['valid'], 'a comment opener inside an attribute value cannot hide a shortcode');
-foreach (['[foo=bar]', '[foo/bar]'] as $odd) {
-    expectPhase(!Proposal::inspect($context, 'Odd', str_replace('Hello', $odd, $markup))->inspection['validation']['valid'], 'shortcode with a non-space separator refused: ' . $odd);
+expectPhase(shortcodeRefused(Proposal::inspect($context, 'Fake comment', '<!-- wp:paragraph --><p><a title="<!--">[later]</a><a title="-->">x</a></p><!-- /wp:paragraph -->')), 'a comment opener inside an attribute value cannot hide a shortcode');
+foreach (['[foo=bar]', '[foo/bar]', '[[x [b]]', '[[x[b]]'] as $odd) {
+    expectPhase(shortcodeRefused(Proposal::inspect($context, 'Odd', str_replace('Hello', $odd, $markup))), 'shortcode with a non-space separator refused: ' . $odd);
 }
 expectPhase(Proposal::inspect($context, 'Literal', str_replace('Hello', '[[not_a_shortcode]]', $markup))->inspection['validation']['valid'], 'WordPress literal form [[name]] allowed');
 $withoutUnfiltered = static fn(array $caps, string $cap): array => $cap === 'unfiltered_html' ? ['do_not_allow'] : $caps;

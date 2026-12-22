@@ -137,6 +137,9 @@ final class ReviewFollowUpTest extends TestCase
             'tag after the name' => ['[foo<b>]', true],
             'control character after the name' => ["[foo\x01]", true],
             'literal form with a non-space separator' => ['[[foo=bar]]', false],
+            'literal form swallowing a real shortcode' => ['[[x [b]]', true],
+            'literal form with a bracket and no space' => ['[[x[b]]', true],
+            'literal form with a bracket in an attribute' => ['[[a x="[y"]]', true],
             'ordinary text' => ['Prices from $5 [see terms]', true],
             'no brackets' => ['plain text', false],
         ];
@@ -146,7 +149,6 @@ final class ReviewFollowUpTest extends TestCase
     {
         $scan = new \ReflectionMethod(DraftProposal::class, 'hasShortcodeText');
         $fake = '<!-- wp:paragraph --><p><a title="<!--">[later]</a><a title="-->">x</a></p><!-- /wp:paragraph -->';
-        Functions\when('parse_blocks')->justReturn([['blockName' => 'core/paragraph', 'attrs' => [], 'innerBlocks' => []]]);
         self::assertTrue($scan->invoke(null, $fake, [['blockName' => 'core/paragraph', 'attrs' => [], 'innerBlocks' => []]]));
         $real = '<!-- wp:paragraph {"align":"center"} --><p>plain</p><!-- /wp:paragraph -->';
         self::assertFalse($scan->invoke(null, $real, [['blockName' => 'core/paragraph', 'attrs' => ['align' => 'center'], 'innerBlocks' => []]]));
