@@ -9,6 +9,8 @@ final class ConversationStore
 {
     private const DB_VERSION = '2';
     private const VERSION_OPTION = 'taipb_conversation_schema';
+    /** Network option set once any site installs the schema, so account deletion can skip a network that never used conversations. */
+    private const NETWORK_OPTION = 'taipb_conversation_network';
     public const MAX_BYTES = 131072;
     private const PRUNE_BATCH = 1000;
 
@@ -63,6 +65,9 @@ final class ConversationStore
             && self::columns($draft, ['request_key', 'digest', 'post_id', 'receipt', 'created_at'])
             && self::columns($receipts, ['receipt_id', 'payload', 'expires_at'])) {
             update_option(self::VERSION_OPTION, self::DB_VERSION, false);
+            if (is_multisite()) {
+                update_site_option(self::NETWORK_OPTION, '1');
+            }
         }
     }
 
@@ -217,6 +222,9 @@ final class ConversationStore
      */
     public static function eraseEverywhere(int $owner): array
     {
+        if (is_multisite() && !get_site_option(self::NETWORK_OPTION)) {
+            return ['removed' => 0, 'failed' => []]; // no site ever installed conversation storage: nothing to visit
+        }
         $sites = is_multisite() ? get_sites(['fields' => 'ids', 'number' => 0]) : [get_current_blog_id()];
         $removed = 0;
         $failed = [];

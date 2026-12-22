@@ -105,6 +105,6 @@ Draft retry records are stored separately. They contain a request fingerprint, p
 
 ### Phase 1 switch
 
-Conversation services are **off by default**. The retention setting is available before enablement. Changing it does not enable chat. For a disposable test site, set `define('TAIPB_CONVERSATIONS', true);` before WordPress loads. Remove that line to disable new conversations and draft writes. Existing one-shot controls remain available. The editor panel, dashboard, MCP and publishing workflows belong to later phases.
+Conversation services are **off by default**. The retention setting is available before enablement. Changing it does not enable chat. For a disposable test site, set `define('TAIPB_CONVERSATIONS', true);` before WordPress loads. Remove that line to disable new conversations and draft writes. Existing one-shot controls remain available. Even with the switch off, a few things stay present: the conversation entries in Tools → Export/Erase Personal Data (they return nothing on a site that never enabled it), the retention field, the user-deletion cleanup hooks (on a network they visit each site), and, on a site that was enabled once, one-shot generation receipts still go to the `taipb_receipts` table. Nothing else is written and no object-cache swap happens. The editor panel, dashboard, MCP and publishing workflows belong to later phases.
 
 See [the foundation and verification guide](conversation-foundation.md) before enabling the switch.

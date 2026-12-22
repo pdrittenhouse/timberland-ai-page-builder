@@ -340,6 +340,11 @@ class OpenAIClient implements LLMClientInterface, ConversationClient
                     ],
                 ],
             ]);
+        } catch (\OpenAI\Exceptions\ErrorException $error) {
+            // Provider text is untrusted output (see generate()): keep the meaning, never a credential.
+            throw new \RuntimeException('OpenAI API error: ' . Redact::credentials($error->getMessage())); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- redacted message, never printed unescaped by this plugin.
+        } catch (\OpenAI\Exceptions\TransporterException $error) {
+            throw new \RuntimeException('OpenAI connection error: ' . Redact::credentials($error->getMessage())); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- redacted message, never printed unescaped by this plugin.
         } catch (\Throwable $error) {
             throw new \RuntimeException('OpenAI image request failed.');
         }

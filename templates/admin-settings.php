@@ -367,7 +367,7 @@ $stats = $manifest_store->get_stats();
                 <p>Conversation services are off. Saving a retention period does not enable them.</p>
             <?php elseif (TimberlandAIPageBuilder\ConversationRuntime::missing()) : ?>
                 <p>Conversation services require <?php echo esc_html(implode(', ', TimberlandAIPageBuilder\ConversationRuntime::missing())); ?>.</p>
-            <?php elseif (get_option('taipb_conversation_schema') !== '1') : ?>
+            <?php elseif (!TimberlandAIPageBuilder\ConversationStore::ready()) : ?>
                 <p>Conversation storage is unavailable. Check the database upgrade before continuing.</p>
             <?php endif; ?>
             <label for="taipb-months">Keep private conversations for</label>
