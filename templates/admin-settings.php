@@ -363,12 +363,34 @@ $stats = $manifest_store->get_stats();
             </table>
 
             <h2>Conversation history</h2>
-            <?php if (!defined('TAIPB_CONVERSATIONS') || TAIPB_CONVERSATIONS !== true) : ?>
+            <?php $taipb_conv_locked = TimberlandAIPageBuilder\ConversationRuntime::controlled_by_constant(); ?>
+            <?php if ($taipb_conv_locked) : ?>
+                <p>
+                    <strong>Page conversations are <?php echo TimberlandAIPageBuilder\ConversationRuntime::configured() ? 'on' : 'off'; ?></strong>
+                    because <code>TAIPB_CONVERSATIONS</code> is defined in <code>wp-config.php</code>. Remove that line to control this here.
+                </p>
+            <?php else : ?>
+                <input type="hidden" name="taipb_settings[conversations_enabled]" value="0" />
+                <label for="taipb-conversations">
+                    <input id="taipb-conversations" type="checkbox" name="taipb_settings[conversations_enabled]" value="1"
+                           aria-describedby="taipb-conversations-help"
+                           <?php checked(!empty($settings['conversations_enabled'])); ?> />
+                    Enable page conversations
+                </label>
+                <p class="description" id="taipb-conversations-help">
+                    Off by default. Turning it on creates this plugin's conversation tables on the next page load, lets the server keep private
+                    conversation history and apply reviewed draft changes. There is no chat screen yet: this only switches on the server-side
+                    foundation. Back up the database first. Turning it off stops new conversations and draft writes and keeps existing data.
+                </p>
+            <?php endif; ?>
+            <?php if (!TimberlandAIPageBuilder\ConversationRuntime::configured()) : ?>
                 <p>Conversation services are off. Saving a retention period does not enable them.</p>
             <?php elseif (TimberlandAIPageBuilder\ConversationRuntime::missing()) : ?>
                 <p>Conversation services require <?php echo esc_html(implode(', ', TimberlandAIPageBuilder\ConversationRuntime::missing())); ?>.</p>
             <?php elseif (!TimberlandAIPageBuilder\ConversationStore::ready()) : ?>
                 <p>Conversation storage is unavailable. Check the database upgrade before continuing.</p>
+            <?php else : ?>
+                <p>Conversation services are on and the storage is ready.</p>
             <?php endif; ?>
             <label for="taipb-months">Keep private conversations for</label>
             <input id="taipb-months" type="number" min="1" max="120" required

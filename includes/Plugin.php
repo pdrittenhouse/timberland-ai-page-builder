@@ -288,6 +288,10 @@ class Plugin
             $input['conversation_months'] ?? null,
             ConversationRuntime::months($stored['conversation_months'] ?? null)
         );
+        // Explicit "1" turns it on. A form always posts a value (hidden "0" plus the checkbox); a programmatic save that omits the key keeps the stored choice.
+        $sanitized['conversations_enabled'] = array_key_exists('conversations_enabled', $input)
+            ? '1' === (string) $input['conversations_enabled']
+            : (is_array($stored) && true === ($stored['conversations_enabled'] ?? false));
         $sanitized['api_key'] = self::store_api_key($input, $stored, 'api_key');
         $sanitized['openai_api_key'] = self::store_api_key($input, $stored, 'openai_api_key');
 
@@ -407,6 +411,7 @@ class Plugin
     {
         return [
             'conversation_months' => ConversationRuntime::MONTHS,
+            'conversations_enabled' => false,
             'api_key' => '',
             'openai_api_key' => '',
             'model' => 'claude-sonnet-4-5-20250929',

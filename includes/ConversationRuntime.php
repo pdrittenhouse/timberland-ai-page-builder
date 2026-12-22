@@ -6,7 +6,7 @@ namespace TimberlandAIPageBuilder;
 
 defined('ABSPATH') || exit;
 
-/** Server-side foundation only. No public endpoint or model may enable it. */
+/** Server-side foundation only. No public endpoint or model may enable it; only an administrator (manage_options) can, from the settings page, or the host through wp-config.php. */
 final class ConversationRuntime
 {
     public const CRON = 'taipb_expire_conversations';
@@ -51,10 +51,25 @@ final class ConversationRuntime
         return $missing;
     }
 
+    /** The wp-config constant, when defined, decides alone (true enables, anything else disables) so a host can lock the feature either way. */
+    public static function controlled_by_constant(): bool
+    {
+        return defined('TAIPB_CONVERSATIONS');
+    }
+
+    /** Switched on by the operator, by the constant or, when there is no constant, by the setting on the plugin's settings page. */
+    public static function configured(): bool
+    {
+        if (self::controlled_by_constant()) {
+            return true === constant('TAIPB_CONVERSATIONS');
+        }
+        $settings = get_option('taipb_settings', []);
+        return is_array($settings) && true === ($settings['conversations_enabled'] ?? false);
+    }
+
     public static function enabled(): bool
     {
-        return defined('TAIPB_CONVERSATIONS') && true === constant('TAIPB_CONVERSATIONS')
-            && did_action('init') && !self::missing();
+        return self::configured() && did_action('init') && !self::missing();
     }
 
     public static function boot(): void

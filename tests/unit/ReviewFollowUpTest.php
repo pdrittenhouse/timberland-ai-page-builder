@@ -295,4 +295,73 @@ final class ReviewFollowUpTest extends TestCase
         self::assertStringContainsString('ConversationStore::ready()', $template);
         self::assertStringNotContainsString("taipb_conversation_schema') !==", $template, 'a literal schema version here drifts from ConversationStore::DB_VERSION');
     }
+
+    /** @dataProvider storedSettings */
+    public function test_the_setting_enables_conversations_when_no_constant_is_defined($stored, bool $expected): void
+    {
+        self::assertFalse(defined('TAIPB_CONVERSATIONS'), 'this test needs a process without the constant');
+        Functions\when('get_option')->justReturn($stored);
+        self::assertSame($expected, ConversationRuntime::configured());
+        self::assertFalse(ConversationRuntime::controlled_by_constant());
+    }
+
+    public static function storedSettings(): array
+    {
+        return [
+            'nothing stored' => [false, false],
+            'empty settings' => [[], false],
+            'explicit off' => [['conversations_enabled' => false], false],
+            'a truthy string is not enough' => [['conversations_enabled' => '1'], false],
+            'explicit on' => [['conversations_enabled' => true], true],
+        ];
+    }
+
+    /** @runInSeparateProcess @preserveGlobalState disabled */
+    public function test_a_constant_decides_alone_even_when_the_setting_says_otherwise(): void
+    {
+        define('TAIPB_CONVERSATIONS', false);
+        Functions\when('get_option')->justReturn(['conversations_enabled' => true]);
+        self::assertFalse(ConversationRuntime::configured(), 'a false constant locks the feature off');
+        self::assertTrue(ConversationRuntime::controlled_by_constant());
+    }
+
+    /** @runInSeparateProcess @preserveGlobalState disabled */
+    public function test_a_true_constant_enables_without_the_setting(): void
+    {
+        define('TAIPB_CONVERSATIONS', true);
+        Functions\when('get_option')->justReturn([]);
+        self::assertTrue(ConversationRuntime::configured());
+    }
+
+    /** @dataProvider submittedSwitch */
+    public function test_saving_the_settings_form_sets_the_switch_explicitly(array $input, $stored, bool $expected): void
+    {
+        Functions\when('get_option')->justReturn($stored);
+        foreach (['sanitize_text_field', 'wp_kses_post'] as $fn) {
+            Functions\when($fn)->returnArg();
+        }
+        Functions\when('absint')->alias(static fn($v) => abs((int) $v));
+        Functions\when('add_settings_error')->justReturn(null);
+        $result = \TimberlandAIPageBuilder\Plugin::sanitize_settings($input);
+        self::assertSame($expected, $result['conversations_enabled']);
+    }
+
+    public static function submittedSwitch(): array
+    {
+        return [
+            'checkbox ticked' => [['conversations_enabled' => '1'], [], true],
+            'unticked (hidden zero)' => [['conversations_enabled' => '0'], ['conversations_enabled' => true], false],
+            'anything but 1 is off' => [['conversations_enabled' => 'yes'], ['conversations_enabled' => true], false],
+            'a save that omits the key keeps it on' => [[], ['conversations_enabled' => true], true],
+            'a save that omits the key keeps it off' => [[], [], false],
+        ];
+    }
+
+    public function test_the_settings_page_offers_the_switch_and_a_hidden_off_value(): void
+    {
+        $template = (string) file_get_contents(dirname(__DIR__, 2) . '/templates/admin-settings.php');
+        self::assertStringContainsString('name="taipb_settings[conversations_enabled]" value="0"', $template);
+        self::assertStringContainsString('name="taipb_settings[conversations_enabled]" value="1"', $template);
+        self::assertStringContainsString('controlled_by_constant()', $template);
+    }
 }
