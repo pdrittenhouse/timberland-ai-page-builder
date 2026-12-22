@@ -80,6 +80,9 @@ final class DraftProposal
         if (!is_string($stored) || trim($stored) === '') {
             throw new \InvalidArgumentException('Invalid title or reference count.');
         }
+        if (strlen($stored) > 512) {
+            throw new \InvalidArgumentException('Invalid title or reference count.'); // filtering can lengthen a title (& becomes &amp;)
+        }
         $title = $stored;
         $names = StructureContract::markup_blocks($markup);
         $validation = self::validate($markup);
@@ -117,9 +120,10 @@ final class DraftProposal
      */
     private static function looksLikeShortcode(string $text): bool
     {
-        $literal = '/\[\[[A-Za-z_][\w.-]*(?:\s[^\[\]]*)?\/?\]\]/';
+        // Tag names follow core's rule (anything but < > & / [ ] = whitespace and control characters); attributes may contain `[`.
+        $literal = '/\[\[[^<>&\/\[\]\x00-\x20=]+(?:\s[^\]]*)?\/?\]\]/';
         $text = preg_replace($literal, '', $text);
-        return null === $text || 0 !== preg_match('/\[\/?[A-Za-z_][\w.-]*(?:\s[^\[\]]*)?\/?\]/', $text);
+        return null === $text || 0 !== preg_match('/\[\/?[^<>&\/\[\]\x00-\x20=]+(?:\s[^\]]*)?\/?\]/', $text);
     }
 
     private static function hasShortcodeText(string $markup, array $blocks): bool
@@ -131,7 +135,8 @@ final class DraftProposal
         $found = false;
         $walk = static function (array $blocks) use (&$walk, &$found): void {
             foreach ($blocks as $block) {
-                array_walk_recursive($block['attrs'], static function ($value) use (&$found): void {
+                $attrs = $block['attrs'] ?? [];
+                array_walk_recursive($attrs, static function ($value) use (&$found): void {
                     $found = $found || (is_string($value) && str_contains($value, '[') && self::looksLikeShortcode($value));
                 });
                 $walk($block['innerBlocks']);
@@ -152,15 +157,15 @@ final class DraftProposal
         if (1 !== preg_match('/<!--\s+wp:/', $markup)) {
             return $markup;
         }
-        // The tokenizer's own pattern for a block comment's attributes: whatever core would take as attributes must decode, or core drops them silently.
-        $tokenizer = '/<!--\s+(?:\/)?wp:(?:[a-z][a-z0-9_-]*\/)?[a-z][a-z0-9_-]*\s+(?P<attrs>{(?:(?:[^}]+)|(?:}+(?=})))*+})?\s+(?:\/)?-->/s';
+        // A verbatim copy of WP_Block_Parser::next_token()'s pattern (tests/Fixture/wordpress/class-wp-block-parser.php): whatever core takes as attributes must decode, or core drops them silently.
+        $tokenizer = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
         $matched = preg_match_all($tokenizer, $markup, $found);
         if (false === $matched) {
             $errors[] = 'Block attributes could not be checked.';
             return $markup;
         }
         foreach ($found['attrs'] as $json) {
-            if ('' !== $json && !is_array(json_decode($json, true))) {
+            if ('' !== trim($json) && !is_array(json_decode(trim($json), true))) {
                 $errors[] = 'Block attributes are not valid JSON.';
                 return $markup;
             }

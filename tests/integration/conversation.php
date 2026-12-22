@@ -116,6 +116,9 @@ expectPhase(!Proposal::inspect($context, 'Attribute', '<!-- wp:paragraph {"conte
 foreach (['[foo]]', '[[foo]', '[foo/]'] as $lopsided) {
     expectPhase(!Proposal::inspect($context, 'Lopsided', str_replace('Hello', $lopsided, $markup))->inspection['validation']['valid'], 'one-sided or self-closing shortcode refused: ' . $lopsided);
 }
+expectPhase(!Proposal::inspect($context, 'Nested', '<!-- wp:group {"style":{"a":1},"layout":{"type":"flex",}} --><div class="wp-block-group"></div><!-- /wp:group -->')->inspection['validation']['valid'], 'invalid JSON after a nested object is refused, not dropped');
+expectPhase(!Proposal::inspect($context, 'Bracket', '<!-- wp:paragraph {"a":[1} --><p>Hello</p><!-- /wp:paragraph -->')->inspection['validation']['valid'], 'invalid JSON containing a bracket is a validation error, not an exception');
+expectPhase(!in_array('Block attributes are not valid JSON.', Proposal::inspect($context, 'Nested ok', '<!-- wp:group {"style":{"spacing":{"padding":"1rem"}},"layout":{"type":"flex"}} --><div class="wp-block-group"></div><!-- /wp:group -->')->inspection['validation']['errors'], true), 'valid nested JSON is not reported as invalid');
 expectPhase(!Proposal::inspect($context, 'Opener', "<!--\nwp:paragraph {\"align\":center} --><p>Hello</p><!-- /wp:paragraph -->")->inspection['validation']['valid'], 'invalid attribute JSON is refused behind a newline opener');
 expectPhase(Proposal::inspect($context, 'Literal', str_replace('Hello', '[[not_a_shortcode]]', $markup))->inspection['validation']['valid'], 'WordPress literal form [[name]] allowed');
 $withoutUnfiltered = static fn(array $caps, string $cap): array => $cap === 'unfiltered_html' ? ['do_not_allow'] : $caps;
@@ -131,6 +134,12 @@ foreach (['Rose\'s "Garden"', 'Back\\slash'] as $awkward) {
     $quoted = Proposal::inspect($ampContext, $awkward, $markup);
     $quotedPost = applyPhase($quoted, wp_generate_uuid4())['post_id'];
     expectPhase($quoted->title === $awkward && get_post_field('post_title', $quotedPost, 'raw') === $awkward, 'quotes and backslashes in a title are stored unchanged for a user without unfiltered_html: ' . $awkward);
+}
+try {
+    Proposal::inspect($ampContext, str_repeat('a', 510) . '&', $markup);
+    expectPhase(false, 'a title that filtering would lengthen past the limit is refused up front');
+} catch (InvalidArgumentException $e) {
+    expectPhase(true, 'a title that filtering would lengthen past the limit is refused up front');
 }
 remove_filter('map_meta_cap', $withoutUnfiltered, 10);
 kses_init();

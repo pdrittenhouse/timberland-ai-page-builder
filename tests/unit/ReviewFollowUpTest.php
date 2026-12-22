@@ -128,7 +128,9 @@ final class ReviewFollowUpTest extends TestCase
             'one-sided right' => ['[foo]]', true],
             'one-sided left' => ['[[foo]', true],
             'literal beside a real one' => ['[[a]] [b]', true],
-            'numbers and punctuation' => ['[1] [2024] [ ] [?]', false],
+            'numeric and odd tag names core accepts' => ['[2024] [my:tag] [café] [$x]', true],
+            'attribute containing a bracket' => ['[later a="[x"]', true],
+            'a space is not a tag' => ['[ ] [  x]', false],
             'ordinary text' => ['Prices from $5 [see terms]', true],
             'no brackets' => ['plain text', false],
         ];
