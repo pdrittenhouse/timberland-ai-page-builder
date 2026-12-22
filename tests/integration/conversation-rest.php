@@ -210,6 +210,7 @@ $wpdb->insert(Taipb_Draft_Table(), ['request_key' => hash('sha256', get_current_
 $dr2 = call('POST', "/conversations/$d1u/apply", ['request_id' => $ridk, 'digest' => $d1d['proposal']['digest'], 'revision' => $rv]);
 ok($dr2->get_status() === 409 && $dr2->get_data()['code'] === 'taipb_request_reused' && !isset(Store::load($d1u)['payload']['applying']), 'row with another digest is reported as reused and released');
 function Taipb_Draft_Table(): string { return Store::draftTable(); }
+$wpdb->delete(Store::draftTable(), ['request_key' => hash('sha256', get_current_user_id() . ':' . $ridk)]);
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";
