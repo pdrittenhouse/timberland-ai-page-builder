@@ -1,51 +1,38 @@
 # Persistent object cache and conversation draft writes
 
-**Status:** investigated, not solved. `DraftService` keeps refusing writes when `wp_using_ext_object_cache()` is true. Investigation covered `DraftService`, `GenerationReceipt`, `GuardedSave`, `HandoffRuntime` and WordPress core's option and cache code at the pinned WordPress version. No external cache was installed, so every claim below comes from code reading, not from a Redis or Memcached run.
+**Status:** implemented and verified against a stand-in persistent cache. **Not yet verified against Redis, Memcached or any host's real drop-in** (see Verification and Hosting).
 
-## Why the guard exists (exact limitation)
+## The problem
 
-A draft write runs inside one database transaction (`DraftService::persist`, savepoints, `HandoffRuntime::release_write_lock`). Database rollback undoes rows. It cannot undo cache writes. With a default per-request cache that does not matter, because the cache is discarded at the end of the request. With a persistent cache it breaks four assumptions:
+A draft write runs in one database transaction. Rollback undoes rows but not cache writes. With a persistent object cache, WordPress writes posts, post meta, options and transients to the cache before `COMMIT`, so other requests could read uncommitted data and a rollback would leave it behind. Transients also live only in the cache when a persistent cache is active, so receipts were neither transactional nor safe from eviction.
 
-1. **Uncommitted data is published.** `wp_update_post`, `update_post_meta` and `set_transient` write the post, its meta and the transient to the cache as they go, before `COMMIT`. Other requests can read those entries, which bypasses the isolation the transaction provides.
-2. **Rollback leaves poison behind.** After `ROLLBACK`, the cache still holds the uncommitted post, meta, ACF values and receipt. `HandoffRuntime::reconcile_caches` calls `clean_post_cache()` and `wp_cache_flush()`. A flush is instance-wide, not atomic with the rollback, not reliable across nodes or replicas, and often restricted by hosts. It is not an acceptable per-draft repair. Anything read between the write and the cleanup stays wrong until evicted.
-3. **Receipts move out of the database.** `GenerationReceipt::offer` stores the receipt in a transient. WordPress core stores transients only in the cache when an external cache is active (`option.php`, `wp_using_ext_object_cache()` branches). Receipts then survive rollback, escape the transaction, and can be evicted early under memory pressure. Eviction is fail-closed (enrollment refuses), but it makes drafts fail unpredictably.
-4. **In-transaction rereads repopulate the cache.** `DraftService` calls `clean_post_cache()` then `get_post()` to verify the write. That reread writes the still uncommitted row back into a shared cache.
+## What was built
 
-Direct SQL reads (`stored_post_content`, the locks, the request-key table) are already cache-independent. The gaps are the WordPress API calls and the transient.
+1. **Cache quarantine** (`ObjectCacheQuarantine`, `QuarantineCache`). When `wp_using_ext_object_cache()` is true, `DraftService` swaps the global `$wp_object_cache` for a private in-memory cache for the whole transaction. Every `wp_cache_*` call by core, ACF and hooks then reads the database and writes nowhere shared. Afterwards the original cache is restored untouched, and what the transaction changed is invalidated in it: the written post (`clean_post_cache`, which also advances the `last_changed` salts), post meta and options touched by hooks (recorded through core's `*_post_meta` and `*_option` actions), `alloptions`, `notoptions` and the page-count entry.
+2. **Receipts in the database** (`ReceiptStore`, table `{prefix}taipb_receipts`, schema version 2). Inside a draft transaction new receipts are rows, so they commit or roll back with the page. They keep the 3600 s lifetime, one-time consumption and an expiry prune in the daily cron. Reads check the table first and fall back to the transient, so receipts from one-shot flows are unchanged. Upgrading from schema 1 creates the table on the next enabled request.
+3. **Runtime probe** (`ObjectCacheQuarantine::probe`). Before every persistent-cache write the probe proves the swap isolates `wp_cache_*` calls from the installed cache. If it does not, the write is refused with the earlier message and nothing is changed.
 
-`ProjectEditing` has the same guard for the same reasons and is out of scope here.
+Why not non-persistent groups, as first proposed: `wp_cache_add_non_persistent_groups()` is optional for drop-ins, must be registered before a group is first used, and cannot cover groups already warmed in the request. Swapping the global needs only the standard function-to-global routing that the probe verifies.
 
-## Options considered
+## Verification
 
-| Option | Verdict |
-| --- | --- |
-| Remove the guard and rely on `clean_post_cache` after rollback | Unsafe. Window for stale and dirty reads, and `wp_cache_flush` is not a safe repair. |
-| After-commit invalidation of exact keys | Not atomic with commit. A crash between commit and invalidation leaves stale entries. Weaker than the next option. |
-| **Quarantine cache groups during the transaction and store receipts in the database** | Recommended. See below. |
-| Replace the transaction with a saga (compensating steps, idempotent request-key log) | Correct on any cache, but rewrites `GuardedSave` ledger semantics. Larger and riskier. Keep as fallback. |
+Performed (disposable WordPress 7.2, PHP 8.3, MySQL 8.4, synthetic data) with `tests/fixtures/persistent-object-cache.php` installed as `object-cache.php`. It is a stand-in that follows the standard cache API and keeps its state in a file shared between PHP processes, so it behaves like an external cache server at the API level.
 
-## Recommended solution
+- The 51 existing integration checks pass with the stand-in active, and with no external cache, each with Extended absent, present with revisions off and present with revisions on.
+- `tests/integration/object-cache.php` (25 checks): a committed update is visible to a fresh process and the warm stale copy is gone; a failure injected after the write leaves the database and cache clean and the same request then retries; a rolled-back creation leaves no page and no cache entry; no receipt transient reaches the cache; while a second process holds an open transaction, its uncommitted content is absent from the shared cache and other readers see the committed content; the real cache object is always restored.
+- Negative control: with the quarantine disabled, the open-transaction check fails (the uncommitted content is in the shared cache).
+- A drop-in whose functions bypass the global (simulated) is refused before any write.
+- Unit tests for the cache, the swap and restore, the invalidation list and the probe. Schema 1 to 2 upgrade creates the table.
 
-1. Add a table (or reuse the request-key table) for receipts so `GenerationReceipt` no longer depends on transients. Preserves the 3600 s expiry and one-time semantics and makes receipts transactional.
-2. During a draft transaction, mark the affected groups non-persistent with `wp_cache_add_non_persistent_groups()` (`posts`, `post_meta`, `options`, `alloptions`, `notoptions`, `transient`, `terms`, `term_relationships`, `counts`, `post_format_relationships`, `users`, `user_meta`, plus the post `last_changed` entries) and flush those groups' in-request copies first. Groups are restored after the transaction. After commit, invalidate the affected post and its `last_changed` so other nodes refetch.
-3. Add a runtime capability probe that proves the active drop-in honors non-persistent groups: write a sentinel in a quarantined group, confirm a second PHP process cannot read it, and cache the verdict with the drop-in file hash. If the probe fails, keep refusing writes with today's message.
-4. Keep the current guard as the default. Enable the new path only when the probe passes, and document the supported drop-ins.
+Not performed: Redis (phpredis, Predis), Memcached, any managed-host drop-in, multi-node setups, eviction under memory pressure, multisite. Run `tests/integration/object-cache.php` with each real drop-in in a disposable fixture before relying on it.
 
-The core API `wp_cache_add_non_persistent_groups()` is a no-op in WordPress's own cache and is only honored if the drop-in implements it. That is why step 3 is mandatory, not optional.
+## Remaining limits
 
-## Required tests
+- A hook that writes other shared state inside the transaction (other posts' caches beyond post meta, user meta, terms, external services) is not tracked beyond `clean_post_cache` for the written post. Database rollback cannot undo third-party side effects, as before.
+- Drop-ins that do not route `wp_cache_*` through `$wp_object_cache` are refused by the probe.
+- DB routers, proxies that split reads and writes, and implicit-commit hooks stay unsupported.
+- `ProjectEditing` keeps its own persistent-cache refusal. It is a separate isolated-editing path and was not changed.
 
-- Unit tests: group quarantine enter and exit, restore on exception, probe verdict handling with fake drop-ins that do and do not honor the groups.
-- Two real PHP processes against Redis (Redis Object Cache with phpredis and with Predis) and Memcached: process A holds an open transaction after `wp_update_post`, process B reads the post, meta and receipt and must see only committed data.
-- Fault injection: fail at each point in `DraftService` (after receipt, after `wp_insert_post`, at commit). Afterwards inspect the cache directly for leftover keys, and assert none remains and the retried request converges on one draft.
-- Eviction: run Redis with a tiny `maxmemory` and `allkeys-lru`. Receipts must not depend on the cache.
-- Multi-node: two web nodes sharing one cache and one database.
-- Existing 51-check integration suite repeated with each drop-in, plus the "no probe, still refused" case.
+## Hosting
 
-## Hosting considerations
-
-Not verified against any host. Before supporting a host, confirm which drop-in it installs, whether `wp_cache_add_non_persistent_groups` and `wp_cache_flush_group` are honored, whether Redis or Memcached is shared between sites or environments, and whether database proxies (ProxySQL, HyperDB, read replicas) or implicit-commit hooks sit in front of the connection. Those remain unsupported, as `conversation-foundation.md` states.
-
-## Estimate
-
-Roughly 3 to 5 days of implementation (receipt table, quarantine, probe, docs) and 2 to 3 days for the Redis and Memcached test harness and the multi-node run. The saga alternative is about 2 weeks. Decision needed from the owner: whether production Timberland hosts require this for Phase 1, or whether it can wait until a target host is chosen.
+Which cache a managed host runs, and whether its `object-cache.php` routes through the global, was not verified. I could not find public documentation of WP Engine's drop-in. To qualify a host, copy the host's `wp-content/object-cache.php` into a disposable fixture (never a live site) and run both integration suites against it, or run the probe on a staging site. Treat a probe refusal as a support gap, not a bug.

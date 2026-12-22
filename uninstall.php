@@ -22,6 +22,6 @@ delete_option('taipb_conversation_schema');
 
 // Drop history table
 global $wpdb;
-foreach (['taipb_history', 'taipb_conversations', 'taipb_draft_keys'] as $suffix) {
+foreach (['taipb_history', 'taipb_conversations', 'taipb_draft_keys', 'taipb_receipts'] as $suffix) {
     $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', $wpdb->prefix . $suffix));
 }

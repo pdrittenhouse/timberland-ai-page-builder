@@ -16,7 +16,7 @@ final class DraftService
     public static function apply(DraftProposal $proposal, string $confirmation, string $requestId): array
     {
         global $wpdb;
-        if (!ConversationRuntime::enabled() || get_option('taipb_conversation_schema') !== '1'
+        if (!ConversationRuntime::enabled() || !ConversationStore::ready()
             || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate() || $proposal->site !== get_current_blog_id()
             || $proposal->user !== get_current_user_id() || !$proposal->inspection['validation']['valid']
             || !wp_is_uuid($requestId, 4) || !$proposal->confirmed($requestId, $confirmation)) {
@@ -46,7 +46,12 @@ final class DraftService
         $id = $proposal->target;
         // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- transactional reads and locks cannot use cached results.
         $connection = $wpdb->dbh;
-        if (!$connection instanceof \mysqli || wp_using_ext_object_cache()) {
+        if (!$connection instanceof \mysqli) {
+            throw new \RuntimeException('Requires a dedicated transaction and local object cache.');
+        }
+        // A persistent object cache is allowed only when swapping the global cache provably isolates this transaction from it.
+        $quarantine = ObjectCacheQuarantine::needed();
+        if ($quarantine && !ObjectCacheQuarantine::probe()) {
             throw new \RuntimeException('Requires a dedicated transaction and local object cache.');
         }
         foreach ([$wpdb->posts, $wpdb->postmeta, $wpdb->options, $table] as $name) {
@@ -61,6 +66,10 @@ final class DraftService
             || false === $wpdb->query('START TRANSACTION')) {
             throw new \RuntimeException('Could not start draft transaction.');
         }
+        if ($quarantine) {
+            ObjectCacheQuarantine::enter();
+        }
+        ReceiptStore::durable(true);
         GuardedSave::enter_outer_transaction();
         try {
             if (false === $wpdb->query('SAVEPOINT taipb_draft')) {
@@ -145,6 +154,10 @@ final class DraftService
             throw $error;
         } finally {
             GuardedSave::leave_outer_transaction();
+            ReceiptStore::durable(false);
+            if ($quarantine) {
+                ObjectCacheQuarantine::leave($id ?: null);
+            }
         }
         // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
     }

@@ -45,11 +45,11 @@ final class GenerationReceipt
                 throw new \RuntimeException('Too many generated offers are outstanding for this page; nothing was enrolled. Complete or cancel the pending development handoff first.');
             }
         }
-        if (!set_transient('taipb_generation_' . $id, $row, 3600)) {
+        if (!ReceiptStore::set($id, $row, 3600)) {
             throw new \RuntimeException('The generation receipt could not be stored; nothing was enrolled.');
         }
         if ($post_id && !self::ledger_add($post_id, $id, $row)) {
-            delete_transient('taipb_generation_' . $id);
+            ReceiptStore::delete($id);
             throw new \RuntimeException('The generation receipt could not be recorded durably; nothing was enrolled.');
         }
         if ($post_id) {
@@ -84,7 +84,7 @@ final class GenerationReceipt
         $retired = [];
         foreach (self::outstanding($postId) as $receipt => $row) {
             if (isset(self::$completed[(string) ($row['handoff']['handoff_id'] ?? '')]) || ('' !== (string) ($row['blocks_sha256'] ?? '') && in_array((string) $row['blocks_sha256'], self::$completed, true))) {
-                delete_transient('taipb_generation_' . $receipt);
+                ReceiptStore::delete($receipt);
                 $retired[] = $receipt;
             }
         }
@@ -115,7 +115,7 @@ final class GenerationReceipt
             if (!is_string($receipt) || !preg_match('/^[a-f0-9]{48}$/D', $receipt)) {
                 continue;
             }
-            $row = get_transient('taipb_generation_' . $receipt);
+            $row = ReceiptStore::get($receipt);
             if (is_array($row) && ($row['user_id'] ?? null) === get_current_user_id() && (int) ($row['post_id'] ?? 0) === $postId) {
                 $out[$receipt] = $row;
                 continue;
@@ -221,7 +221,7 @@ final class GenerationReceipt
                     $drop[] = (string) $receipt; // a key that can never name a receipt recognises nothing
                     continue;
                 }
-                if (false !== get_transient('taipb_generation_' . $receipt)) {
+                if (false !== ReceiptStore::get($receipt)) {
                     continue; // the receipt itself is still live
                 }
                 $owner = $entry['user_id'] ?? null;
@@ -252,7 +252,7 @@ final class GenerationReceipt
         if (is_array($enrolled) && ($enrolled['receipt'] ?? '') === $receipt && ($enrolled['user_id'] ?? null) === get_current_user_id()) {
             return true;
         }
-        $row = get_transient('taipb_generation_' . $receipt);
+        $row = ReceiptStore::get($receipt);
         if (!is_array($row) || $row['user_id'] !== get_current_user_id()
             || ($row['post_id'] && $row['post_id'] !== $id)) {
             return false;
@@ -278,7 +278,7 @@ final class GenerationReceipt
             }
         }
         // Consume first. A repeated acknowledgement cannot enroll or overwrite state again.
-        if (!delete_transient('taipb_generation_' . $receipt)) {
+        if (!ReceiptStore::delete($receipt)) {
             return false;
         }
         self::ledger_remove($id, [$receipt]);

@@ -7,7 +7,7 @@ defined('ABSPATH') || exit;
 
 final class ConversationStore
 {
-    private const DB_VERSION = '1';
+    private const DB_VERSION = '2';
     private const VERSION_OPTION = 'taipb_conversation_schema';
     public const MAX_BYTES = 131072;
     private const PRUNE_BATCH = 1000;
@@ -28,6 +28,7 @@ final class ConversationStore
         $charset = $wpdb->get_charset_collate();
         $conv = self::table();
         $draft = self::draftTable();
+        $receipts = self::receiptTable();
 
         dbDelta("CREATE TABLE {$conv} (
   owner_id bigint(20) unsigned NOT NULL,
@@ -49,9 +50,18 @@ final class ConversationStore
   KEY created_at (created_at)
 ) ENGINE=InnoDB {$charset};");
 
-        if (self::exists($conv) && self::exists($draft)
+        dbDelta("CREATE TABLE {$receipts} (
+  receipt_id char(48) NOT NULL,
+  payload longtext NOT NULL,
+  expires_at bigint(20) unsigned NOT NULL,
+  PRIMARY KEY  (receipt_id),
+  KEY expires_at (expires_at)
+) ENGINE=InnoDB {$charset};");
+
+        if (self::exists($conv) && self::exists($draft) && self::exists($receipts)
             && !$wpdb->last_error && self::columns($conv, ['owner_id', 'uuid', 'revision', 'payload', 'updated_at'])
-            && self::columns($draft, ['request_key', 'digest', 'post_id', 'receipt', 'created_at'])) {
+            && self::columns($draft, ['request_key', 'digest', 'post_id', 'receipt', 'created_at'])
+            && self::columns($receipts, ['receipt_id', 'payload', 'expires_at'])) {
             update_option(self::VERSION_OPTION, self::DB_VERSION, false);
         }
     }
@@ -129,6 +139,7 @@ final class ConversationStore
     public static function prune(): void
     {
         global $wpdb;
+        self::pruneReceipts();
         $cutoff = self::cutoff();
         for ($i = 0; $i < 50; ++$i) {
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- retention deletion must act on live rows; the plugin's own table has no WordPress API.
@@ -140,6 +151,17 @@ final class ConversationStore
                 break;
             }
         }
+    }
+
+    /** Removes expired receipt rows (transients expire by themselves; table rows do not). */
+    public static function pruneReceipts(): void
+    {
+        global $wpdb;
+        if (!self::ready()) {
+            return;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- retention deletion acts on live rows of the plugin's own table.
+        $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE expires_at <= %d LIMIT %d', self::receiptTable(), time(), self::PRUNE_BATCH));
     }
 
     public static function exporters(array $exporters): array
@@ -209,6 +231,18 @@ final class ConversationStore
         return $rows;
     }
 
+    public static function receiptTable(): string
+    {
+        global $wpdb;
+        return $wpdb->prefix . 'taipb_receipts';
+    }
+
+    /** The schema this code needs is installed (conversation features were enabled at least once). */
+    public static function ready(): bool
+    {
+        return get_option(self::VERSION_OPTION) === self::DB_VERSION;
+    }
+
     public static function draftTable(): string
     {
         global $wpdb;
@@ -229,7 +263,7 @@ final class ConversationStore
         if ($requireEnabled && !ConversationRuntime::enabled()) {
             return 0;
         }
-        return get_option(self::VERSION_OPTION) === self::DB_VERSION ? get_current_user_id() : 0;
+        return self::ready() ? get_current_user_id() : 0;
     }
 
     private static function uuid(string $uuid): string

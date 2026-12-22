@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TimberlandAIPageBuilder;
+
+defined('ABSPATH') || exit;
+
+/** Request-local object cache implementing the WordPress cache API. Used only while ObjectCacheQuarantine is active. */
+final class QuarantineCache
+{
+    /** @var array<string,array<string,mixed>> */
+    private array $cache = [];
+    /** @var array<string,true> */
+    private array $global = [];
+    private string $prefix = '';
+
+    public function __construct()
+    {
+        $this->prefix = is_multisite() ? get_current_blog_id() . ':' : '';
+        // Core's global groups, so multisite keys are not prefixed per site.
+        $this->add_global_groups(['blog-details', 'blog-id-cache', 'blog-lookup', 'global-posts', 'networks', 'sites', 'site-details',
+            'site-options', 'site-transient', 'users', 'userlogins', 'useremail', 'userslugs', 'user_meta', 'usermeta', 'signups', 'site-queue']);
+    }
+
+    private function group(?string $group): string
+    {
+        return '' === (string) $group ? 'default' : (string) $group;
+    }
+
+    private function scope(string $group): string
+    {
+        return isset($this->global[$group]) ? $group : $this->prefix . $group;
+    }
+
+    /** @param string|string[] $groups */
+    public function add_global_groups($groups): void
+    {
+        foreach ((array) $groups as $g) {
+            $this->global[(string) $g] = true;
+        }
+    }
+
+    public function add_non_persistent_groups($groups): void
+    {
+    }
+
+    public function add($key, $data, $group = 'default', $expire = 0): bool
+    {
+        if (wp_suspend_cache_addition() || $this->exists($key, $group)) {
+            return false;
+        }
+        return $this->set($key, $data, $group, $expire);
+    }
+
+    public function add_multiple(array $data, $group = '', $expire = 0): array
+    {
+        $out = [];
+        foreach ($data as $k => $v) {
+            $out[$k] = $this->add($k, $v, $group, $expire);
+        }
+        return $out;
+    }
+
+    public function replace($key, $data, $group = 'default', $expire = 0): bool
+    {
+        return $this->exists($key, $group) && $this->set($key, $data, $group, $expire);
+    }
+
+    public function set($key, $data, $group = 'default', $expire = 0): bool
+    {
+        if (!is_int($key) && !is_string($key) || '' === (string) $key) {
+            return false;
+        }
+        $this->cache[$this->scope($this->group($group))][(string) $key] = is_object($data) ? clone $data : $data;
+        return true;
+    }
+
+    public function set_multiple(array $data, $group = '', $expire = 0): array
+    {
+        $out = [];
+        foreach ($data as $k => $v) {
+            $out[$k] = $this->set($k, $v, $group, $expire);
+        }
+        return $out;
+    }
+
+    public function get($key, $group = 'default', $force = false, &$found = null)
+    {
+        $scope = $this->scope($this->group($group));
+        if (isset($this->cache[$scope]) && array_key_exists((string) $key, $this->cache[$scope])) {
+            $found = true;
+            $v = $this->cache[$scope][(string) $key];
+            return is_object($v) ? clone $v : $v;
+        }
+        $found = false;
+        return false;
+    }
+
+    public function get_multiple($keys, $group = 'default', $force = false): array
+    {
+        $out = [];
+        foreach ($keys as $k) {
+            $out[$k] = $this->get($k, $group, $force);
+        }
+        return $out;
+    }
+
+    public function delete($key, $group = 'default', $deprecated = false): bool
+    {
+        $scope = $this->scope($this->group($group));
+        if (!isset($this->cache[$scope]) || !array_key_exists((string) $key, $this->cache[$scope])) {
+            return false;
+        }
+        unset($this->cache[$scope][(string) $key]);
+        return true;
+    }
+
+    public function delete_multiple(array $keys, $group = ''): array
+    {
+        $out = [];
+        foreach ($keys as $k) {
+            $out[$k] = $this->delete($k, $group);
+        }
+        return $out;
+    }
+
+    public function incr($key, $offset = 1, $group = 'default')
+    {
+        return $this->step($key, (int) $offset, $group);
+    }
+
+    public function decr($key, $offset = 1, $group = 'default')
+    {
+        return $this->step($key, -(int) $offset, $group);
+    }
+
+    private function step($key, int $by, $group)
+    {
+        if (!$this->exists($key, $group)) {
+            return false;
+        }
+        $value = $this->get($key, $group);
+        $new = max(0, (is_numeric($value) ? (int) $value : 0) + $by);
+        $this->set($key, $new, $group);
+        return $new;
+    }
+
+    public function flush(): bool
+    {
+        $this->cache = [];
+        return true;
+    }
+
+    public function flush_runtime(): bool
+    {
+        return $this->flush();
+    }
+
+    public function flush_group($group): bool
+    {
+        unset($this->cache[$this->scope($this->group($group))]);
+        return true;
+    }
+
+    public function switch_to_blog($blogId): void
+    {
+        $this->prefix = is_multisite() ? (int) $blogId . ':' : '';
+    }
+
+    public function reset(): void
+    {
+        foreach (array_keys($this->cache) as $scope) {
+            if (!isset($this->global[$scope])) {
+                unset($this->cache[$scope]);
+            }
+        }
+    }
+
+    public function stats(): void
+    {
+    }
+
+    private function exists($key, $group): bool
+    {
+        $scope = $this->scope($this->group($group));
+        return isset($this->cache[$scope]) && array_key_exists((string) $key, $this->cache[$scope]);
+    }
+}

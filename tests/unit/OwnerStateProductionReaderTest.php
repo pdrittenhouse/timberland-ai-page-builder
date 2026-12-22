@@ -43,6 +43,7 @@ final class OwnerStateProductionReaderTest extends TestCase
         });
         Functions\expect('wp_set_current_user')->never(); // another owner's state is read explicitly, never by switching the current user
         Functions\when('get_transient')->justReturn(false); // every receipt has expired
+        Functions\when('get_option')->justReturn(false); // the conversation receipt table is not installed in this suite
         Functions\when('get_post_meta')->alias(fn($id, $key) => $this->meta[$id][$key] ?? '');
         Functions\when('update_post_meta')->alias(function ($id, $key, $value) { $this->meta[$id][$key] = $value; return true; });
         Functions\when('wp_cache_delete')->justReturn(true);
