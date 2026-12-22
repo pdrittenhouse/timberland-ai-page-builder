@@ -74,6 +74,7 @@ final class ConversationStore
         $cutoff = self::cutoff();
 
         if ($expected === 0) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- optimistic-concurrency INSERT on the plugin's own table; a cache cannot arbitrate the duplicate key.
             $rows = $wpdb->query($wpdb->prepare(
                 'INSERT INTO %i (owner_id, uuid, revision, payload, updated_at) VALUES (%d, %s, 1, %s, %d) ON DUPLICATE KEY UPDATE revision = revision',
                 $table, $owner, $uuid, $json, $now
@@ -81,6 +82,7 @@ final class ConversationStore
             return $rows === 1 ? 1 : 0;
         }
 
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- compare-and-set on revision, owner and expiry; the database row is the only authority.
         $rows = $wpdb->query($wpdb->prepare(
             'UPDATE %i SET payload = %s, revision = revision + 1, updated_at = %d
              WHERE owner_id = %d AND uuid = %s AND revision = %d AND updated_at > %d',
@@ -98,6 +100,7 @@ final class ConversationStore
         if ($owner === 0 || $uuid === '') {
             return null;
         }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- authorization (owner), expiry and revision must come from the live row; a cached read could serve expired or stale history.
         $row = $wpdb->get_row($wpdb->prepare(
             'SELECT revision, payload, updated_at FROM %i WHERE owner_id = %d AND uuid = %s',
             self::table(), $owner, $uuid
@@ -128,6 +131,7 @@ final class ConversationStore
         global $wpdb;
         $cutoff = self::cutoff();
         for ($i = 0; $i < 50; ++$i) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- retention deletion must act on live rows; the plugin's own table has no WordPress API.
             $rows = $wpdb->query($wpdb->prepare(
                 'DELETE FROM %i WHERE updated_at <= %d LIMIT %d',
                 self::table(), $cutoff, self::PRUNE_BATCH
@@ -180,6 +184,7 @@ final class ConversationStore
         if ($owner < 1 || !get_option(self::VERSION_OPTION)) {
             return 0;
         }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- privacy erasure must reach the database immediately; nothing is cached to invalidate.
         $deleted = $wpdb->delete(self::table(), ['owner_id' => $owner]);
         if (false === $deleted) {
             throw new \RuntimeException('Could not erase conversation history.');
@@ -193,6 +198,7 @@ final class ConversationStore
         if ($owner < 1 || !get_option(self::VERSION_OPTION)) {
             return [];
         }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- privacy export must read live rows, never cached ones.
         $rows = $wpdb->get_results($wpdb->prepare(
             'SELECT uuid, payload FROM %i WHERE owner_id = %d AND updated_at > %d ORDER BY uuid LIMIT 20 OFFSET %d',
             self::table(), $owner, self::cutoff(), 20 * max(0, $page - 1)
@@ -242,6 +248,7 @@ final class ConversationStore
     private static function remove(int $owner, string $uuid): void
     {
         global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- deletion of the caller's own conversation must be immediate; nothing is cached.
         $wpdb->query($wpdb->prepare(
             'DELETE FROM %i WHERE owner_id = %d AND uuid = %s',
             self::table(), $owner, $uuid
@@ -251,12 +258,14 @@ final class ConversationStore
     private static function columns(string $table, array $expected): bool
     {
         global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- schema introspection (SHOW COLUMNS) has no WordPress API and must reflect the live table.
         return !array_diff($expected, $wpdb->get_col($wpdb->prepare('SHOW COLUMNS FROM %i', $table)));
     }
 
     private static function exists(string $table): bool
     {
         global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- schema introspection (SHOW TABLES) has no WordPress API and must reflect the live table.
         return $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table;
     }
 }

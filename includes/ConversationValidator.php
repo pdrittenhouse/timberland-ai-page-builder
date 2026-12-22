@@ -82,6 +82,7 @@ final class ConversationValidator
             throw new \InvalidArgumentException('Conversation must end with a user message.');
         }
 
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- size check only, never output; keeps this pure-logic validator free of WordPress so the unit suite runs without it (same reasoning as MarkupValidator).
         if (strlen(json_encode(['messages' => $out], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) > ConversationStore::MAX_BYTES) {
             throw new \LengthException('Conversation exceeds storage limit.');
         }
