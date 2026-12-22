@@ -142,12 +142,19 @@ final class ObjectCacheQuarantine
         if ($outcome === self::UNKNOWN) {
             // Restoring the shared cache while a transaction may still be open would let later shutdown handlers cache uncommitted rows in it.
             // ROLLBACK is a no-op when nothing is open or the COMMIT already happened, and the draft transaction is always owned by DraftService.
-            try {
-                global $wpdb;
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- ends a transaction that must not outlive the isolated cache.
-                $wpdb->query('ROLLBACK');
-            } catch (\Throwable $e) {
-                error_log('Timberland AI Page Builder: rollback before cache restore failed: ' . $e->getMessage());
+            // Sent on the raw connection, never through wpdb::query(): on a lost connection that path ends the request in dead_db(), which would
+            // skip the restore and the invalidation. A dead connection holds no open transaction a later handler could read through.
+            global $wpdb;
+            $dbh = $wpdb->dbh ?? null;
+            if ($dbh instanceof \mysqli) {
+                try {
+                    // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query -- see above: wpdb::query() can exit the request on a dead connection.
+                    if (false === mysqli_query($dbh, 'ROLLBACK')) {
+                        error_log('Timberland AI Page Builder: rollback before cache restore did not run.');
+                    }
+                } catch (\Throwable $e) {
+                    error_log('Timberland AI Page Builder: rollback before cache restore failed: ' . $e->getMessage());
+                }
             }
         }
         $wp_object_cache = self::$original;

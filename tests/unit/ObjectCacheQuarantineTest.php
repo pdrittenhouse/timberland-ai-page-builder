@@ -17,6 +17,7 @@ final class ObjectCacheQuarantineTest extends TestCase
         Functions\when('wp_suspend_cache_addition')->justReturn(false);
         $GLOBALS['wpdb'] = new class {
             public array $queries = [];
+            public $dbh = null;
             public function query($q) { $this->queries[] = $q; return 0; }
         };
         Functions\when('_count_posts_cache_key')->justReturn('posts-page');
@@ -143,7 +144,7 @@ final class ObjectCacheQuarantineTest extends TestCase
         ObjectCacheQuarantine::enter();
         $GLOBALS['wp_object_cache']->set('k', 'v', 'transient', 60);
         ObjectCacheQuarantine::leave(5); // outcome unknown, e.g. COMMIT failed or the process died
-        self::assertSame(['ROLLBACK'], $GLOBALS['wpdb']->queries, 'an unfinished transaction is ended before the shared cache is restored');
+        self::assertSame([], $GLOBALS['wpdb']->queries, 'never goes through wpdb::query(), which can end the request on a dead connection');
         self::assertContains('del transient|k', $calls);
         self::assertNotContains('set', $calls, 'an uncertain outcome never replays writes');
     }
@@ -284,5 +285,21 @@ final class ObjectCacheQuarantineTest extends TestCase
         self::assertFalse($c->get('r', 'transient', false, $found), 'a key this transaction deleted never reads through again');
         ObjectCacheQuarantine::outcome(ObjectCacheQuarantine::ROLLED_BACK);
         ObjectCacheQuarantine::leave();
+    }
+
+    public function test_a_dead_or_unusable_connection_cannot_stop_the_restore(): void
+    {
+        $real = $this->sharedCache();
+        $GLOBALS['wp_object_cache'] = $real;
+        $this->routeThroughGlobal();
+        Functions\when('clean_post_cache')->justReturn(null);
+        $GLOBALS['wpdb']->dbh = (new \ReflectionClass(\mysqli::class))->newInstanceWithoutConstructor(); // an unusable handle: mysqli_query throws
+        ObjectCacheQuarantine::enter();
+        wp_cache_set('k', 'v', 'posts');
+        $log = ini_set('error_log', sys_get_temp_dir() . '/taipb-test-error.log');
+        ObjectCacheQuarantine::leave(3); // outcome unknown
+        ini_set('error_log', (string) $log);
+        self::assertSame($real, $GLOBALS['wp_object_cache'], 'the real cache is restored even though ROLLBACK could not run');
+        self::assertFalse(ObjectCacheQuarantine::active());
     }
 }
