@@ -130,22 +130,27 @@ final class ConversationStore
      *
      * @return list<array{uuid:string,revision:int,updated_at:int,title:string,messages:int,has_proposal:bool,post_id:int}>
      */
-    public static function summaries(int $limit = 50, int $offset = 0): array
+    public static function summaries(int $limit = 50, int $offset = 0, int $postId = 0): array
     {
         global $wpdb;
         $owner = self::owner(true);
         if ($owner === 0) {
             return [];
         }
+        // Conversations linked to one page: the payload is JSON written with this key order, so a LIKE narrows the rows and the decoded value decides.
+        $like = $postId > 0 ? '%' . $wpdb->esc_like('"post_id":' . $postId . ',') . '%' : '%';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- authorization (owner) and expiry must come from live rows.
         $rows = $wpdb->get_results($wpdb->prepare(
-            'SELECT uuid, revision, payload, updated_at FROM %i WHERE owner_id = %d AND updated_at > %d ORDER BY updated_at DESC LIMIT %d OFFSET %d',
-            self::table(), $owner, self::cutoff(), max(1, min(100, $limit)), max(0, $offset)
+            'SELECT uuid, revision, payload, updated_at FROM %i WHERE owner_id = %d AND updated_at > %d AND payload LIKE %s ORDER BY updated_at DESC LIMIT %d OFFSET %d',
+            self::table(), $owner, self::cutoff(), $like, max(1, min(100, $limit)), max(0, $offset)
         ), ARRAY_A);
         $out = [];
         foreach ((array) $rows as $row) {
             $payload = json_decode((string) $row['payload'], true, 32);
             if (!is_array($payload)) {
+                continue;
+            }
+            if ($postId > 0 && (int) ($payload['post_id'] ?? 0) !== $postId) {
                 continue;
             }
             $out[] = [

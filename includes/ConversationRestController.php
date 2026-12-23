@@ -19,6 +19,8 @@ final class ConversationRestController
     private const NAMESPACE = 'taipb/v1';
     private const MAX_USAGE_ENTRIES = 100;
     private const MAX_MESSAGE_CHARS = 20000;
+    /** Block types DraftProposal::analyze refuses, so a turn whose context holds one could never be applied. */
+    private const UNKEEPABLE_BLOCKS = ['core/html', 'core/shortcode', 'core/navigation', 'core/template-part', 'core/pattern', 'core/block'];
     private const MAX_EDITOR_CONTENT = 60000; // characters of block markup the browser may send as context
     private const MAX_TITLE_CHARS = 100; // 100 "&" become 500 characters once WordPress filters the title; the limit is 512
     private const HISTORY_REPLY_CHARS = 19000; // ConversationValidator refuses a history message over 20000
@@ -49,7 +51,7 @@ final class ConversationRestController
         $uuid = '(?P<uuid>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})';
         register_rest_route(self::NAMESPACE, '/conversations', [
             ['methods' => 'GET', 'callback' => [$this, 'handle_list'], 'permission_callback' => [$this, 'can_converse'],
-                'args' => ['page' => ['type' => 'integer', 'default' => 1, 'minimum' => 1, 'maximum' => 1000]]],
+                'args' => ['page' => ['type' => 'integer', 'default' => 1, 'minimum' => 1, 'maximum' => 1000], 'post_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0]]],
             ['methods' => 'POST', 'callback' => [$this, 'handle_create'], 'permission_callback' => [$this, 'can_converse'],
                 'args' => [
                     'title' => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
@@ -96,7 +98,7 @@ final class ConversationRestController
     public function handle_list(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
         $page = max(1, (int) $request->get_param('page'));
-        $rows = $this->off() ?? ConversationStore::summaries(self::PAGE_SIZE + 1, ($page - 1) * self::PAGE_SIZE);
+        $rows = $this->off() ?? ConversationStore::summaries(self::PAGE_SIZE + 1, ($page - 1) * self::PAGE_SIZE, (int) $request->get_param('post_id'));
         if ($rows instanceof \WP_Error) {
             return $rows;
         }
@@ -195,12 +197,17 @@ final class ConversationRestController
 
         $postId = (int) ($payload['post_id'] ?? 0);
         $scope = (string) $request->get_param('scope');
-        $content = (string) $request->get_param('content');
+        $content = str_replace("\0", '', (string) wp_check_invalid_utf8((string) $request->get_param('content')));
         // Everything the person or the page can get wrong is checked before the billed call.
         try {
             if ($postId > 0) {
                 if (!in_array($scope, ['page', 'selection'], true) || mb_strlen($content) > self::MAX_EDITOR_CONTENT) {
                     return new \WP_Error('taipb_conversation_input', 'Send the page or the selected blocks (up to ' . self::MAX_EDITOR_CONTENT . ' characters of markup).', ['status' => 400]);
+                }
+                // Blocks a proposal cannot keep (validation refuses them) would make a paid turn unusable; say so before the call.
+                $blocked = array_values(array_intersect(self::UNKEEPABLE_BLOCKS, StructureContract::markup_blocks($content)));
+                if ($blocked !== []) {
+                    return new \WP_Error('taipb_conversation_input', 'This ' . ($scope === 'page' ? 'page' : 'selection') . ' contains blocks conversations cannot keep unchanged (' . implode(', ', $blocked) . '). Select only the blocks you want changed.', ['status' => 400]);
                 }
             } else {
                 DraftProposal::context($target);
@@ -396,10 +403,15 @@ final class ConversationRestController
         $stored = is_array($payload['proposal'] ?? null) ? $payload['proposal'] : null;
         if ($stored !== null && ($stored['mode'] ?? '') === 'editor') {
             // Editor proposals are checked again on every view; the browser compares base_hash with the page as it is now.
-            $analysis = DraftProposal::analyze((string) $stored['markup']);
-            $proposal = ['mode' => 'editor', 'scope' => (string) $stored['scope'], 'title' => '', 'markup' => $analysis['markup'], 'target' => 0,
-                'digest' => hash('sha256', $analysis['markup'] . '|' . (string) $stored['base_hash']), 'base_hash' => (string) $stored['base_hash'],
-                'validation' => $analysis['validation'], 'blocks' => $analysis['blocks'], 'stale' => false];
+            try {
+                $analysis = DraftProposal::analyze((string) $stored['markup']);
+                $proposal = ['mode' => 'editor', 'scope' => (string) $stored['scope'], 'title' => '', 'markup' => $analysis['markup'], 'target' => 0,
+                    'digest' => hash('sha256', $analysis['markup'] . '|' . (string) $stored['base_hash']), 'base_hash' => (string) $stored['base_hash'],
+                    'validation' => $analysis['validation'], 'blocks' => $analysis['blocks'], 'stale' => false];
+            } catch (\Throwable) {
+                $proposal = ['mode' => 'editor', 'scope' => (string) ($stored['scope'] ?? 'page'), 'title' => '', 'markup' => (string) ($stored['markup'] ?? ''), 'target' => 0,
+                    'digest' => '', 'base_hash' => (string) ($stored['base_hash'] ?? ''), 'validation' => ['valid' => false, 'errors' => ['The proposal could not be checked.']], 'blocks' => [], 'stale' => true];
+            }
         } elseif ($stored !== null) {
             try {
                 $built = DraftProposal::inspect((array) $stored['context'], (string) $stored['title'], (string) $stored['markup'], (array) $stored['references']);

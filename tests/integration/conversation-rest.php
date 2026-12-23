@@ -251,6 +251,55 @@ wp_set_current_user($contrib);
 ok(in_array(call('POST', '/conversations', ['post_id' => $pub])->get_status(), [401, 403], true), 'contributor cannot start conversations');
 wp_set_current_user($owner);
 wp_delete_user($contrib);
+// --- Editor conversations: authorization and refusal paths (review 28).
+$author = wp_insert_user(['user_login' => 'au-' . $u, 'user_pass' => wp_generate_password(), 'role' => 'author']);
+$authorPost = wp_insert_post(['post_title' => 'A post', 'post_status' => 'publish', 'post_type' => 'post']);
+ok(wp_get_current_user()->ID === $owner, 'still the owner');
+ok(call('POST', '/conversations', ['post_id' => $authorPost])->get_status() === 409, 'a post (not a page) is refused');
+$ecount = $fake->count;
+$fake->reply = '<!-- wp:paragraph --><p>ok</p><!-- /wp:paragraph -->';
+$ev = call('POST', '/conversations', ['post_id' => $pub])->get_data()['uuid'];
+// Other user cannot load or turn it.
+wp_set_current_user($other);
+ok(call('GET', "/conversations/$ev")->get_status() === 404 && call('POST', "/conversations/$ev/turn", ['message' => 'x', 'revision' => 1, 'scope' => 'page', 'content' => ''])->get_status() === 404, 'another user cannot load or turn an editor conversation');
+wp_set_current_user($owner);
+// Blocks a proposal could not keep are refused before the provider call.
+$html = '<!-- wp:html --><div>x</div><!-- /wp:html -->';
+$r1 = call('POST', "/conversations/$ev/turn", ['message' => 'Tidy', 'revision' => 1, 'scope' => 'page', 'content' => $html]);
+ok($r1->get_status() === 400 && $fake->count === $ecount && str_contains($r1->get_data()['message'], 'core/html'), 'core/html in scope refused before the provider call');
+// Invalid UTF-8 and NUL in content are normalised, not fatal.
+$r2 = call('POST', "/conversations/$ev/turn", ['message' => 'Tidy', 'revision' => 1, 'scope' => 'page', 'content' => "<!-- wp:paragraph --><p>a\0b\xFF</p><!-- /wp:paragraph -->"]);
+ok($r2->get_status() === 200, 'invalid UTF-8 content is cleaned');
+$rev = $r2->get_data()['revision'];
+// Pending handoff refuses before the provider call.
+update_user_option($owner, 'taipb_handoff_pending', ['p' . $pub => ['blog_id' => get_current_blog_id(), 'user_id' => $owner]]);
+$before = $fake->count;
+$r3 = call('POST', "/conversations/$ev/turn", ['message' => 'More', 'revision' => $rev, 'scope' => 'page', 'content' => '']);
+delete_user_option($owner, 'taipb_handoff_pending');
+ok($r3->get_status() === 409 && $fake->count === $before, 'a pending handoff refuses the editor turn');
+// edit_post revoked after creation: refused before the provider call.
+$private = wp_insert_post(['post_title' => 'Mine', 'post_status' => 'draft', 'post_type' => 'page', 'post_author' => $owner]);
+wp_set_current_user($author);
+ok(call('POST', '/conversations', ['post_id' => $private])->get_status() === 403 || call('POST', '/conversations', ['post_id' => $private])->get_status() === 409, 'an author cannot start one on another person\'s page');
+wp_set_current_user($owner);
+// A proposal that fails validation is shown as invalid, and a mixed list still loads.
+$fake->reply = '<!-- wp:html --><div>bad</div><!-- /wp:html -->';
+$rev = Store::load($ev)['revision'];
+$r4 = call('POST', "/conversations/$ev/turn", ['message' => 'Break', 'revision' => $rev, 'scope' => 'page', 'content' => '']);
+ok($r4->get_status() === 200 && $r4->get_data()['proposal']['validation']['valid'] === false, 'an invalid editor proposal is reported as invalid');
+$byPost = call('GET', '/conversations', ['post_id' => $pub])->get_data()['conversations'];
+ok(count($byPost) >= 2 && array_unique(array_column($byPost, 'post_id')) === [$pub], 'list filters by post_id');
+ok(call('GET', '/conversations', ['post_id' => 424242])->get_data()['conversations'] === [], 'list by an unrelated post_id is empty');
+// Rate limiter applies.
+$fake->reply = $markup;
+$o = get_option('taipb_settings'); $o['rate_limit_per_hour'] = 1; update_option('taipb_settings', $o);
+delete_transient('taipb_rate_hour_' . $owner); delete_transient('taipb_rate_day_' . $owner);
+$ev2 = call('POST', '/conversations', ['post_id' => $pub])->get_data()['uuid'];
+$a1 = call('POST', "/conversations/$ev2/turn", ['message' => 'one', 'revision' => 1, 'scope' => 'page', 'content' => '']);
+$a2 = call('POST', "/conversations/$ev2/turn", ['message' => 'two', 'revision' => $a1->get_data()['revision'], 'scope' => 'page', 'content' => '']);
+ok($a1->get_status() === 200 && $a2->get_status() === 429, 'the rate limit applies to editor turns');
+$o['rate_limit_per_hour'] = 1000; update_option('taipb_settings', $o);
+wp_delete_user($author);
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";

@@ -36,6 +36,7 @@ export default function ConversationPanel({ postId, postType }) {
     const [appliedDigest, setAppliedDigest] = useState('');
     const [fresh, setFresh] = useState(null); // null = not checked, true/false = the scope still matches the proposal's base
     const loadedFor = useRef(null);
+    const sentIds = useRef(null); // client ids of the blocks the last turn was about (lost on reload; the hash still guards)
 
     const selectedCount = useSelect((select) => select('core/block-editor')?.getSelectedBlockClientIds?.().length || 0, []);
     // A new array whenever any block changes, so a manual edit is noticed straight away.
@@ -45,7 +46,7 @@ export default function ConversationPanel({ postId, postType }) {
     // Resume the newest conversation linked to this page, if there is one.
     const resume = useCallback(async () => {
         try {
-            const data = await apiFetch({ path: BASE });
+            const data = await apiFetch({ path: BASE + '?post_id=' + postId });
             const mine = data.conversations.find((c) => c.post_id === postId);
             if (mine) {
                 setView(await apiFetch({ path: BASE + '/' + mine.uuid }));
@@ -66,20 +67,28 @@ export default function ConversationPanel({ postId, postType }) {
 
     const proposal = view && view.proposal && view.proposal.mode === 'editor' ? view.proposal : null;
 
-    // Is the part of the page the proposal was written for still exactly what the model saw?
+    // Is the part of the page the proposal was written for still exactly what the model saw? Results of older checks are discarded.
+    const sequence = useRef(0);
     const check = useCallback(async () => {
+        const mine = ++sequence.current;
         if (!proposal) {
             setFresh(null);
             return null;
         }
         const now = await sha256(scopeMarkup(proposal.scope));
         const same = now === proposal.base_hash;
-        setFresh(same);
+        if (mine === sequence.current) {
+            setFresh(same);
+            if (same) {
+                setAppliedDigest(''); // after Undo the proposal fits again and can be applied again
+            }
+        }
         return same;
     }, [proposal]);
 
     useEffect(() => {
-        check();
+        const timer = setTimeout(check, 250); // not on every keystroke
+        return () => clearTimeout(timer);
     }, [check, selectedCount, blocksNow]);
 
     if (postType !== 'page') {
@@ -101,32 +110,46 @@ export default function ConversationPanel({ postId, postType }) {
         }
     };
 
+    const reload = async (uuid) => {
+        try {
+            setView(await apiFetch({ path: BASE + '/' + uuid }));
+        } catch (e) {
+            // keep what is on screen; the error is shown below
+        }
+    };
+
     const send = async () => {
         if (!text.trim() || busy) {
+            return;
+        }
+        if (scope === 'selection' && scopeBlocks('selection').blocks.length === 0) {
+            setError('Select the blocks you want changed first, or choose Whole page.');
             return;
         }
         setBusy(true);
         setError('');
         setNotice('');
+        let current = view;
         try {
-            let current = view;
             if (!current) {
                 current = await apiFetch({ path: BASE, method: 'POST', data: { post_id: postId } });
+                setView(current);
             }
-            if (scope === 'selection' && scopeBlocks('selection').blocks.length === 0) {
-                setError('Select the blocks you want changed first, or choose Whole page.');
-                return;
-            }
+            const sent = scopeBlocks(scope);
             const next = await apiFetch({
                 path: BASE + '/' + current.uuid + '/turn',
                 method: 'POST',
-                data: { message: text, revision: current.revision, scope, content: scopeMarkup(scope) },
+                data: { message: text, revision: current.revision, scope, content: serialize(sent.blocks) },
             });
+            sentIds.current = sent.ids;
             setView(next);
             setText('');
             setAppliedDigest('');
         } catch (e) {
             setError(errorText(e));
+            if (current && e && ['taipb_conversation_stale', 'taipb_conversation_too_large', 'taipb_conversation_input'].includes(e.code)) {
+                await reload(current.uuid); // the server's revision may have moved
+            }
         } finally {
             setBusy(false);
         }
@@ -144,8 +167,13 @@ export default function ConversationPanel({ postId, postType }) {
             return;
         }
         const { ids } = scopeBlocks(proposal.scope);
+        if (sentIds.current && (ids.length !== sentIds.current.length || ids.some((id, i) => id !== sentIds.current[i]))) {
+            setError('These are not the blocks the proposal was written for (identical blocks elsewhere do not count). Select the original blocks, or ask again.');
+            return;
+        }
         const blocks = parse(proposal.markup).filter((b) => b.name !== 'core/freeform' || (b.attributes && b.attributes.content && b.attributes.content.trim()));
-        if (blocks.length === 0 || blocks.some((b) => b.isValid === false)) {
+        const invalid = (list) => list.some((b) => b.isValid === false || invalid(b.innerBlocks || []));
+        if (blocks.length === 0 || invalid(blocks)) {
             setError('The proposal could not be turned into valid blocks. Nothing was changed.');
             return;
         }

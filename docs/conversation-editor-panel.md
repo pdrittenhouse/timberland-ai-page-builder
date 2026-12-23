@@ -9,6 +9,9 @@ Safety:
 - A proposal that fails validation, or parses into invalid blocks, cannot be applied.
 - Selection proposals apply only while the same blocks are selected.
 - A pending development handoff for the page refuses the turn, as it does for one-shot generation.
+- Pages or selections containing blocks a proposal cannot keep unchanged (`core/html`, `core/shortcode`, `core/navigation`, `core/template-part`, `core/pattern`, `core/block`) are refused before the paid call; select only the blocks to change.
+- The panel also checks that the selection is the same block instances the turn was about (identical blocks elsewhere do not count) and that parsed blocks, nested ones included, are valid.
+- Page content is sent to the model as marked data, not instructions.
 - Content sent as context is limited to 60,000 characters of markup. Larger pages need a selection.
 
 History is stored per user like any conversation (retention and erasure unchanged). The panel resumes the newest conversation linked to the page. Conversations linked to a page show in the dashboard read-only, with a link to continue in the editor.
