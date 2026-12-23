@@ -50,9 +50,9 @@ class Plugin
 
         // Admin hooks
         add_action('admin_menu', [$this, 'register_admin_menu']);
-        // WordPress refuses an unregistered page before admin_init (404 on newer versions, 403 on older ones), so the redirect hooks those.
+        // Runs after every menu is registered and before WordPress checks the page (so on any version), with the 7.2 not-found action as a backstop.
+        add_action('admin_menu', [$this, 'redirect_old_settings_urls'], PHP_INT_MAX);
         add_action('wp_admin_page_not_found', [$this, 'redirect_old_settings_urls']);
-        add_action('admin_page_access_denied', [$this, 'redirect_old_settings_urls']);
         ConversationDashboard::register();
         add_action('admin_init', [$this, 'register_settings']);
         add_action('admin_init', [$this, 'handle_admin_actions']);
@@ -108,13 +108,16 @@ class Plugin
         delete_transient('taipb_manifest_cache');
     }
 
-    /** The settings and curation screens used to live under Settings; keep bookmarks and old links working. */
+    /** The screens used to live under Settings and Pages; keep bookmarks and old links working. */
     public function redirect_old_settings_urls(): void
     {
         global $pagenow;
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only reads which admin page was asked for, then redirects to the same page's new address.
         $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
-        if ('options-general.php' === $pagenow && in_array($page, ['taipb-settings', 'taipb-curated'], true) && current_user_can('manage_options')) {
+        $old_settings = 'options-general.php' === $pagenow && in_array($page, ['taipb-settings', 'taipb-curated'], true) && current_user_can('manage_options');
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- same: reading the requested screen only.
+        $old_pages = 'edit.php' === $pagenow && ConversationDashboard::SLUG === $page && isset($_GET['post_type']) && 'page' === sanitize_key(wp_unslash($_GET['post_type'])) && ConversationDashboard::available();
+        if ($old_settings || $old_pages) {
             wp_safe_redirect(admin_url('admin.php?page=' . $page));
             exit;
         }

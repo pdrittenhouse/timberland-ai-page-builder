@@ -20,7 +20,7 @@ $stats = $manifest_store->get_stats();
 
 <div class="wrap">
     <h1>Timberland AI Page Builder</h1>
-    <?php settings_errors(); // not under Settings any more, so WordPress no longer prints these itself ?>
+    <?php if ('options-general.php' !== ($GLOBALS['parent_file'] ?? '')) { settings_errors(); } // outside Settings WordPress does not print these itself ?>
 
     <form method="post" action="options.php">
         <?php settings_fields('taipb_settings_group'); ?>
