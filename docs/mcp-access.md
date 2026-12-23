@@ -29,3 +29,33 @@ Administrators: switch, notification settings, waiting requests (with a menu bad
 
 
 As in WordPress itself, ending access (removing a person, removing their connection, giving access up) is always possible, including while MCP is off and for someone who is no longer eligible. The Deny button comes before Approve in each request row so that pressing Enter in the reason box can never approve.
+
+## Read-only tools (Phase 5, slice 2)
+
+Once a person is approved and connected, the routes under `taipb/v1/mcp/*` let an MCP client read the site. Every route goes through the same gate as `ping`. Nothing here writes, and nothing calls a model: the client's own model does the thinking.
+
+| Tool (bridge) | Route | Notes |
+| --- | --- | --- |
+| `site_info` | `GET /mcp/site` | What works, which checks ran, and what did not (`not_run`). |
+| `find_pages`, `read_page` | `GET /mcp/pages`, `/mcp/pages/<id>` | Pages the person can edit. A missing page and one they cannot edit look the same (404). Content over 60,000 characters is cut and says so. Each page carries a `fingerprint` that a later write must quote. |
+| `list_blocks`, `describe_block`, `block_fields` | `/mcp/blocks*` | Same catalogue and field rules the dashboard and the model use. |
+| `list_patterns`, `read_pattern` | `/mcp/patterns*` | Synced, unsynced and registered patterns. |
+| `find_media` | `/mcp/media` | Metadata and address only. Images are **not interpreted** (that needs a model); use the client's own model on the address. |
+| `inspect_figma_frame` | `POST /mcp/figma/inspect` | The site's own Figma reader (measured text and structure). Counts against the person's rate limit. |
+| `validate_markup` | `POST /mcp/validate` | Checks block markup against the site's rules. Saves nothing. |
+
+Anything quoted from the site (page text, patterns, media text, Figma text) is data. Responses say so, and the bridge's instructions repeat it.
+
+### The bridge
+
+`mcp-bridge/` is a small Node program (official MCP SDK 1.32.3 and zod, exact versions; `npm ci` inside the folder, `node_modules` is not committed). It speaks MCP over stdio and forwards each tool call to the routes above as the approved person. Configure it with environment variables only; the secret is never accepted on a command line:
+
+```
+TAIPB_SITE_URL=https://example.com
+TAIPB_USER=<wordpress username>
+TAIPB_APP_PASSWORD_FILE=/path/to/file-holding-the-application-password   # or TAIPB_APP_PASSWORD
+```
+
+`https` is required, except for local development hosts (localhost, 127.x, `.local`, `.test`, `.localhost`). The bridge checks the connection at start-up and exits with a plain message if the site refuses it (MCP off, not approved, wrong or replaced credential).
+
+Tests: `tests/integration/mcp-read.php` covers the routes, and `mcp-bridge/test/client.mjs` drives the real bridge over stdio with the SDK's own client against a running disposable site (`SITE_URL`, `SDK_SECRET_FILE`, user `sdk_ed`; the harness that prepares that site is kept outside the repository). Neither uses a model. Not yet tested: a real model-backed client.
