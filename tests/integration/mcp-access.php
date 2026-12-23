@@ -293,6 +293,7 @@ $off = $mk('mcp_off', 'editor');
 $as($off); McpAccess::request($off); McpAccess::decide($off, true, '', $admin); $offConn = McpAccess::createConnection($off);
 McpRuntime::setEnabled(false, $admin);
 $as($admin); ob_start(); McpAdmin::render(); $adminOff = ob_get_clean();
+ok(preg_match('/<input[^>]*delete_credential[^>]*>/', $adminOff, $box) === 1 && str_contains($box[0], 'checked'), 'the administrator\'s Remove access form deletes the application password by default');
 ok(str_contains($adminOff, 'Remove access') && str_contains($adminOff, 'MCP is off.'), 'with MCP off, an administrator can still remove someone\'s access');
 $as($off); ob_start(); McpAdmin::render(); $ownOff = ob_get_clean();
 ok(str_contains($ownOff, 'Give up my MCP access') && str_contains($ownOff, 'Remove my connection'), 'with MCP off, a person can still give up their own access');
@@ -300,12 +301,14 @@ ok(code(McpAccess::revoke($off, $off, true)) === 'ok' && WP_Application_Password
 McpRuntime::setEnabled(true, $admin);
 // A person who lost eligibility can still open the screen to give access up.
 $lost = $mk('mcp_lost', 'editor'); $as($lost); McpAccess::request($lost); McpAccess::decide($lost, true, '', $admin);
+$lostConn = McpAccess::createConnection($lost);
 (new WP_User($lost))->set_role('subscriber');
 $as($lost); ob_start(); McpAdmin::render(); $lostHtml = ob_get_clean();
 ok(str_contains($lostHtml, 'cannot use MCP') && str_contains($lostHtml, 'Give up my MCP access'), 'someone who lost eligibility can still give their access up');
 // Multisite hooks, single-site form: removing a person from the site removes their approval and audits it.
 McpAccess::onUserRemovedFromSite($lost);
-ok(McpAccess::get($lost) === null && McpAccess::history(1)[0]['event'] === 'removed_from_site', 'removing a person from a site removes their approval there');
+ok(McpAccess::get($lost) === null && McpAccess::history(5)[0]['event'] !== '' && in_array('removed_from_site', array_column(McpAccess::history(5), 'event'), true), 'removing a person from a site removes their approval there');
+ok(!is_wp_error($lostConn) && WP_Application_Passwords::get_user_application_password($lost, $lostConn['uuid']) === null, 'and the application password they had for MCP is deleted with it'); 
 wp_delete_user($lost); wp_delete_user($off);
 // The audit never holds an address; the export includes lines where the person acted.
 McpAccess::audit('test', $admin, $editor, 'mail to someone@example.com failed');

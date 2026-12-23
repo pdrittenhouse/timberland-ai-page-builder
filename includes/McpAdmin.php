@@ -294,7 +294,7 @@ final class McpAdmin
                 $c = $st['connection'];
                 $conn = $c === null ? 'None yet' : (!empty($c['missing']) ? 'Its application password is gone' : esc_html($c['name']) . ', made ' . esc_html(self::when((int) $c['created'])) . ', last used ' . esc_html($c['last_used'] ? self::when((int) $c['last_used']) : 'never'));
                 $inner = '<label class="screen-reader-text" for="taipb-rev-' . $uid . '">Reason (optional)</label><input type="text" id="taipb-rev-' . $uid . '" name="reason" maxlength="' . McpAccess::REASON_MAX . '" placeholder="Reason (optional)"> '
-                    . '<label><input type="checkbox" name="delete_credential" value="1"> also delete the application password</label> <button type="submit" class="button">Remove access</button>';
+                    . '<label><input type="checkbox" name="delete_credential" value="1" checked> also delete the application password</label> <button type="submit" class="button">Remove access</button>';
                 $o .= '<tr><td>' . esc_html(self::name($uid)) . '</td><td>' . esc_html(self::when((int) $r['decided_at'])) . ' by ' . esc_html(self::name((int) $r['decided_by'])) . '</td><td>' . $conn . '</td><td>'
                     . self::form('revoke', $uid, $inner) . ($c !== null ? self::form('remove_connection', $uid, '<button type="submit" class="button-link-delete">Delete only the connection</button>') : '') . '</td></tr>';
             }

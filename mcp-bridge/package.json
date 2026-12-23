@@ -2,7 +2,7 @@
   "name": "timberland-ai-page-builder-mcp-bridge",
   "version": "0.1.0",
   "private": true,
-  "description": "Stdio MCP bridge for the Timberland AI Page Builder WordPress plugin. Read only in this version.",
+  "description": "Stdio MCP bridge for the Timberland AI Page Builder WordPress plugin. Reads the site and makes or updates draft pages only.",
   "type": "module",
   "engines": { "node": ">=18" },
   "bin": { "taipb-mcp": "./server.mjs" },

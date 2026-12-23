@@ -40,10 +40,7 @@ final class McpDrafts
         if (!ConversationStore::ready()) {
             return new \WP_Error('taipb_mcp_unavailable', 'The draft writer is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
         }
-        if (mb_strlen($markup) > self::MAX_MARKUP) {
-            return new \WP_Error('taipb_mcp_input', 'The markup is longer than ' . self::MAX_MARKUP . ' characters. Send fewer blocks.', ['status' => 413]);
-        }
-        if ($title === '' || mb_strlen($title) > self::MAX_TITLE || trim($markup) === '') {
+        if ($title === '' || mb_strlen($title) > self::MAX_TITLE || trim($markup) === '' || mb_strlen($markup) > self::MAX_MARKUP) {
             return new \WP_Error('taipb_mcp_input', 'Send a title (up to ' . self::MAX_TITLE . ' characters) and block markup.', ['status' => 400]);
         }
         $before = '';
@@ -163,7 +160,7 @@ final class McpDrafts
             if (str_starts_with($text, 'Incomplete earlier request')) {
                 return new \WP_Error('taipb_apply_stuck', 'An earlier attempt with this id did not finish and cannot be resumed. Prepare the change again and ask an administrator if it repeats.', ['status' => 409]);
             }
-            if (in_array($text, self::SHOWN, true) || str_starts_with($text, 'Development is pending')) {
+            if (in_array($text, self::SHOWN, true) || ($e instanceof \RuntimeException && str_starts_with($text, 'Development is pending'))) {
                 return new \WP_Error('taipb_mcp_refused', $text, ['status' => 409]);
             }
             if (str_starts_with($text, 'Request key unavailable')) {

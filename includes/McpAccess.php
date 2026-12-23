@@ -314,6 +314,10 @@ final class McpAccess
                 $row = self::get($userId);
                 if ($row !== null) {
                     $wpdb->delete(McpRuntime::accessTable(), ['user_id' => $userId]);
+                    // The application password belongs to the account (on a network, to every site), so leaving a site must not leave it working.
+                    if ($event === 'removed_from_site' && (string) $row['credential_uuid'] !== '') {
+                        self::deleteCredential($userId, (string) $row['credential_uuid'], get_current_user_id());
+                    }
                     self::audit($event, $userId, get_current_user_id(), 'status was ' . (string) $row['status']);
                 }
             }

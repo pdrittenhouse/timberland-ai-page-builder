@@ -279,7 +279,8 @@ final class McpRestController
                 'width' => is_array($meta) ? (int) ($meta['width'] ?? 0) : 0, 'height' => is_array($meta) ? (int) ($meta['height'] ?? 0) : 0, 'uploaded_gmt' => (string) $att->post_date_gmt,
             ];
         }
-        return $this->respond(['note' => self::DATA_NOTE, 'media' => $rows, 'total' => count($readable), 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < count($readable), 'scan_limited' => count($ids) >= self::SCAN_MAX]);
+        return $this->respond(['note' => self::DATA_NOTE, 'media' => $rows, 'total' => count($readable), 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < count($readable), 'scan_limited' => count($ids) >= self::SCAN_MAX]
+            + (count($ids) >= self::SCAN_MAX ? ['scan_note' => 'Only the ' . self::SCAN_MAX . ' most recent matches were looked at. Narrow the search to see the rest.'] : []));
     }
 
     /**
