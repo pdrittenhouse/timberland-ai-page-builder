@@ -32,12 +32,14 @@ final class ConversationFoundationTest extends TestCase
 
     public function test_oversized_tool_result_is_returned_as_actionable_text_not_an_exception(): void
     {
-        $dispatch = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', 16385));
+        $dispatch = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', ConversationValidator::MAX_TOOL_RESULT_BYTES + 1));
         $result = $dispatch('lookup', []);
         self::assertStringStartsWith('UNAVAILABLE:', $result);
         self::assertStringContainsString('fewer blocks', $result);
-        $ok = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', 16384));
-        self::assertSame(16384, strlen($ok('lookup', [])));
+        $ok = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', ConversationValidator::MAX_TOOL_RESULT_BYTES));
+        self::assertSame(ConversationValidator::MAX_TOOL_RESULT_BYTES, strlen($ok('lookup', [])));
+        $over = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => str_repeat('x', ConversationValidator::MAX_TOOL_RESULT_BYTES + 1));
+        self::assertStringStartsWith('UNAVAILABLE:', $over('lookup', []));
         $bad = ConversationValidator::dispatcher([['name' => 'lookup']], fn() => 5);
         $this->expectException(\LengthException::class);
         $bad('lookup', []);
