@@ -19,6 +19,7 @@ final class ConversationRestController
     private const NAMESPACE = 'taipb/v1';
     private const MAX_USAGE_ENTRIES = 100;
     private const MAX_MESSAGE_CHARS = 20000;
+    private const MAX_EDITOR_CONTENT = 60000; // characters of block markup the browser may send as context
     private const MAX_TITLE_CHARS = 100; // 100 "&" become 500 characters once WordPress filters the title; the limit is 512
     private const HISTORY_REPLY_CHARS = 19000; // ConversationValidator refuses a history message over 20000
     private const PAGE_SIZE = 30;
@@ -53,6 +54,7 @@ final class ConversationRestController
                 'args' => [
                     'title' => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
                     'target' => ['type' => 'integer', 'default' => 0, 'minimum' => 0],
+                    'post_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0],
                 ]],
         ]);
         register_rest_route(self::NAMESPACE, '/conversations/' . $uuid, [
@@ -66,6 +68,9 @@ final class ConversationRestController
                 'message' => ['required' => true, 'type' => 'string'],
                 'revision' => ['required' => true, 'type' => 'integer', 'minimum' => 1],
                 'model' => ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field'],
+                // Editor conversations only: what the person is working on, as block markup, and how much of the page it is.
+                'scope' => ['type' => 'string', 'enum' => ['page', 'selection']],
+                'content' => ['type' => 'string'],
             ],
         ]);
         register_rest_route(self::NAMESPACE, '/conversations/' . $uuid . '/apply', [
@@ -105,14 +110,23 @@ final class ConversationRestController
             return $off;
         }
         $target = (int) $request->get_param('target');
+        $postId = (int) $request->get_param('post_id');
         $title = $this->title((string) $request->get_param('title'));
-        try {
-            DraftProposal::context($target); // refuses a target that conversations may not edit, before anything is stored
-        } catch (\RuntimeException $e) {
-            return new \WP_Error('taipb_conversation_target', $e->getMessage(), ['status' => 409]);
+        if ($postId > 0) {
+            // An editor conversation belongs to the page open in the block editor; its content comes from the browser on each turn.
+            $page = get_post($postId);
+            if ($target !== 0 || !$page || $page->post_type !== 'page' || !current_user_can('edit_post', $postId)) {
+                return new \WP_Error('taipb_conversation_target', 'Conversations can only be linked to a page you can edit.', ['status' => 409]);
+            }
+        } else {
+            try {
+                DraftProposal::context($target); // refuses a target that conversations may not edit, before anything is stored
+            } catch (\RuntimeException $e) {
+                return new \WP_Error('taipb_conversation_target', $e->getMessage(), ['status' => 409]);
+            }
         }
         $uuid = strtolower(wp_generate_uuid4());
-        $payload = ['title' => $title, 'target' => $target, 'messages' => [],
+        $payload = ['title' => $title, 'target' => $target, 'post_id' => $postId, 'messages' => [],
             'proposal' => null, 'applied' => null, 'usage' => []];
         if (ConversationStore::save($uuid, 0, $payload) !== 1) {
             return new \WP_Error('taipb_conversation_store', 'The conversation could not be saved.', ['status' => 500]);
@@ -179,9 +193,18 @@ final class ConversationRestController
         $target = (int) ($payload['target'] ?? 0);
         $title = $this->title((string) ($payload['title'] ?? '')) ?: ($this->title($message) ?: 'Conversation');
 
+        $postId = (int) ($payload['post_id'] ?? 0);
+        $scope = (string) $request->get_param('scope');
+        $content = (string) $request->get_param('content');
         // Everything the person or the page can get wrong is checked before the billed call.
         try {
-            DraftProposal::context($target);
+            if ($postId > 0) {
+                if (!in_array($scope, ['page', 'selection'], true) || mb_strlen($content) > self::MAX_EDITOR_CONTENT) {
+                    return new \WP_Error('taipb_conversation_input', 'Send the page or the selected blocks (up to ' . self::MAX_EDITOR_CONTENT . ' characters of markup).', ['status' => 400]);
+                }
+            } else {
+                DraftProposal::context($target);
+            }
             ConversationValidator::messages($messages, ConversationValidator::DEFAULT_LIMITS);
         } catch (\InvalidArgumentException | \LengthException) {
             return new \WP_Error('taipb_conversation_input', 'The conversation is too long to continue. Start a new one.', ['status' => 400]);
@@ -192,26 +215,32 @@ final class ConversationRestController
         try {
             $model = (string) $request->get_param('model');
             $client = ($this->client_factory)($model !== '' ? $model : null);
-            $turn = ConversationTurn::propose($client, $target, $title, $messages);
+            if ($postId > 0) {
+                $turn = ConversationTurn::proposeForEditor($client, $postId, $scope, $content, $messages);
+                $markup = $turn['analysis']['markup'];
+                $stored = ['mode' => 'editor', 'scope' => $scope, 'post_id' => $postId, 'markup' => $markup, 'base_hash' => hash('sha256', $content)];
+            } else {
+                $turn = ConversationTurn::propose($client, $target, $title, $messages);
+                $proposal = $turn['proposal'];
+                $markup = $proposal->markup;
+                $stored = ['target' => $proposal->target, 'title' => $proposal->title, 'markup' => $markup,
+                    'references' => $proposal->references, 'context' => $proposal->inspection['context']];
+            }
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
 
-        $proposal = $turn['proposal'];
         // A long reply stays out of the history (the validator refuses long messages); the proposal itself is kept separately.
-        $reply = mb_strlen($proposal->markup) > self::HISTORY_REPLY_CHARS
-            ? '[A proposal of ' . mb_strlen($proposal->markup) . ' characters was prepared. It is shown separately and is not kept in the history.]'
-            : $proposal->markup;
+        $reply = mb_strlen($markup) > self::HISTORY_REPLY_CHARS
+            ? '[A proposal of ' . mb_strlen($markup) . ' characters was prepared. It is shown separately and is not kept in the history.]'
+            : $markup;
         $messages[] = ['role' => 'assistant', 'content' => $reply];
         $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
         $entry = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
         $usage[] = $entry;
         $payload['title'] = $title;
         $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
-        $payload['proposal'] = [
-            'target' => $proposal->target, 'title' => $proposal->title, 'markup' => $proposal->markup,
-            'references' => $proposal->references, 'context' => $proposal->inspection['context'],
-        ];
+        $payload['proposal'] = $stored;
         // Older turns are dropped (oldest pair first) rather than losing a reply that was paid for.
         $payload['messages'] = $messages;
         while (!$this->fits($payload) && count($payload['messages']) > 2) {
@@ -244,6 +273,9 @@ final class ConversationRestController
             return new \WP_Error('taipb_conversation_request', 'request_id must be a version 4 UUID.', ['status' => 400]);
         }
         $payload = $row['payload'];
+        if ((int) ($payload['post_id'] ?? 0) > 0) {
+            return new \WP_Error('taipb_conversation_editor', 'This conversation belongs to a page. Apply its proposals in the block editor.', ['status' => 409]);
+        }
         if (is_array($payload['applied'] ?? null)) {
             return new \WP_Error('taipb_conversation_applied', 'This conversation already created a draft.', ['status' => 409]);
         }
@@ -361,24 +393,33 @@ final class ConversationRestController
     private function view(string $uuid, int $revision, array $payload): array
     {
         $proposal = null;
-        if (is_array($payload['proposal'] ?? null)) {
+        $stored = is_array($payload['proposal'] ?? null) ? $payload['proposal'] : null;
+        if ($stored !== null && ($stored['mode'] ?? '') === 'editor') {
+            // Editor proposals are checked again on every view; the browser compares base_hash with the page as it is now.
+            $analysis = DraftProposal::analyze((string) $stored['markup']);
+            $proposal = ['mode' => 'editor', 'scope' => (string) $stored['scope'], 'title' => '', 'markup' => $analysis['markup'], 'target' => 0,
+                'digest' => hash('sha256', $analysis['markup'] . '|' . (string) $stored['base_hash']), 'base_hash' => (string) $stored['base_hash'],
+                'validation' => $analysis['validation'], 'blocks' => $analysis['blocks'], 'stale' => false];
+        } elseif ($stored !== null) {
             try {
-                $built = DraftProposal::inspect((array) $payload['proposal']['context'], (string) $payload['proposal']['title'],
-                    (string) $payload['proposal']['markup'], (array) $payload['proposal']['references']);
+                $built = DraftProposal::inspect((array) $stored['context'], (string) $stored['title'], (string) $stored['markup'], (array) $stored['references']);
                 $proposal = ['title' => $built->title, 'markup' => $built->markup, 'target' => $built->target, 'digest' => $built->digest(),
                     'validation' => $built->inspection['validation'], 'blocks' => $built->inspection['blocks'], 'stale' => false];
             } catch (\Throwable) {
                 // The page or site changed since the proposal; show it as unusable rather than hiding the history.
-                $proposal = ['title' => (string) $payload['proposal']['title'], 'markup' => (string) $payload['proposal']['markup'],
-                    'target' => (int) $payload['proposal']['target'], 'digest' => '', 'validation' => ['valid' => false, 'errors' => []],
+                $proposal = ['title' => (string) $stored['title'], 'markup' => (string) $stored['markup'],
+                    'target' => (int) $stored['target'], 'digest' => '', 'validation' => ['valid' => false, 'errors' => []],
                     'blocks' => [], 'stale' => true];
             }
         }
+        $postId = (int) ($payload['post_id'] ?? 0);
         return [
             'uuid' => $uuid,
             'revision' => $revision,
             'title' => (string) ($payload['title'] ?? ''),
             'target' => (int) ($payload['target'] ?? 0),
+            'post_id' => $postId,
+            'edit_url' => $postId > 0 ? get_edit_post_link($postId, 'raw') : null,
             'messages' => array_values((array) ($payload['messages'] ?? [])),
             'proposal' => $proposal,
             'applied' => is_array($payload['applied'] ?? null) ? $payload['applied'] : null,

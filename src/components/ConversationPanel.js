@@ -1,0 +1,222 @@
+import { Button, Notice, PanelBody, RadioControl, TextareaControl } from '@wordpress/components';
+import { useDispatch, useSelect, select as dataSelect } from '@wordpress/data';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
+import { parse, serialize } from '@wordpress/blocks';
+import apiFetch from '@wordpress/api-fetch';
+import { sha256 } from '../conversation/sha256';
+
+const BASE = '/taipb/v1/conversations';
+
+function errorText(error) {
+    return (error && error.message) || 'Something went wrong.';
+}
+
+/** The blocks a scope covers right now, and their markup. Selection is whatever is selected at the time of asking. */
+function scopeBlocks(scope) {
+    const editor = dataSelect('core/block-editor');
+    if (scope === 'selection') {
+        const ids = editor.getSelectedBlockClientIds();
+        return { ids, blocks: ids.map((id) => editor.getBlock(id)).filter(Boolean) };
+    }
+    const blocks = editor.getBlocks();
+    return { ids: blocks.map((b) => b.clientId), blocks };
+}
+
+function scopeMarkup(scope) {
+    return serialize(scopeBlocks(scope).blocks);
+}
+
+export default function ConversationPanel({ postId, postType }) {
+    const [view, setView] = useState(null);
+    const [text, setText] = useState('');
+    const [scope, setScope] = useState('page');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [appliedDigest, setAppliedDigest] = useState('');
+    const [fresh, setFresh] = useState(null); // null = not checked, true/false = the scope still matches the proposal's base
+    const loadedFor = useRef(null);
+
+    const selectedCount = useSelect((select) => select('core/block-editor')?.getSelectedBlockClientIds?.().length || 0, []);
+    // A new array whenever any block changes, so a manual edit is noticed straight away.
+    const blocksNow = useSelect((select) => select('core/block-editor')?.getBlocks?.(), []);
+    const { replaceBlocks, insertBlocks } = useDispatch('core/block-editor');
+
+    // Resume the newest conversation linked to this page, if there is one.
+    const resume = useCallback(async () => {
+        try {
+            const data = await apiFetch({ path: BASE });
+            const mine = data.conversations.find((c) => c.post_id === postId);
+            if (mine) {
+                setView(await apiFetch({ path: BASE + '/' + mine.uuid }));
+            }
+        } catch (e) {
+            if (!e || e.code !== 'taipb_conversations_off') {
+                setError(errorText(e));
+            }
+        }
+    }, [postId]);
+
+    useEffect(() => {
+        if (postType === 'page' && postId && loadedFor.current !== postId) {
+            loadedFor.current = postId;
+            resume();
+        }
+    }, [postId, postType, resume]);
+
+    const proposal = view && view.proposal && view.proposal.mode === 'editor' ? view.proposal : null;
+
+    // Is the part of the page the proposal was written for still exactly what the model saw?
+    const check = useCallback(async () => {
+        if (!proposal) {
+            setFresh(null);
+            return null;
+        }
+        const now = await sha256(scopeMarkup(proposal.scope));
+        const same = now === proposal.base_hash;
+        setFresh(same);
+        return same;
+    }, [proposal]);
+
+    useEffect(() => {
+        check();
+    }, [check, selectedCount, blocksNow]);
+
+    if (postType !== 'page') {
+        return (
+            <PanelBody title="Conversation" initialOpen={false}>
+                <p>Conversations work on pages.</p>
+            </PanelBody>
+        );
+    }
+
+    const start = async () => {
+        setError('');
+        setNotice('');
+        try {
+            setView(await apiFetch({ path: BASE, method: 'POST', data: { post_id: postId } }));
+            setAppliedDigest('');
+        } catch (e) {
+            setError(errorText(e));
+        }
+    };
+
+    const send = async () => {
+        if (!text.trim() || busy) {
+            return;
+        }
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            let current = view;
+            if (!current) {
+                current = await apiFetch({ path: BASE, method: 'POST', data: { post_id: postId } });
+            }
+            if (scope === 'selection' && scopeBlocks('selection').blocks.length === 0) {
+                setError('Select the blocks you want changed first, or choose Whole page.');
+                return;
+            }
+            const next = await apiFetch({
+                path: BASE + '/' + current.uuid + '/turn',
+                method: 'POST',
+                data: { message: text, revision: current.revision, scope, content: scopeMarkup(scope) },
+            });
+            setView(next);
+            setText('');
+            setAppliedDigest('');
+        } catch (e) {
+            setError(errorText(e));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const apply = async () => {
+        setError('');
+        setNotice('');
+        if (!proposal || !proposal.validation.valid) {
+            return;
+        }
+        // Re-check at the moment of applying: a manual edit since the proposal was made must not be overwritten.
+        if (!(await check())) {
+            setError('The page changed since this proposal was prepared. Ask again so it is based on the current content.');
+            return;
+        }
+        const { ids } = scopeBlocks(proposal.scope);
+        const blocks = parse(proposal.markup).filter((b) => b.name !== 'core/freeform' || (b.attributes && b.attributes.content && b.attributes.content.trim()));
+        if (blocks.length === 0 || blocks.some((b) => b.isValid === false)) {
+            setError('The proposal could not be turned into valid blocks. Nothing was changed.');
+            return;
+        }
+        if (ids.length > 0) {
+            replaceBlocks(ids, blocks);
+        } else {
+            insertBlocks(blocks);
+        }
+        setAppliedDigest(proposal.digest);
+        setNotice('Applied to the editor. Use Undo to take it back, and save the page when you are happy with it.');
+    };
+
+    const applied = proposal && appliedDigest === proposal.digest;
+    const errors = proposal ? proposal.validation.errors || [] : [];
+    const warnings = proposal ? proposal.validation.warnings || [] : [];
+
+    return (
+        <PanelBody title="Conversation" initialOpen={true}>
+            {!view && <p>Describe the change you want. Nothing changes until you review and apply a proposal.</p>}
+            {view && view.messages.length > 0 && (
+                <ol className="taipb-conv-messages" aria-label="Messages">
+                    {view.messages.map((m, i) => (
+                        <li key={i} className={'taipb-conv-msg taipb-conv-' + m.role}>
+                            <strong>{m.role === 'user' ? 'You' : 'Assistant'}</strong>
+                            <pre>{m.content}</pre>
+                        </li>
+                    ))}
+                </ol>
+            )}
+            {proposal && !applied && (
+                <div className="taipb-conv-proposal">
+                    <strong>Proposal</strong> ({proposal.scope === 'page' ? 'whole page' : 'selected blocks'})
+                    <p className={proposal.validation.valid ? 'taipb-conv-ok' : 'taipb-conv-bad'}>
+                        {proposal.validation.valid ? 'Passed validation.' : 'Did not pass validation.'}
+                    </p>
+                    {errors.length > 0 && <ul className="taipb-conv-bad">{errors.map((e, i) => <li key={i}>{String(e)}</li>)}</ul>}
+                    {warnings.length > 0 && <ul className="taipb-conv-warn">{warnings.map((e, i) => <li key={i}>{String(e)}</li>)}</ul>}
+                    <p>Blocks: {(proposal.blocks || []).join(', ') || 'none'}</p>
+                    <details>
+                        <summary>Block markup (text)</summary>
+                        <pre className="taipb-conv-markup">{proposal.markup}</pre>
+                    </details>
+                    {fresh === false && (
+                        <Notice status="warning" isDismissible={false}>
+                            The page changed since this was prepared. Ask again to get a proposal for the current content.
+                        </Notice>
+                    )}
+                    <Button variant="primary" onClick={apply} disabled={!proposal.validation.valid || fresh === false || busy}>
+                        Apply to the editor
+                    </Button>
+                </div>
+            )}
+            {notice && <Notice status="success" isDismissible={false}>{notice}</Notice>}
+            {error && <Notice status="error" isDismissible={false}>{error}</Notice>}
+            <RadioControl
+                label="Apply to"
+                selected={scope}
+                options={[
+                    { label: 'Whole page', value: 'page' },
+                    { label: selectedCount > 0 ? 'Selected blocks (' + selectedCount + ')' : 'Selected blocks (none selected)', value: 'selection', disabled: selectedCount === 0 },
+                ]}
+                onChange={setScope}
+            />
+            <TextareaControl label="Message" value={text} onChange={setText} rows={4} disabled={busy} maxLength={6000} />
+            <Button variant="primary" onClick={send} disabled={busy || !text.trim()} isBusy={busy}>
+                {busy ? 'Waiting for a proposal…' : 'Send'}
+            </Button>
+            <span className="screen-reader-text" role="status" aria-live="polite">{busy ? 'Waiting for a proposal' : ''}</span>
+            {view && (
+                <Button variant="link" onClick={start} disabled={busy} style={{ marginLeft: 12 }}>New conversation</Button>
+            )}
+        </PanelBody>
+    );
+}

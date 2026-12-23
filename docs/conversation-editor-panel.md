@@ -1,0 +1,16 @@
+# Conversation panel in the block editor
+
+A **Conversation** panel sits at the top of the AI Page Builder sidebar when conversations are on and the user may use them. It works on pages.
+
+How it differs from the dashboard: the open editor is authoritative. Nothing is read from or written to the stored page. On each message the browser sends the markup of the scope you chose (the whole page, or the blocks you have selected) and the server shows it to the model as the current content. The reply is block markup for that scope, validated on the server (the same checks as dashboard proposals, without a page or site context). **Apply to the editor** then replaces exactly that scope with the editor's own block API, so WordPress Undo works, and you save or publish the page as you normally would. The server's draft-creating `apply` route refuses editor conversations.
+
+Safety:
+- The server stores a hash of the scope content the model saw (`base_hash`). Before applying, and whenever you edit, the browser hashes the current scope and compares. After a manual edit the proposal cannot be applied ("The page changed since this was prepared. Ask again").
+- A proposal that fails validation, or parses into invalid blocks, cannot be applied.
+- Selection proposals apply only while the same blocks are selected.
+- A pending development handoff for the page refuses the turn, as it does for one-shot generation.
+- Content sent as context is limited to 60,000 characters of markup. Larger pages need a selection.
+
+History is stored per user like any conversation (retention and erasure unchanged). The panel resumes the newest conversation linked to the page. Conversations linked to a page show in the dashboard read-only, with a link to continue in the editor.
+
+Not yet connected: generation receipts and post-publish verification enrollment for applied proposals, and references from Figma and images (later milestones).

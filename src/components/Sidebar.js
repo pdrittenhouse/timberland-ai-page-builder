@@ -15,6 +15,7 @@ import GenerationStatePanel from './GenerationStatePanel';
 import DevelopmentHandoffPanel from './DevelopmentHandoffPanel';
 import InsertButton from './InsertButton';
 import HistoryPanel from './HistoryPanel';
+import ConversationPanel from './ConversationPanel';
 
 export default function Sidebar() {
     const postType = useSelect(
@@ -27,8 +28,11 @@ export default function Sidebar() {
         []
     );
 
+    const conversations = useSelect(() => !!window.taipbSettings?.conversations, []);
+
     return (
         <>
+            {conversations && <ConversationPanel postId={postId} postType={postType} />}
             <PanelBody title="Generate Layout" initialOpen={true}>
                 <ModelSelector />
                 <GenerationModeToggle />

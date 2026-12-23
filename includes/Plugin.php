@@ -286,6 +286,7 @@ class Plugin
             'nonce' => wp_create_nonce('wp_rest'),
             'postType' => get_post_type(),
             'canManage' => current_user_can('manage_options'),
+            'conversations' => ConversationDashboard::available(),
             'models' => self::get_available_models(),
             'defaultModel' => self::get_settings()['model'] ?? 'claude-sonnet-5-5',
         ]);

@@ -61,32 +61,17 @@ final class DraftProposal
             'extended' => defined('TIMBERLAND_EXTENDED_FILE')];
     }
 
-    public static function inspect(array $context, string $title, string $markup, array $references = []): self
+    /**
+     * Everything inspect() learns from the markup itself, without a page or site context (the editor panel has none: the open editor is
+     * authoritative there). Returns the canonical markup, its block names, the validation result and the pattern usage.
+     *
+     * @return array{markup:string,blocks:array,validation:array,patterns:array}
+     */
+    public static function analyze(string $markup): array
     {
-        $target = $context['target'] ?? -1;
-        if (self::context($target) !== $context) {
-            throw new \RuntimeException('Draft or site context changed. Review a fresh proposal.');
-        }
-        if (count($references) > 12 || strlen($title) > 512 || trim($title) === '' || sanitize_text_field($title) !== $title) {
-            throw new \InvalidArgumentException('Invalid title or reference count.');
-        }
-        foreach ($references as $reference) {
-            if (!is_string($reference) || !preg_match('/^(figma|image|brief):[a-zA-Z0-9_:-]{1,128}$/D', $reference)) {
-                throw new \InvalidArgumentException('Expected an opaque reference identity.');
-            }
-        }
         // Canonical block serialization (what core's kses pass would produce): spacing, escapes and `wp:core/` prefixes stop being a reason to reject.
         $canonicalErrors = [];
         $markup = self::canonicalize($markup, $canonicalErrors);
-        // What WordPress will store for this user. The kses title filter expects slashed input and returns slashed output, as wp_insert_post() receives it.
-        $stored = wp_unslash(sanitize_post_field('post_title', wp_slash($title), max(0, $target), 'db'));
-        if (!is_string($stored) || trim($stored) === '') {
-            throw new \InvalidArgumentException('Invalid title or reference count.');
-        }
-        if (strlen($stored) > 512) {
-            throw new \InvalidArgumentException('Invalid title or reference count.'); // filtering can lengthen a title (& becomes &amp;)
-        }
-        $title = $stored;
         $names = StructureContract::markup_blocks($markup);
         $validation = self::validate($markup);
         foreach ($canonicalErrors as $error) {
@@ -108,6 +93,37 @@ final class DraftProposal
         $patterns = [];
         self::checkBlocks(parse_blocks($markup), $patterns, $validation['errors']);
         $validation['valid'] = $validation['valid'] && !$validation['errors'];
+        return ['markup' => $markup, 'blocks' => $names, 'validation' => $validation, 'patterns' => $patterns];
+    }
+
+    public static function inspect(array $context, string $title, string $markup, array $references = []): self
+    {
+        $target = $context['target'] ?? -1;
+        if (self::context($target) !== $context) {
+            throw new \RuntimeException('Draft or site context changed. Review a fresh proposal.');
+        }
+        if (count($references) > 12 || strlen($title) > 512 || trim($title) === '' || sanitize_text_field($title) !== $title) {
+            throw new \InvalidArgumentException('Invalid title or reference count.');
+        }
+        foreach ($references as $reference) {
+            if (!is_string($reference) || !preg_match('/^(figma|image|brief):[a-zA-Z0-9_:-]{1,128}$/D', $reference)) {
+                throw new \InvalidArgumentException('Expected an opaque reference identity.');
+            }
+        }
+        $analysis = self::analyze($markup);
+        $markup = $analysis['markup'];
+        // What WordPress will store for this user. The kses title filter expects slashed input and returns slashed output, as wp_insert_post() receives it.
+        $stored = wp_unslash(sanitize_post_field('post_title', wp_slash($title), max(0, $target), 'db'));
+        if (!is_string($stored) || trim($stored) === '') {
+            throw new \InvalidArgumentException('Invalid title or reference count.');
+        }
+        if (strlen($stored) > 512) {
+            throw new \InvalidArgumentException('Invalid title or reference count.'); // filtering can lengthen a title (& becomes &amp;)
+        }
+        $title = $stored;
+        $names = $analysis['blocks'];
+        $validation = $analysis['validation'];
+        $patterns = $analysis['patterns'];
         return new self($context['site'], $context['user'], $target, $context['base'], $title, $markup, $references, [
             'version' => 1, 'context' => $context, 'blocks' => $names, 'patterns' => $patterns,
             'plan' => ['operation' => $target ? 'update-draft' : 'create-draft',

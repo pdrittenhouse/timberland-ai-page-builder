@@ -13,10 +13,10 @@ function ok(bool $c, string $label): void { if (!$c) { throw new LogicException(
 
 $markup = '<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->';
 $fake = new class($markup) implements ConversationClient {
-    public int $count = 0; public string $reply;
+    public int $count = 0; public string $reply; public string $system = '';
     public function __construct(string $m) { $this->reply = $m; }
     public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
-        ++$this->count;
+        ++$this->count; $this->system = $s;
         return ['content' => $this->reply, 'model' => 'fixture', 'calls' => [['input_tokens' => 10, 'output_tokens' => 5, 'cache_read_tokens' => null, 'cache_write_tokens' => null]], 'stop_reason' => 'end_turn', 'tool_turns' => 0];
     }
 };
@@ -220,6 +220,37 @@ Store::save($dc, $row['revision'], $row['payload']);
 ok(call('DELETE', "/conversations/$dc")->get_status() === 409 && Store::load($dc) !== null, 'delete refused during a recent claim');
 $row = Store::load($dc); $row['payload']['applying']['at'] = time() - 3600; Store::save($dc, $row['revision'], $row['payload']);
 ok(call('DELETE', "/conversations/$dc")->get_status() === 200 && Store::load($dc) === null, 'delete allowed once the claim is abandoned');
+// --- Editor conversations (S3): the browser sends the scope; nothing is read from or written to the stored page.
+$pubPost = get_post($pub);
+$ec = call('POST', '/conversations', ['post_id' => $pub]);
+ok($ec->get_status() === 201 && $ec->get_data()['post_id'] === $pub, 'editor conversation on a published page the user can edit');
+$eu = $ec->get_data()['uuid'];
+ok(call('POST', '/conversations', ['post_id' => 999999])->get_status() === 409, 'editor conversation refused for a missing page');
+ok(call('POST', '/conversations', ['post_id' => $pub, 'target' => $dr])->get_status() === 409, 'post_id and target cannot be combined');
+$pageBefore = get_post($pub)->post_content;
+$bad1 = call('POST', "/conversations/$eu/turn", ['message' => 'Change it', 'revision' => 1]);
+$countBefore = $fake->count;
+ok($bad1->get_status() === 400 && $fake->count === $countBefore, 'editor turn needs scope and content, before any provider call');
+$bad2 = call('POST', "/conversations/$eu/turn", ['message' => 'Change it', 'revision' => 1, 'scope' => 'page', 'content' => str_repeat('x', 60001)]);
+ok($bad2->get_status() === 400 && $fake->count === $countBefore, 'oversized editor content refused before the provider call');
+$ctxMarkup = '<!-- wp:paragraph --><p>Old text</p><!-- /wp:paragraph -->';
+$fake->reply = '<!-- wp:paragraph --><p>New text</p><!-- /wp:paragraph -->';
+$et = call('POST', "/conversations/$eu/turn", ['message' => 'Reword it', 'revision' => 1, 'scope' => 'selection', 'content' => $ctxMarkup]);
+$etd = $et->get_data();
+ok($et->get_status() === 200 && $etd['proposal']['mode'] === 'editor' && $etd['proposal']['scope'] === 'selection'
+    && $etd['proposal']['base_hash'] === hash('sha256', $ctxMarkup) && str_contains($etd['proposal']['markup'], 'New text'), 'editor turn returns a scoped proposal with the base hash');
+ok(str_contains($fake->system, 'Old text') && str_contains($fake->system, 'the blocks they selected'), 'the model is shown the scope content');
+ok(get_post($pub)->post_content === $pageBefore, 'the stored page was not touched');
+$ea = call('POST', "/conversations/$eu/apply", ['request_id' => wp_generate_uuid4(), 'digest' => $etd['proposal']['digest'], 'revision' => $etd['revision']]);
+ok($ea->get_status() === 409 && $ea->get_data()['code'] === 'taipb_conversation_editor', 'server apply refused for editor conversations');
+ok(call('GET', '/conversations')->get_data()['conversations'][0]['post_id'] !== null, 'list exposes post_id');
+wp_set_current_user($other);
+ok(call('POST', '/conversations', ['post_id' => $pub])->get_status() === 201, 'an editor may start one on a page they can edit');
+$contrib = wp_insert_user(['user_login' => 'con-' . $u, 'user_pass' => wp_generate_password(), 'role' => 'contributor']);
+wp_set_current_user($contrib);
+ok(in_array(call('POST', '/conversations', ['post_id' => $pub])->get_status(), [401, 403], true), 'contributor cannot start conversations');
+wp_set_current_user($owner);
+wp_delete_user($contrib);
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";

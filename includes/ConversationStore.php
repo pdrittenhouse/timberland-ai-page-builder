@@ -128,7 +128,7 @@ final class ConversationStore
     /**
      * The caller's own conversations, newest first. Payloads are decoded only to pick out a title and counts.
      *
-     * @return list<array{uuid:string,revision:int,updated_at:int,title:string,messages:int,has_proposal:bool}>
+     * @return list<array{uuid:string,revision:int,updated_at:int,title:string,messages:int,has_proposal:bool,post_id:int}>
      */
     public static function summaries(int $limit = 50, int $offset = 0): array
     {
@@ -155,6 +155,7 @@ final class ConversationStore
                 'title' => is_string($payload['title'] ?? null) ? $payload['title'] : '',
                 'messages' => is_array($payload['messages'] ?? null) ? count($payload['messages']) : 0,
                 'has_proposal' => is_array($payload['proposal'] ?? null),
+                'post_id' => (int) ($payload['post_id'] ?? 0),
             ];
         }
         return $out;

@@ -41,7 +41,10 @@ function Proposal({ view, onApply, applying, applyError, reviewed, setReviewed }
                 <summary>Block markup (shown as text, never rendered)</summary>
                 <pre className="taipb-markup">{p.markup}</pre>
             </details>
-            {!view.applied && (
+            {p.mode === 'editor' && (
+                <p>This proposal belongs to a page. Apply it in the block editor{view.edit_url ? <> (<a href={view.edit_url}>open the page</a>)</> : ''}.</p>
+            )}
+            {!view.applied && p.mode !== 'editor' && (
                 <div className="taipb-apply">
                     <label>
                         <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
@@ -218,7 +221,10 @@ function Conversation({ uuid, onChanged, onDeleted }) {
                 reviewed={reviewed}
                 setReviewed={setReviewed}
             />
-            {!done && !view.applying && (
+            {view.post_id > 0 && (
+                <p>This conversation belongs to a page. Continue it in the block editor{view.edit_url ? <> (<a href={view.edit_url}>open the page</a>)</> : ''}.</p>
+            )}
+            {!done && !view.applying && !(view.post_id > 0) && (
                 <div className="taipb-composer">
                     <label htmlFor="taipb-message">Message</label>
                     <textarea

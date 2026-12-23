@@ -539,3 +539,13 @@
     width: 100%;
     max-width: 100%;
 }
+
+/* Conversation panel */
+.taipb-conv-messages { list-style: none; margin: 0 0 12px; padding: 0; max-height: 260px; overflow: auto; }
+.taipb-conv-msg { border: 1px solid #dcdcde; padding: 6px 8px; margin-bottom: 6px; background: #fff; }
+.taipb-conv-assistant { border-left: 3px solid #2271b1; }
+.taipb-conv-msg pre, .taipb-conv-markup { white-space: pre-wrap; word-break: break-word; margin: 2px 0 0; font-size: 11px; font-family: ui-monospace, monospace; }
+.taipb-conv-proposal { border: 1px solid #c3c4c7; padding: 8px; margin: 8px 0; background: #fff; }
+.taipb-conv-ok { color: #00630b; }
+.taipb-conv-bad { color: #b32d2e; }
+.taipb-conv-warn { color: #8a5a00; }
