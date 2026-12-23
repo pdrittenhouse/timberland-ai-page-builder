@@ -56,6 +56,8 @@ ok(McpGate::shouldRefuse($app, false, false, true, false) === false && McpGate::
 ok(McpGate::shouldRefuse(wp_generate_uuid4(), false, true, false, false) === false && McpGate::shouldRefuse('', false, true, false, false) === false, 'any other application is never refused here');
 // Deactivation and uninstall remove what the plugin issued, and only that.
 ok(McpAccess::deleteAllCredentials() >= 1 && WP_Application_Passwords::get_user_application_password($ed, $mcp['uuid']) === null, 'deleting what the plugin issued removes the MCP connection');
+ok(McpAccess::get($ed)['credential_uuid'] === '' && in_array('credential_deleted', array_column(McpAccess::history(5), 'event'), true), 'the approval no longer points at it, and the deletion is audited');
+wp_set_current_user($ed); ok(!is_wp_error(McpAccess::createConnection($ed)), 'after that the person can make a new connection');
 ok(WP_Application_Passwords::get_user_application_password($ed, $other[1]['uuid']) !== null, 'and leaves a person\'s own application password');
 // The XML-RPC / non-REST refusal, called as core calls it.
 $err = new WP_Error();

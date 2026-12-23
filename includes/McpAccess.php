@@ -296,11 +296,17 @@ final class McpAccess
      */
     public static function deleteAllCredentials(): int
     {
+        global $wpdb;
         $count = 0;
         foreach (get_users(['meta_key' => \WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, 'fields' => 'ID', 'number' => -1, 'blog_id' => 0]) as $userId) {
             foreach (\WP_Application_Passwords::get_user_application_passwords((int) $userId) as $item) {
                 if (hash_equals(self::APP_ID, (string) ($item['app_id'] ?? '')) && true === \WP_Application_Passwords::delete_application_password((int) $userId, (string) $item['uuid'])) {
                     $count++;
+                    // Keep the approval rows honest (on this site): no dangling connection that would block making a new one after reactivation.
+                    if (McpRuntime::tablesExist()) {
+                        $wpdb->update(McpRuntime::accessTable(), ['credential_uuid' => '', 'updated_at' => time()], ['user_id' => (int) $userId, 'credential_uuid' => (string) $item['uuid']]);
+                        self::audit('credential_deleted', (int) $userId, get_current_user_id(), 'deleted with the plugin (deactivation or uninstall)');
+                    }
                 }
             }
         }
