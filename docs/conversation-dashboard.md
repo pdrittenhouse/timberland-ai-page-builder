@@ -1,0 +1,9 @@
+# Conversations dashboard (Pages > AI Conversations)
+
+Shown only while conversations are switched on, to users who can edit pages and hold an allowed generation role. It is a React app (`src/dashboard`, built to `build/dashboard.js` with `npm run build`; `webpack.config.js` builds it next to the editor bundle) over the REST API in `conversation-rest-api.md`.
+
+What it does: list your conversations (paged), start one, send messages, show the proposal (title, target, validation errors and warnings, blocks, markup as text), and create a draft after you tick "I reviewed this proposal". Delete removes a conversation. Resuming works from the list after a reload. If an earlier apply did not finish, the screen offers to retry it with the same request id.
+
+Safety properties: model output and your own messages are rendered as React text (never as HTML); Create draft is disabled until the box is ticked and while validation fails; the server, not the browser, decides validity, claims the conversation and checks the digest.
+
+Build: `npm install` then `npm run build`. `build/` is committed, like the editor bundle.

@@ -50,6 +50,7 @@ class Plugin
 
         // Admin hooks
         add_action('admin_menu', [$this, 'register_admin_menu']);
+        ConversationDashboard::register();
         add_action('admin_init', [$this, 'register_settings']);
         add_action('admin_init', [$this, 'handle_admin_actions']);
 
