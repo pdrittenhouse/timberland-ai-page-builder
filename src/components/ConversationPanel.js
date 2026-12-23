@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { parse, serialize } from '@wordpress/blocks';
 import apiFetch from '@wordpress/api-fetch';
 import References from './References';
+import LibraryPanel from './library/LibraryPanel';
 import { sha256 } from '../conversation/sha256';
 
 const BASE = '/taipb/v1/conversations';
@@ -226,7 +227,20 @@ export default function ConversationPanel({ postId, postType }) {
     const errors = proposal ? proposal.validation.errors || [] : [];
     const warnings = proposal ? proposal.validation.warnings || [] : [];
 
+    // The library only writes into the message box; the person reads it, edits it and sends it.
+    const seedMessage = (t) => {
+        setText((prev) => (prev.trim() ? prev.replace(/\s+$/, '') + '\n' : '') + t);
+        setNotice('Added to your message below. Edit it, then send.');
+        setTimeout(() => {
+            const box = document.querySelector('.taipb-conv-message textarea');
+            if (box) {
+                box.focus();
+            }
+        }, 0);
+    };
+
     return (
+        <>
         <PanelBody title="Conversation" initialOpen={true}>
             {!view && <p>Describe the change you want. Nothing changes until you review and apply a proposal.</p>}
             <References view={view} onView={setView} onReload={() => liveUuid.current && reload(liveUuid.current)} onBusy={setRefBusy} ensure={ensure} disabled={busy} />
@@ -274,7 +288,7 @@ export default function ConversationPanel({ postId, postType }) {
                 ]}
                 onChange={setScope}
             />
-            <TextareaControl label="Message" value={text} onChange={setText} rows={4} disabled={busy} maxLength={6000} />
+            <TextareaControl className="taipb-conv-message" label="Message" value={text} onChange={setText} rows={4} disabled={busy} maxLength={6000} />
             <Button variant="primary" onClick={send} disabled={busy || refBusy || !text.trim()} isBusy={busy}>
                 {busy ? 'Waiting for a proposal…' : 'Send'}
             </Button>
@@ -283,5 +297,7 @@ export default function ConversationPanel({ postId, postType }) {
                 <Button variant="link" onClick={start} disabled={busy || refBusy} style={{ marginLeft: 12 }}>New conversation</Button>
             )}
         </PanelBody>
+        <LibraryPanel postId={postId} onAsk={seedMessage} />
+        </>
     );
 }

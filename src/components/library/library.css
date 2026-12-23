@@ -1,0 +1,15 @@
+/* The pattern and block libraries, shared by the dashboard and the editor sidebar. Everything is scoped to .taipb-library. */
+.taipb-library .taipb-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid #c3c4c7; background: #fff; margin-bottom: 4px; cursor: pointer; }
+.taipb-library .taipb-item small { display: block; color: #50575e; }
+.taipb-library .taipb-item.is-active { border-color: #2271b1; box-shadow: inset 3px 0 0 #2271b1; }
+.taipb-library .taipb-paging { display: flex; gap: 8px; }
+.taipb-library .taipb-markup { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; font-family: ui-monospace, monospace; font-size: 12px; }
+.taipb-library .taipb-bad { color: #b32d2e; }
+.taipb-library .taipb-warnings { color: #8a5a00; }
+.taipb-library.is-compact { display: block; margin-top: 0; font-size: 12px; }
+.taipb-library.is-compact .taipb-library-filters { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.taipb-library.is-compact .taipb-library-filters input, .taipb-library.is-compact .taipb-library-filters select { width: 100%; max-width: 100%; }
+.taipb-library.is-compact .taipb-library-detail { margin-top: 8px; padding: 8px; }
+.taipb-library.is-compact .taipb-library-detail h3 { font-size: 13px; }
+.taipb-library .taipb-library-list { list-style: none; margin: 8px 0; padding: 0; }
+.taipb-library-filters label { display: block; }

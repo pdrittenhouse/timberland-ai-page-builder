@@ -22,3 +22,9 @@ Not yet connected: generation receipts and post-publish verification enrollment 
 ## Design references
 
 The panel starts with a **Design references** section (see `conversation-references.md`). Add a Figma frame or an image before the first message; the page's conversation is created when you add the first one. References stay with the conversation across messages and reloads, and the model is told what each is and is not.
+
+## Library
+
+A collapsed "Library" panel sits under the conversation panel in the editor sidebar, with two tabs, Patterns and Blocks. They are the same components as the dashboard's tabs (`src/components/library/`), over the same read-only routes (`/taipb/v1/patterns*`, `/taipb/v1/blocks/*`), and nothing is requested until the panel is opened. The Blocks tab passes the open page as `post_id`, so what the editor allows on that page is taken into account. The Patterns routes do not take a post.
+
+"Ask the assistant to use it" (patterns) and "Ask the assistant about it" (blocks) only append a sentence to the message box, keeping what was typed, and focus it. The person edits and sends it like any other message. The library never inserts a pattern or a block, and nothing it does changes the page. The panel exists only where conversations are enabled, because its routes are behind the same switch.
