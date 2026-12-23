@@ -298,6 +298,11 @@ final class ConversationRestController
                 $stored = ['target' => $proposal->target, 'title' => $proposal->title, 'markup' => $markup,
                     'references' => $proposal->references, 'context' => $proposal->inspection['context']];
             }
+        } catch (EmptyReplyException $e) {
+            // Billed, but nothing to keep: the usage is recorded, the conversation is unchanged, and the person is told to send it again.
+            $this->keepUsage($uuid, ['at' => time(), 'model' => $e->model, 'calls' => $e->calls]);
+            error_log('[taipb conversations] empty reply: stop_reason=' . $e->stopReason . ' final_blocks=' . implode(',', $e->blocks)); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- diagnostics only: no content, no credentials.
+            return new \WP_Error('taipb_conversation_empty', 'The model returned no answer. Nothing was changed. Send your message again.', ['status' => 502]);
         } catch (\Throwable $e) {
             return $this->failure($e);
         }

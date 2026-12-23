@@ -322,4 +322,13 @@ if ($childBlock !== '') {
 function DraftProposalAnalyzeProbe(string $m, bool $partial): array { return TimberlandAIPageBuilder\DraftProposal::analyze($m, $partial)['validation']; }
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
+// A billed turn that returns no text is not a proposal: told plainly, nothing stored, usage kept.
+$fake->reply = '';
+$e1 = call('POST', '/conversations')->get_data()['uuid'];
+$before = count(TimberlandAIPageBuilder\ConversationStore::load($e1)['payload']['usage'] ?? []);
+$empty = call('POST', "/conversations/$e1/turn", ['message' => 'anything', 'revision' => 1]);
+$row = TimberlandAIPageBuilder\ConversationStore::load($e1);
+ok($empty->get_status() === 502 && $empty->get_data()['code'] === 'taipb_conversation_empty' && str_contains($empty->get_data()['message'], 'Send your message again'), 'an empty reply is reported plainly');
+ok($row['payload']['messages'] === [] && $row['payload']['proposal'] === null && count($row['payload']['usage']) === $before + 1, 'nothing is stored in the history, and the billed usage is recorded');
+$fake->reply = $markup;
 echo "ALL OK\n";

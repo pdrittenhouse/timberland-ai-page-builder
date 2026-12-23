@@ -169,7 +169,7 @@ class ClaudeClient implements LLMClientInterface, ConversationClient
         );
 
         ConversationValidator::assert_not_cancelled($should_cancel);
-        return array_intersect_key($result, array_flip(['content', 'model', 'stop_reason', 'tool_turns', 'calls']));
+        return array_intersect_key($result, array_flip(['content', 'model', 'stop_reason', 'tool_turns', 'calls', 'final_blocks']));
     }
 
     /**
@@ -271,6 +271,7 @@ class ClaudeClient implements LLMClientInterface, ConversationClient
                         'output_tokens' => $output_tokens,
                         'model' => $model,
                         'stop_reason' => (string) $response->stopReason,
+                        'final_blocks' => array_map(static fn($b): string => (string) $b->type, $response->content),
                         'tool_turns' => $turns,
                         'cache_read_tokens' => $cache_read,
                         'cache_write_tokens' => $cache_write,

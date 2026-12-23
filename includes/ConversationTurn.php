@@ -122,6 +122,10 @@ final class ConversationTurn
         if ($answer['stop_reason'] !== 'end_turn') {
             throw new \RuntimeException('Incomplete response. No proposal was prepared.');
         }
+        if (trim((string) $answer['content']) === '') {
+            // A finished, billed turn with no text. It is not a proposal: say so and keep the usage, instead of storing an empty reply as one.
+            throw new EmptyReplyException((string) $answer['model'], (array) $answer['calls'], (string) $answer['stop_reason'], array_values(array_map('strval', (array) ($answer['final_blocks'] ?? []))));
+        }
         return $answer;
     }
 
