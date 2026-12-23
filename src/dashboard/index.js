@@ -68,7 +68,7 @@ function Proposal({ view, onApply, applying, applyError, reviewed, setReviewed }
 
 const SCOPE_LABEL = { page: 'Whole page', section: 'Section', asset: 'Image to place' };
 
-function References({ view, onView, disabled }) {
+function References({ view, onView, onReload, onBusy, disabled }) {
     const [kind, setKind] = useState('figma');
     const [scope, setScope] = useState('page');
     const [url, setUrl] = useState('');
@@ -79,27 +79,50 @@ function References({ view, onView, disabled }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [conflict, setConflict] = useState(null);
+    const [sections, setSections] = useState(null);
+    const [section, setSection] = useState('');
+    const [status, setStatus] = useState('');
+    const [doing, setDoing] = useState('');
+    const headRef = useRef(null);
     const refs = view.references || [];
     const locked = disabled || !!view.applied || !!view.applying;
 
     const send = async (data) => {
         setBusy(true);
+        onBusy(true);
+        setDoing(data.action);
         setError('');
+        setStatus('');
         try {
             const next = await apiFetch({ path: BASE + '/' + view.uuid + '/references', method: 'POST', data: { revision: view.revision, ...data } });
             onView(next);
             setConflict(null);
             setChoices(null);
+            setSections(null);
+            setSection('');
             setPage('');
-            setUrl('');
-            setLabel('');
-            setAttachment('');
+            if (data.action === 'add' || data.action === 'replace') {
+                setUrl('');
+                setLabel('');
+                setAttachment('');
+            }
+            setStatus({ add: 'Reference added.', replace: 'Reference replaced.', remove: 'Reference removed.', refresh: 'Read again from Figma.' }[data.action]);
+            setTimeout(() => headRef.current && headRef.current.focus(), 0);
             return true;
         } catch (e) {
+            if (e && e.code === 'taipb_conversation_stale') {
+                onReload(); // the conversation moved on: show it as it is now, then let the person try again
+            }
             if (e && e.code === 'taipb_reference_conflict') {
                 setConflict({ data, message: errorText(e), id: e.data && e.data.conflicts_with });
             } else if (e && e.code === 'taipb_reference_choose' && e.data && e.data.candidates) {
                 setChoices(e.data.candidates);
+                setError(errorText(e));
+            } else if (e && e.code === 'taipb_reference_choose' && e.data && e.data.sections) {
+                setSections(e.data.sections);
+                if (e.data.page) {
+                    setPage(e.data.page);
+                }
                 setError(errorText(e));
             } else {
                 setError(errorText(e));
@@ -107,12 +130,14 @@ function References({ view, onView, disabled }) {
             return false;
         } finally {
             setBusy(false);
+            onBusy(false);
+            setDoing('');
         }
     };
 
     const spec = () => ({
         action: 'add', kind, scope, label,
-        ...(kind === 'figma' ? { url, ...(page ? { page } : {}) } : { attachment_id: parseInt(attachment, 10) || 0 }),
+        ...(kind === 'figma' ? { url, ...(page ? { page } : {}), ...(section ? { section } : {}) } : { attachment_id: parseInt(attachment, 10) || 0 }),
     });
     const pick = () => {
         const frame = window.wp.media({ title: 'Choose an image', multiple: false, library: { type: 'image' } });
@@ -129,28 +154,32 @@ function References({ view, onView, disabled }) {
 
     return (
         <section className="taipb-refs" aria-labelledby="taipb-refs-h">
-            <h3 id="taipb-refs-h">Design references</h3>
+            <h3 id="taipb-refs-h" ref={headRef} tabIndex={-1}>Design references</h3>
+            <p className="screen-reader-text" role="status" aria-live="polite">{status}</p>
             {refs.length === 0 && <p className="taipb-muted">None. Add a Figma frame or an image to keep it across every message.</p>}
             <ul>
                 {refs.map((r) => (
                     <li key={r.id} className="taipb-ref">
                         <strong>{r.kind === 'figma' ? 'Figma' : 'Image'}</strong> · {SCOPE_LABEL[r.scope]}{r.scope === 'section' ? ': ' + r.label : r.label ? ' · ' + r.label : ''}
                         <p className="taipb-muted">{r.limits}</p>
-                        {r.sent && <p className="taipb-muted">Sent to the model provider: {r.sent.what === 'image-bytes' ? 'the image (' + r.sent.bytes + ' bytes) once, ' + r.sent.when : 'derived text ' + r.sent.when + ' (' + r.sent.messages + ' so far)'}.</p>}
+                        {r.sent && <p className="taipb-muted">Sent to the model provider: {r.sent.what === 'image-bytes' ? 'the image (' + r.sent.bytes + ' bytes) once, ' + r.sent.when : (r.sent.what === 'attachment-reference' ? 'its id, title and alt text ' : 'derived text ') + r.sent.when + ' (' + r.sent.messages + ' so far)'}.</p>}
                         {r.figma && <p className="taipb-muted">Frame {r.figma.node}, read {r.figma.fetched_at ? new Date(r.figma.fetched_at * 1000).toLocaleString() : 'at an unknown time'}{r.figma.from_cache ? ' (saved reading)' : ''}.</p>}
                         {!locked && (
                             <>
-                                {r.kind === 'figma' && <button type="button" className="button-link" disabled={busy} onClick={() => send({ action: 'replace', id: r.id, kind: 'figma', scope: r.scope, label: r.scope === 'section' ? r.label : '', url: 'https://www.figma.com/design/' + r.figma.file + '/x?node-id=' + r.figma.node.replace(':', '-'), page: r.figma.node, refresh: true })}>Read it again from Figma</button>}
+                                {r.kind === 'figma' && <button type="button" className="button-link" disabled={busy} onClick={() => send({ action: 'refresh', id: r.id })}>Read it again from Figma</button>}
                                 {' '}<button type="button" className="button-link-delete" disabled={busy} onClick={() => remove(r)}>Remove</button>
                             </>
                         )}
                     </li>
                 ))}
             </ul>
+            {(view.disclosures || []).length > 0 && (
+                <p className="taipb-muted">Images read by the provider in this conversation: {view.disclosures.length} (including any that failed after being sent).</p>
+            )}
             {conflict && (
                 <div role="alert" className="taipb-bad">
                     <p>{conflict.message}</p>
-                    <button type="button" className="button" disabled={busy} onClick={() => send({ ...conflict.data, action: 'replace', id: conflict.id })}>Replace it</button>{' '}
+                    <button type="button" className="button" disabled={busy} onClick={() => send({ ...conflict.data, action: 'replace', id: conflict.id })}>{busy && doing === 'replace' ? 'Replacing…' : 'Replace it'}</button>{' '}
                     <button type="button" className="button" disabled={busy} onClick={() => setConflict(null)}>Keep it and cancel</button>
                 </div>
             )}
@@ -161,7 +190,7 @@ function References({ view, onView, disabled }) {
                     <label>Used as <select value={scope} onChange={(e) => setScope(e.target.value)}>{scopes.map((s) => <option key={s} value={s}>{SCOPE_LABEL[s]}</option>)}</select></label>
                     {scope === 'section' && <label> Which section <input type="text" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} /></label>}
                     {kind === 'figma' ? (
-                        <p><label>Figma link <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.figma.com/design/…?node-id=…" /></label></p>
+                        <p><label>Figma link <input type="url" value={url} onChange={(e) => { setUrl(e.target.value); setChoices(null); setSections(null); setPage(''); setSection(''); }} placeholder="https://www.figma.com/design/…?node-id=…" /></label></p>
                     ) : (
                         <p>
                             <label>Media library image ID <input type="number" min="1" value={attachment} onChange={(e) => setAttachment(e.target.value)} /></label>
@@ -171,9 +200,12 @@ function References({ view, onView, disabled }) {
                     {choices && (
                         <p><label>This link holds several designs. Choose one <select value={page} onChange={(e) => setPage(e.target.value)}><option value="">Choose…</option>{choices.map((c) => <option key={c.id} value={c.id}>{c.name || c.id} ({c.width}×{c.height})</option>)}</select></label></p>
                     )}
+                    {sections && (
+                        <p><label>Which section of the frame <select value={section} onChange={(e) => setSection(e.target.value)}><option value="">Choose…</option>{sections.map((s) => <option key={s.node} value={s.node}>{s.intent || s.node}</option>)}</select></label></p>
+                    )}
                     {kind === 'image' && scope !== 'asset' && <p className="taipb-muted">The image is sent to your model provider once to be read. Later messages carry the reading, not the image.</p>}
                     {kind === 'figma' && <p className="taipb-muted">Text and structure extracted from Figma are sent to your model provider with each message. Not the Figma file.</p>}
-                    <button type="button" className="button" disabled={busy || (kind === 'figma' ? !url : !attachment) || (choices && !page)} onClick={() => send(spec())}>{busy ? 'Adding…' : 'Add reference'}</button>
+                    <button type="button" className="button" disabled={busy || (kind === 'figma' ? !url : !attachment) || (choices && !page) || (sections && !section)} onClick={() => send(spec())}>{busy && doing === 'add' ? 'Adding…' : 'Add reference'}</button>
                 </fieldset>
             )}
             {error && <p className="taipb-bad" role="alert">{error}</p>}
@@ -190,6 +222,7 @@ function Conversation({ uuid, initialText = '', onChanged, onDeleted }) {
     const [applyError, setApplyError] = useState('');
     const [reviewed, setReviewed] = useState(false);
     const [requestId, setRequestId] = useState(null);
+    const [refBusy, setRefBusy] = useState(false);
     const headingRef = useRef(null);
     const inFlight = useRef(false);
     const doneRef = useRef(null);
@@ -228,7 +261,7 @@ function Conversation({ uuid, initialText = '', onChanged, onDeleted }) {
     }, [load]);
 
     const send = async () => {
-        if (!text.trim() || busy || !view) {
+        if (!text.trim() || busy || refBusy || !view) {
             return;
         }
         setBusy(true);
@@ -312,7 +345,7 @@ function Conversation({ uuid, initialText = '', onChanged, onDeleted }) {
                 <h2 ref={headingRef} tabIndex={-1}>{view.title || 'New conversation'}</h2>
                 <button type="button" className="button-link-delete" onClick={remove} disabled={busy || applying}>Delete</button>
             </header>
-            <References view={view} onView={setView} disabled={busy || applying} />
+            <References view={view} onView={setView} onReload={() => load(true)} onBusy={setRefBusy} disabled={busy || applying} />
             <ol className="taipb-messages" aria-label="Messages">
                 {view.messages.map((m, i) => (
                     <li key={i} className={'taipb-msg taipb-' + m.role}>
@@ -351,7 +384,7 @@ function Conversation({ uuid, initialText = '', onChanged, onDeleted }) {
                         onChange={(e) => setText(e.target.value)}
                         disabled={busy}
                     />
-                    <button type="button" className="button button-primary" onClick={send} disabled={busy || !text.trim()}>
+                    <button type="button" className="button button-primary" onClick={send} disabled={busy || refBusy || !text.trim()}>
                         {busy ? 'Waiting for a proposal…' : 'Send'}
                     </button>
                     <span className="screen-reader-text" role="status" aria-live="polite">{busy ? 'Waiting for a proposal' : ''}</span>

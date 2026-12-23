@@ -23,6 +23,7 @@ final class ConversationRestController
     private const MAX_TITLE_CHARS = 100; // 100 "&" become 500 characters once WordPress filters the title; the limit is 512
     private const HISTORY_REPLY_CHARS = 19000; // ConversationValidator refuses a history message over 20000
     private const PAGE_SIZE = 30;
+    private const REFERENCES_BYTE_BUDGET = 70000; // bytes of a conversation that references, brief, usage and disclosures may take; the rest is for messages and the proposal
 
     /** @var callable(?string): ConversationClient */
     private $client_factory;
@@ -90,7 +91,7 @@ final class ConversationRestController
             'methods' => 'POST', 'callback' => [$this, 'handle_references'], 'permission_callback' => [$this, 'can_converse'],
             'args' => [
                 'revision' => ['required' => true, 'type' => 'integer', 'minimum' => 1],
-                'action' => ['required' => true, 'type' => 'string', 'enum' => ['add', 'replace', 'remove']],
+                'action' => ['required' => true, 'type' => 'string', 'enum' => ['add', 'replace', 'remove', 'refresh']],
                 'id' => ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field'],
                 'kind' => ['type' => 'string', 'enum' => ['figma', 'image']],
                 'scope' => ['type' => 'string', 'enum' => ['page', 'section', 'asset']],
@@ -229,9 +230,20 @@ final class ConversationRestController
             $messages = array_slice($messages, 2);
         }
         $designRefs = array_values(array_filter((array) ($payload['design_refs'] ?? []), 'is_array'));
+        // The brief is the person's FIRST message, kept unchanged even after old turns are trimmed. A conversation that already had history before briefs
+        // were kept cannot tell us what its first message was (trimming drops from the front), so it has none rather than a wrong one.
         $brief = (string) ($payload['brief'] ?? '');
-        if ($brief === '') {
-            $brief = mb_substr($message, 0, ConversationReferences::MAX_BRIEF_CHARS); // the person's first message, kept unchanged even after old turns are trimmed
+        if (!array_key_exists('brief', $payload)) {
+            $brief = (array) ($payload['messages'] ?? []) === [] && strlen($message) <= ConversationReferences::MAX_BRIEF_BYTES ? $message : '';
+        }
+        // The references and the brief must leave room for a reply BEFORE the paid call, not after it.
+        $probe = $payload;
+        $probe['brief'] = $brief;
+        $probe['messages'] = [];
+        $probe['proposal'] = null;
+        $probe['usage'] = [];
+        if (strlen((string) wp_json_encode($probe, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32)) > self::REFERENCES_BYTE_BUDGET) {
+            return new \WP_Error('taipb_conversation_too_large', 'The references and brief attached to this conversation take too much room to leave space for a reply. Remove a reference first.', ['status' => 413]);
         }
         $target = (int) ($payload['target'] ?? 0);
         $title = $this->title((string) ($payload['title'] ?? '')) ?: ($this->title($message) ?: 'Conversation');
@@ -299,7 +311,7 @@ final class ConversationRestController
         $entry = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
         $usage[] = $entry;
         foreach ($designRefs as $i => $ref) {
-            if (is_array($ref['sent'] ?? null) && ($ref['sent']['what'] ?? '') === 'figma-derived-text') {
+            if (is_array($ref['sent'] ?? null) && ($ref['sent']['what'] ?? '') !== 'image-bytes') {
                 $designRefs[$i]['sent']['messages'] = (int) ($ref['sent']['messages'] ?? 0) + 1;
             }
         }
@@ -345,38 +357,86 @@ final class ConversationRestController
         $refs = array_values(array_filter((array) ($payload['design_refs'] ?? []), 'is_array'));
         $action = (string) $request->get_param('action');
         $id = (string) $request->get_param('id');
+        $disclosure = null;
+        $failure = null;
         if ($action === 'remove') {
             $refs = ConversationReferences::remove($refs, $id);
         } else {
-            if ($action === 'replace' && $id === '') {
-                return new \WP_Error('taipb_reference_input', 'Say which reference to replace.', ['status' => 400]);
+            $old = null;
+            foreach ($refs as $candidate) {
+                if ($candidate['id'] === $id) {
+                    $old = $candidate;
+                }
             }
-            $reading = $request->get_param('kind') === 'image' && $request->get_param('scope') !== 'asset';
-            $limiter = new RateLimiter();
-            if ($reading && !$limiter->check(get_current_user_id())['allowed']) {
-                return new \WP_Error('taipb_rate_limited', 'Conversation rate limit reached.', ['status' => 429]);
+            if (in_array($action, ['replace', 'refresh'], true) && $old === null) {
+                return new \WP_Error('taipb_reference_missing', 'That reference is not part of this conversation.', ['status' => 404]);
             }
-            try {
-                $client = $reading && $this->vision_factory !== null ? ($this->vision_factory)() : null;
-                $result = ConversationReferences::add($refs, array_filter([
+            if ($action === 'refresh') {
+                if ($old['kind'] !== 'figma') {
+                    return new \WP_Error('taipb_reference_input', 'Only a Figma reference can be read again.', ['status' => 400]);
+                }
+                $spec = ConversationReferences::refreshSpec($old);
+            } else {
+                $spec = array_filter([
                     'kind' => $request->get_param('kind'), 'scope' => $request->get_param('scope'), 'label' => $request->get_param('label'),
                     'url' => $request->get_param('url'), 'page' => $request->get_param('page'), 'section' => $request->get_param('section'),
                     'refresh' => $request->get_param('refresh'), 'attachment_id' => $request->get_param('attachment_id'),
-                ], static fn($v): bool => $v !== null), $action === 'replace' ? $id : '', $this->figma_client, $client);
+                ], static fn($v): bool => $v !== null);
+            }
+            // A read that goes to Figma or to the provider is charged to the rate limit when it is attempted, not only when it succeeds.
+            $reading = ($spec['kind'] ?? '') === 'figma' || (($spec['kind'] ?? '') === 'image' && ($spec['scope'] ?? '') !== 'asset');
+            $limiter = new RateLimiter();
+            if ($reading) {
+                if (!$limiter->check(get_current_user_id())['allowed']) {
+                    return new \WP_Error('taipb_rate_limited', 'Conversation rate limit reached.', ['status' => 429]);
+                }
+                $limiter->record(get_current_user_id());
+            }
+            try {
+                $client = ($spec['kind'] ?? '') === 'image' && $reading && $this->vision_factory !== null ? ($this->vision_factory)() : null;
+                $result = ConversationReferences::add($refs, $spec, $action === 'add' ? '' : $id, $this->figma_client, $client);
             } catch (\Throwable $e) {
                 return $this->failure($e);
             }
-            if ($reading && !is_wp_error($result)) {
-                $limiter->record(get_current_user_id());
+            if (!is_wp_error($result) && $action === 'refresh') {
+                // Same reference, read again: it keeps its id, its place and the count of messages that carried it.
+                $last = count($result['references']) - 1;
+                $result['references'][$last]['id'] = $old['id'];
+                $result['references'][$last]['added_at'] = $old['added_at'];
+                $result['references'][$last]['sent']['messages'] = (int) ($old['sent']['messages'] ?? 0);
+                $result['added'] = $result['references'][$last];
             }
-            $refs = is_wp_error($result) ? $result : $result['references'];
+            if (($spec['kind'] ?? '') === 'image' && $reading) {
+                $path = (string) get_attached_file((int) ($spec['attachment_id'] ?? 0));
+                if (!is_wp_error($result)) {
+                    $disclosure = ['at' => time(), 'kind' => 'image-bytes', 'attachment_id' => (int) $spec['attachment_id'], 'bytes' => (int) $result['added']['sent']['bytes'], 'outcome' => 'read'];
+                } elseif ($result->get_error_code() === 'taipb_image_failed') {
+                    // The request went out and the reading failed: the bytes may have reached the provider, so that is recorded too.
+                    $disclosure = ['at' => time(), 'kind' => 'image-bytes', 'attachment_id' => (int) $spec['attachment_id'], 'bytes' => $path !== '' && is_file($path) ? (int) filesize($path) : 0, 'outcome' => 'failed'];
+                }
+            }
+            $failure = is_wp_error($result) ? $result : null;
+            $refs = $failure ?? $result['references'];
+        }
+        if ($disclosure !== null) {
+            $log = array_values(array_filter((array) ($payload['disclosures'] ?? []), 'is_array'));
+            $log[] = $disclosure;
+            $payload['disclosures'] = array_slice($log, -ConversationReferences::MAX_DISCLOSURES);
         }
         if ($refs instanceof \WP_Error) {
+            if ($disclosure !== null) {
+                ConversationStore::save($uuid, $row['revision'], $payload); // keep the disclosure of a failed reading; the error is still returned
+            }
             return $refs;
         }
         $payload['design_refs'] = $refs;
-        if (!$this->fits($payload)) {
-            return new \WP_Error('taipb_conversation_too_large', 'These references are too large to keep with the conversation.', ['status' => 413]);
+        // The references and brief must leave room for the proposal and some history, or the first paid turn would fail after it was billed.
+        $bare = $payload;
+        $bare['messages'] = [];
+        $bare['proposal'] = null;
+        $bare['usage'] = []; // usage trims itself and is not the person's to manage
+        if (!$this->fits($payload) || strlen((string) wp_json_encode($bare, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32)) > self::REFERENCES_BYTE_BUDGET) {
+            return new \WP_Error('taipb_conversation_too_large', 'These references are too large to keep with the conversation. Remove one first.', ['status' => 413]);
         }
         $revision = ConversationStore::save($uuid, $row['revision'], $payload);
         if ($revision === 0) {
@@ -553,6 +613,7 @@ final class ConversationRestController
             'post_id' => $postId,
             'edit_url' => $postId > 0 ? get_edit_post_link($postId, 'raw') : null,
             'messages' => array_values((array) ($payload['messages'] ?? [])),
+            'disclosures' => array_values(array_filter((array) ($payload['disclosures'] ?? []), 'is_array')),
             'references' => ConversationReferences::view(array_values(array_filter((array) ($payload['design_refs'] ?? []), 'is_array'))),
             'proposal' => $proposal,
             'applied' => is_array($payload['applied'] ?? null) ? $payload['applied'] : null,
@@ -637,6 +698,12 @@ final class ConversationRestController
             $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
             $usage[] = $entry;
             $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
+            // The paid call went out with the references' text, even though its reply could not be kept: the disclosure count still moves.
+            foreach ((array) ($payload['design_refs'] ?? []) as $i => $ref) {
+                if (is_array($ref['sent'] ?? null) && ($ref['sent']['what'] ?? '') !== 'image-bytes') {
+                    $payload['design_refs'][$i]['sent']['messages'] = (int) ($ref['sent']['messages'] ?? 0) + 1;
+                }
+            }
             if ($this->fits($payload) && ConversationStore::save($uuid, $current['revision'], $payload) !== 0) {
                 return;
             }

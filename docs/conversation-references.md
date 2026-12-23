@@ -14,13 +14,17 @@ The history is text only. A reference is read **once**, when it is added, and la
 |---|---|---|
 | Figma frame | Text and structure extracted from the frame (names, sizes, copy). Not the Figma file, not pixels. | Measured |
 | Image (page or section) | A model's reading of the image. The bytes are sent to your provider **once**, when added. | Interpreted, reduced fidelity |
-| Image to place | Its attachment id and alt text. Never sent as an image. | Media library |
+| Image to place | Its attachment id, title and alt text, with each message. The image itself is never sent. | Media library |
 
-Each reference shows this wording, and shows what was sent to the provider (Figma-derived text counts the messages that carried it). The one-off image reading is not in the usage tab: its usage is not reported by the image path.
+Each reference shows this wording, and shows what was sent to the provider (Figma-derived text counts the messages that carried it). Every image reading is also written to a disclosure log in the conversation (time, attachment, size, and whether it succeeded or failed after being sent). It survives removing the reference. The one-off image reading is not in the usage tab: the image path does not report usage.
 
 ## Your brief
 
-Your first message is kept unchanged as the brief. If long conversations drop their oldest messages, the brief is repeated to the model so it is never lost. A reference never rewrites it.
+Your first message is kept unchanged as the brief (up to 16,000 bytes). If long conversations drop their oldest messages, the brief is repeated to the model so it is never lost. A reference never rewrites it. A conversation that started before briefs were kept has none: its first message can no longer be known, and the latest message is never mistaken for it.
+
+## Figma sections and re-reading
+
+A Figma reference used as a **section** must name one section of the frame; the panel asks, and only that section's text is kept. **Read it again from Figma** re-reads from the stored link, frame and section, keeps the reference's id, label and message count, and is the only thing that asks Figma again. It is rate limited like an image reading.
 
 ## Conflicts and explicit changes
 
@@ -31,11 +35,11 @@ Your first message is kept unchanged as the brief. If long conversations drop th
 
 ## Failures
 
-Nothing is stored when a read fails. The messages are specific: no Figma token (400), a link that is not Figma (400), no access (403), rate limited (429), Figma or the provider unavailable (502), a link with several designs (the panel asks which), a frame with no page design (422). Provider keys are redacted from error text.
+Nothing is stored when a read fails. The messages are specific: no Figma token (400), a link that is not Figma (400), no access (403), rate limited (429), Figma or the provider unavailable (502), a link with several designs (the panel asks which), a frame with no page design (422). Provider keys are redacted from error text. Labels, frame names, titles and alt text from other people are reduced to one clean line before they reach the model, and alt text is passed as fenced data. References and the brief share a fixed byte budget, checked before any paid call.
 
 ## REST
 
-`POST /taipb/v1/conversations/{uuid}/references` with `revision`, `action` (`add`, `replace`, `remove`) and, for add/replace, `kind` (`figma`/`image`), `scope` (`page`/`section`/`asset`), `label` (required for a section), `url` and optional `page`/`section`/`refresh` (Figma) or `attachment_id` (image). It needs the same gate as every conversation route, and reading an attachment requires permission to read it.
+`POST /taipb/v1/conversations/{uuid}/references` with `revision`, `action` (`add`, `replace`, `remove`, `refresh`) and, for add/replace, `kind` (`figma`/`image`), `scope` (`page`/`section`/`asset`), `label` (required for a section), `url` and optional `page`/`section`/`refresh` (Figma) or `attachment_id` (image). It needs the same gate as every conversation route, and reading an attachment requires permission to read it.
 
 ## Not built here
 
