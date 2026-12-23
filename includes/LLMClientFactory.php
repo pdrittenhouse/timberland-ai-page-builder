@@ -20,7 +20,7 @@ class LLMClientFactory
      */
     public static function create(?string $model = null): LLMClientInterface
     {
-        $model ??= Plugin::get_settings()['model'] ?? 'claude-sonnet-4-5-20250929';
+        $model ??= Plugin::get_settings()['model'] ?? 'claude-sonnet-5-5';
 
         $provider = self::detect_provider($model);
 

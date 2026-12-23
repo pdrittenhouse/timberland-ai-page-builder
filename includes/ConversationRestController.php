@@ -29,7 +29,13 @@ final class ConversationRestController
     public function __construct(?callable $client_factory = null)
     {
         $this->client_factory = $client_factory ?? static function (?string $model): ConversationClient {
-            $client = LLMClientFactory::create($model);
+            // A stored or requested model that is no longer offered (retired, or from another provider's list) falls back to the first one offered.
+            $offered = array_column(Plugin::get_available_models(), 'value');
+            $wanted = $model ?? (string) (Plugin::get_settings()['model'] ?? '');
+            if ($offered !== [] && !in_array($wanted, $offered, true)) {
+                $wanted = $offered[0];
+            }
+            $client = LLMClientFactory::create($wanted !== '' ? $wanted : null);
             if (!$client instanceof ConversationClient) {
                 throw new \RuntimeException('The configured model does not support conversations.');
             }

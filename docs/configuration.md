@@ -32,7 +32,7 @@ Stored in the `taipb_settings` option. Defaults are from `Plugin::get_default_se
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Default Model | `claude-sonnet-4-5-20250929` | Available models: Claude Sonnet 4.5, Claude Opus 4.6 (Anthropic key); GPT-4o, GPT-4.1 (OpenAI key). |
+| Default Model | `claude-sonnet-5-5` | Available models: Claude Sonnet 5.5, Claude Opus 5.5 (Anthropic key); GPT-4o, GPT-4.1 (OpenAI key). |
 | Max Output Tokens (`max_tokens`) | `8192` | Output ceiling per request for the Anthropic client. |
 | Component Context Budget (`token_budget`) | `0` (use the built-in 8,000) | Target size of component context in a prompt. See below. |
 | Block Context Mode (`context_mode`) | `tools` | `tools` lets the model fetch field detail for the blocks it chooses; `inline` puts it in the prompt. Any other value is saved as `tools`. |

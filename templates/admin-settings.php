@@ -167,8 +167,8 @@ $stats = $manifest_store->get_stats();
                     <td>
                         <select name="taipb_settings[model]">
                             <optgroup label="Anthropic">
-                                <option value="claude-sonnet-4-5-20250929" <?php selected($settings['model'], 'claude-sonnet-4-5-20250929'); ?>>Claude Sonnet 4.5</option>
-                                <option value="claude-opus-4-6" <?php selected($settings['model'], 'claude-opus-4-6'); ?>>Claude Opus 4.6</option>
+                                <option value="claude-sonnet-5-5" <?php selected($settings['model'], 'claude-sonnet-5-5'); ?>>Claude Sonnet 5.5</option>
+                                <option value="claude-opus-5-5" <?php selected($settings['model'], 'claude-opus-5-5'); ?>>Claude Opus 5.5</option>
                             </optgroup>
                             <?php if ($has_openai_key): ?>
                             <optgroup label="OpenAI">

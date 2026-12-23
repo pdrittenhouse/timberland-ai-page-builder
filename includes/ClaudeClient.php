@@ -38,7 +38,7 @@ class ClaudeClient implements LLMClientInterface, ConversationClient
         }
 
         $this->client = new Client(apiKey: $api_key);
-        $this->model = $model_override ?? ($settings['model'] ?? 'claude-sonnet-4-5-20250929');
+        $this->model = $model_override ?? ($settings['model'] ?? 'claude-sonnet-5-5');
         $this->max_tokens = (int) ($settings['max_tokens'] ?? 8192);
     }
 

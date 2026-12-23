@@ -287,7 +287,7 @@ class Plugin
             'postType' => get_post_type(),
             'canManage' => current_user_can('manage_options'),
             'models' => self::get_available_models(),
-            'defaultModel' => self::get_settings()['model'] ?? 'claude-sonnet-4-5-20250929',
+            'defaultModel' => self::get_settings()['model'] ?? 'claude-sonnet-5-5',
         ]);
     }
 
@@ -445,7 +445,7 @@ class Plugin
             'conversations_enabled' => false,
             'api_key' => '',
             'openai_api_key' => '',
-            'model' => 'claude-sonnet-4-5-20250929',
+            'model' => 'claude-sonnet-5-5',
             'max_tokens' => 8192,
             'rate_limit_per_hour' => 20,
             'rate_limit_per_day' => 100,
@@ -531,8 +531,8 @@ class Plugin
 
         $has_anthropic = defined('TAIPB_API_KEY') || !empty($settings['api_key']);
         if ($has_anthropic) {
-            $models[] = ['value' => 'claude-sonnet-4-5-20250929', 'label' => 'Claude Sonnet 4.5', 'provider' => 'anthropic'];
-            $models[] = ['value' => 'claude-opus-4-6', 'label' => 'Claude Opus 4.6', 'provider' => 'anthropic'];
+            $models[] = ['value' => 'claude-sonnet-5-5', 'label' => 'Claude Sonnet 5.5', 'provider' => 'anthropic'];
+            $models[] = ['value' => 'claude-opus-5-5', 'label' => 'Claude Opus 5.5', 'provider' => 'anthropic'];
         }
 
         $has_openai = defined('TAIPB_OPENAI_API_KEY') || !empty($settings['openai_api_key']);
