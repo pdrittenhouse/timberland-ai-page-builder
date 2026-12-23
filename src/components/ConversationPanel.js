@@ -221,7 +221,7 @@ export default function ConversationPanel({ postId, postType }) {
     return (
         <PanelBody title="Conversation" initialOpen={true}>
             {!view && <p>Describe the change you want. Nothing changes until you review and apply a proposal.</p>}
-            <References view={view} onView={setView} onReload={() => view && reload(view.uuid)} onBusy={setRefBusy} ensure={ensure} disabled={busy} />
+            <References key={view ? view.uuid : 'none'} view={view} onView={setView} onReload={() => view && reload(view.uuid)} onBusy={setRefBusy} ensure={ensure} disabled={busy} />
             {view && view.messages.length > 0 && (
                 <ol className="taipb-conv-messages" aria-label="Messages">
                     {view.messages.map((m, i) => (
@@ -272,7 +272,7 @@ export default function ConversationPanel({ postId, postType }) {
             </Button>
             <span className="screen-reader-text" role="status" aria-live="polite">{busy ? 'Waiting for a proposal' : ''}</span>
             {view && (
-                <Button variant="link" onClick={start} disabled={busy} style={{ marginLeft: 12 }}>New conversation</Button>
+                <Button variant="link" onClick={start} disabled={busy || refBusy} style={{ marginLeft: 12 }}>New conversation</Button>
             )}
         </PanelBody>
     );

@@ -55,13 +55,14 @@ wp_delete_post($page, true);
 // Inside a block comment the JSON escape is used, with the same meaning.
 $n = ConversationTurn::normaliseAmpersands('<!-- wp:acf/card {"name":"acf/card","data":{"title":"Sleep & Rest","body":"a \u0026 b"}} --><p>x & y</p><!-- /wp:acf/card -->');
 $json = json_decode(substr($n, strlen('<!-- wp:acf/card '), strpos($n, ' -->') - strlen('<!-- wp:acf/card ')), true);
-ok($json['data']['title'] === 'Sleep & Rest' && $json['data']['body'] === 'a & b' && str_contains($n, '<p>x &amp; y</p>') && substr_count($n, '\u0026') === 2, 'a block comment keeps its JSON valid and its meaning');
+ok($json['data']['title'] === 'Sleep & Rest' && $json['data']['body'] === 'a & b' && str_contains($n, '<p>x &amp; y</p>') && substr_count($n, '\u0026') === 2, 'a block comment keeps its JSON valid and its meaning (it still needs the prompt rule to pass the filter)');
+ok(ConversationTurn::normaliseAmpersands('<!-- wp:paragraph --><p>a &foo; b &amp; c</p><!-- /wp:paragraph -->') === '<!-- wp:paragraph --><p>a &amp;foo; b &amp; c</p><!-- /wp:paragraph -->', 'an unknown named entity is escaped, a known one is kept');
 ok(ConversationTurn::normaliseAmpersands('<!-- wp:paragraph --><p>Rock &amp; roll &copy; 5 &lt; 6</p><!-- /wp:paragraph -->') === '<!-- wp:paragraph --><p>Rock &amp; roll &copy; 5 &lt; 6</p><!-- /wp:paragraph -->', 'markup that is already correct is unchanged');
 
 // An ampersand in block field data cannot be kept by WordPress's filter: the refusal says so plainly, and the prompt tells the model to avoid it.
 $field = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"Sleep \u0026 Rest"},"mode":"preview"} --><!-- /wp:acf/card -->';
 $why = DraftProposal::analyze($field)['validation']['errors'];
-ok(count(array_filter($why, fn($e) => str_contains($e, 'Write "and" in block field values'))) === 1 && !in_array('Markup requires unsafe HTML filtering.', $why, true), 'a "&" in block field data is refused with the reason and the fix');
+ok(count(array_filter($why, fn($e) => str_contains($e, 'In a text field write "and"'))) === 1 && !in_array('Markup requires unsafe HTML filtering.', $why, true), 'a "&" in block field data is refused with the reason and the fix');
 $same = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"Sleep and Rest"},"mode":"preview"} --><!-- /wp:acf/card -->';
 ok(!count(array_filter(DraftProposal::analyze($same)['validation']['errors'], fn($e) => str_contains($e, 'filter'))), 'the same field written with "and" passes the filter check');
 $other = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"x"},"mode":"preview"} --><p onclick="x()">hi</p><!-- /wp:acf/card -->';

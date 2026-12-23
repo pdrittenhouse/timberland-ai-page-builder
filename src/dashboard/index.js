@@ -199,7 +199,7 @@ function Conversation({ uuid, initialText = '', onChanged, onDeleted }) {
                 <h2 ref={headingRef} tabIndex={-1}>{view.title || 'New conversation'}</h2>
                 <button type="button" className="button-link-delete" onClick={remove} disabled={busy || applying}>Delete</button>
             </header>
-            <References view={view} onView={setView} onReload={() => load(true)} onBusy={setRefBusy} disabled={busy || applying} />
+            <References key={view.uuid} view={view} onView={setView} onReload={() => load(true)} onBusy={setRefBusy} disabled={busy || applying} />
             <ol className="taipb-messages" aria-label="Messages">
                 {view.messages.map((m, i) => (
                     <li key={i} className={'taipb-msg taipb-' + m.role}>

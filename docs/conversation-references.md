@@ -14,7 +14,7 @@ The history is text only. A reference is read **once**, when it is added, and la
 |---|---|---|
 | Figma frame | Text and structure extracted from the frame (names, sizes, copy). Not the Figma file, not pixels. | Measured |
 | Image (page or section) | A model's reading of the image. The bytes are sent to your provider **once**, when added. | Interpreted, reduced fidelity |
-| Image to place | Its attachment id, title and alt text, with each message. The image itself is never sent. | Media library |
+| Image to place | Its attachment id, label (or title) and alt text, with each message. The image itself is never sent. | Media library |
 
 Each reference shows this wording, and shows what was sent to the provider (Figma-derived text counts the messages that carried it). Every image reading is also written to a disclosure log in the conversation (time, attachment, size, and whether it succeeded or failed after being sent). It survives removing the reference. The one-off image reading is not in the usage tab: the image path does not report usage.
 
@@ -35,7 +35,7 @@ A Figma reference used as a **section** must name one section of the frame; the 
 
 ## Failures
 
-Nothing is stored when a read fails. The messages are specific: no Figma token (400), a link that is not Figma (400), no access (403), rate limited (429), Figma or the provider unavailable (502), a link with several designs (the panel asks which), a frame with no page design (422). Provider keys are redacted from error text. Labels, frame names, titles and alt text from other people are reduced to one clean line before they reach the model, and alt text is passed as fenced data. References and the brief share a fixed byte budget, checked before any paid call.
+No reference is stored when a read fails, but a failed image reading is still written to the disclosure log, because the image may have reached the provider. The messages are specific: no Figma token (400), a link that is not Figma (400), no access (403), rate limited (429), Figma or the provider unavailable (502), a link with several designs (the panel asks which), a frame with no page design (422). Provider keys are redacted from error text. Labels, frame names, titles and alt text from other people are reduced to one clean line before they reach the model, and alt text is passed as fenced data. References and the brief share a fixed byte budget, checked before any paid call.
 
 ## REST
 
@@ -47,4 +47,4 @@ The block-editor panel manages references with the same panel as the dashboard; 
 
 ## Ampersands
 
-WordPress's HTML filter cannot keep an `&` that sits in a block's field data (the filter rewrites `\u0026` to `\u0026amp;`, so the page would show the wrong text), and the proposal check refuses such markup. Conversations therefore tell the model to write "and" in block field values; `&` in ordinary body text is fine and is written as `&amp;` for it. When a proposal still contains one, the refusal names the cause and the fix instead of the generic "unsafe HTML" message. Text copied from a design that contains `&` will read "and" in block fields.
+WordPress's HTML filter cannot keep an `&` that sits in a block's field data (the filter rewrites `\u0026` to `\u0026amp;`, so the page would show the wrong text), and the proposal check refuses such markup. Conversations therefore tell the model to write "and" in block field values; `&` in ordinary body text is fine and is written as `&amp;` for it. When a proposal still contains one (in a field, or in a URL attribute, where "and" would break the link and `%26` is the way to write a literal `&`), the refusal names the cause and the fix instead of the generic "unsafe HTML" message. Text copied from a design that contains `&` will read "and" in block fields.

@@ -118,7 +118,7 @@ ok($ref(['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'attachment_i
 
 // Asset: placed, not interpreted, nothing sent.
 $asset = $ref(['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'attachment_id' => $att, 'label' => 'logo']);
-ok($asset->get_status() === 200 && $vision->images === $before + 1 && $asset->get_data()['references'][2]['sent']['what'] === 'attachment-reference' && str_contains($asset->get_data()['references'][2]['limits'], 'attachment id, title and alt text'), 'an asset image is not sent as an image, and the limits say what is sent');
+ok($asset->get_status() === 200 && $vision->images === $before + 1 && $asset->get_data()['references'][2]['sent']['what'] === 'attachment-reference' && str_contains($asset->get_data()['references'][2]['limits'], 'attachment id, label (or title) and alt text'), 'an asset image is not sent as an image, and the limits say what is sent');
 call('POST', "/conversations/$u/turn", ['message' => 'Place the logo', 'revision' => $rev]);
 $rev = call('GET', "/conversations/$u")->get_data()['revision'];
 ok(str_contains($fake->system, "attachment id $att"), 'the asset is offered to the model by attachment id');
@@ -257,6 +257,56 @@ $secId = $r2->get_data()['references'][1]['id'];
 $r4 = call('POST', "/conversations/$u6/references", ['action' => 'replace', 'id' => $secId, 'kind' => 'image', 'scope' => 'page', 'attachment_id' => $att, 'revision' => $r3->get_data()['revision']]);
 ok($r4->get_status() === 409 && $r4->get_data()['code'] === 'taipb_reference_conflict', 'replacing a section reference with a page reference conflicts with the existing page reference');
 wp_delete_attachment($evilAtt, true); wp_delete_attachment($secret, true); wp_delete_post($private, true);
+
+// ---- Whole-phase review additions ----
+file_put_contents($upload['path'] . '/ref-fixture.png', $png); // the earlier attachment deletions removed the shared file
+// A section can only be chosen for a section reference.
+$u7 = call('POST', '/conversations')->get_data()['uuid'];
+$bad = call('POST', "/conversations/$u7/references", ['action' => 'add', 'kind' => 'figma', 'scope' => 'page', 'url' => $url, 'page' => $secArgs['page'], 'section' => $node, 'revision' => 1]);
+ok($bad->get_status() === 400, 'a section is refused for a whole-page reference');
+
+// A refreshed reference keeps its place in the list.
+$u8 = call('POST', '/conversations')->get_data()['uuid'];
+$a1 = call('POST', "/conversations/$u8/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'label' => 'first', 'attachment_id' => $att, 'revision' => 1]);
+$a2 = call('POST', "/conversations/$u8/references", $secArgs + ['revision' => 2, 'scope' => 'section'] + []);
+$refsNow = $a2->get_data()['references'] ?? [];
+if (count($refsNow) === 2) {
+    $a3 = call('POST', "/conversations/$u8/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'label' => 'third', 'attachment_id' => $att, 'revision' => $a2->get_data()['revision']]);
+    $figmaAt = array_search('figma', array_column($a3->get_data()['references'], 'kind'), true);
+    $re = call('POST', "/conversations/$u8/references", ['action' => 'refresh', 'id' => $a3->get_data()['references'][$figmaAt]['id'], 'revision' => $a3->get_data()['revision']]);
+    ok($re->get_status() === 200 && array_search('figma', array_column($re->get_data()['references'], 'kind'), true) === $figmaAt, 'a refreshed reference keeps its place in the list');
+}
+
+// Room is checked before a paid read: a conversation with no room is refused before the provider is asked.
+$u9 = call('POST', '/conversations')->get_data()['uuid'];
+$row = TimberlandAIPageBuilder\ConversationStore::load($u9);
+$p = $row['payload']; $p['messages'] = [['role' => 'user', 'content' => str_repeat('x', 19000)], ['role' => 'assistant', 'content' => str_repeat('y', 19000)], ['role' => 'user', 'content' => str_repeat('x', 19000)], ['role' => 'assistant', 'content' => str_repeat('y', 19000)]];
+$p['proposal'] = ['title' => 't', 'target' => 0, 'markup' => str_repeat('z', 50000), 'mode' => 'editor', 'scope' => 'page', 'post_id' => 1, 'base_hash' => 'x'];
+ok(TimberlandAIPageBuilder\ConversationStore::save($u9, $row['revision'], $p) > 0, 'a nearly full conversation was stored');
+$imgs = $vision->images;
+$full = call('POST', "/conversations/$u9/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'page', 'attachment_id' => $att, 'revision' => $row['revision'] + 1]);
+ok($full->get_status() === 413 && $vision->images === $imgs && str_contains($full->get_data()['message'], 'messages and proposal'), 'a conversation with no room is refused before the image is sent, naming the cause');
+
+// A billed image reading is recorded even when the reference cannot be kept (the conversation moved on during the read).
+$u10 = call('POST', '/conversations')->get_data()['uuid'];
+$moveOn = new class($u10) implements TimberlandAIPageBuilder\LLMClientInterface {
+    public function __construct(private string $uuid) {}
+    public function generate(string $s, string $u): array { return []; }
+    public function generate_with_retry(string $s, string $u, array $e): array { return []; }
+    public function generate_with_tools(string $s, string $u, array $t, callable $d, int $m = 4): array { return []; }
+    public function vision_is_verified(): bool { return true; }
+    public function generate_with_image(string $s, string $u, string $b64, string $t): array {
+        $row = TimberlandAIPageBuilder\ConversationStore::load($this->uuid); // someone else changes the conversation while the image is being read
+        $p = $row['payload']; $p['title'] = 'changed meanwhile'; TimberlandAIPageBuilder\ConversationStore::save($this->uuid, $row['revision'], $p);
+        return ['content' => json_encode(['sections' => [['intent' => 'Hero', 'content' => ['x']]]])];
+    }
+};
+remove_all_actions('rest_api_init');
+add_action('rest_api_init', fn() => (new ConversationRestController(fn() => $fake, fn() => $moveOn, $figma))->register_routes());
+$GLOBALS['wp_rest_server'] = null;
+$race = call('POST', "/conversations/$u10/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'page', 'attachment_id' => $att, 'revision' => 1]);
+$after = TimberlandAIPageBuilder\ConversationStore::load($u10)['payload'];
+ok($race->get_status() === 409 && ($after['disclosures'][0]['outcome'] ?? '') === 'read' && ($after['design_refs'] ?? []) === [], 'a reading that finishes after the conversation moved is refused, and still recorded as sent');
 
 // Reading Figma is rate limited like reading an image.
 $o['rate_limit_per_hour'] = 1; update_option('taipb_settings', $o);

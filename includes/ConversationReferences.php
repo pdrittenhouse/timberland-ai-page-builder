@@ -67,6 +67,9 @@ final class ConversationReferences
                 }
             }
         }
+        if (($spec['section'] ?? '') !== '' && $scope !== 'section') {
+            return new \WP_Error('taipb_reference_input', 'A section can only be chosen for a section reference.', ['status' => 400]);
+        }
         $built = $kind === 'figma' ? self::figma($spec, $scope, $label, $figma) : self::image($spec, $scope, $label, $vision);
         if ($built instanceof \WP_Error) {
             return $built;
@@ -148,7 +151,7 @@ final class ConversationReferences
             self::MEASURED => 'Measured from Figma. The model receives this extracted text and structure, not the Figma file or its pixels.',
             self::INTERPRETED => 'Interpreted by a model from the image' . (empty($ref['vision_verified']) ? ' using a provider whose image path is not verified' : '')
                 . '. Reduced fidelity: no frame names, measured order or design provenance. The model receives the interpretation, not the image.',
-            default => 'An image from the media library to place on the page. The image itself is not sent to the provider; its attachment id, title and alt text are sent with each message.',
+            default => 'An image from the media library to place on the page. The image itself is not sent to the provider; its attachment id, label (or title) and alt text are sent with each message.',
         };
     }
 

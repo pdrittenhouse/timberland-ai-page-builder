@@ -34,8 +34,14 @@ final class ConversationTurn
     ): array {
         $context = DraftProposal::context($target);
         $answer = self::run($client, $context['user'], $history, ConversationReferences::prompt($designRefs, self::briefToShow($history, $brief)), $cancel);
+        try {
+            $proposal = DraftProposal::inspect($context, $title, self::finish($answer['content'], $history), $references);
+        } catch (\Throwable $e) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
+            throw new BilledTurnException($e, (string) $answer['model'], (array) $answer['calls']); // the call was paid for; the caller records it
+        }
         return [
-            'proposal' => DraftProposal::inspect($context, $title, self::finish($answer['content'], $history), $references),
+            'proposal' => $proposal,
             'model' => $answer['model'],
             'calls' => $answer['calls'],
         ];
@@ -74,8 +80,14 @@ final class ConversationTurn
             . "Answer with ONLY block markup that replaces exactly that scope: complete and valid, nothing else. Keep everything they did not ask to change identical.\n"
             . ConversationReferences::prompt($designRefs, self::briefToShow($history, $brief));
         $answer = self::run($client, get_current_user_id(), $history, $extra, $cancel);
+        try {
+            $analysis = DraftProposal::analyze(self::finish($answer['content'], $history), $scope === 'selection');
+        } catch (\Throwable $e) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
+            throw new BilledTurnException($e, (string) $answer['model'], (array) $answer['calls']); // the call was paid for; the caller records it
+        }
         return [
-            'analysis' => DraftProposal::analyze(self::finish($answer['content'], $history), $scope === 'selection'),
+            'analysis' => $analysis,
             'model' => $answer['model'],
             'calls' => $answer['calls'],
         ];
@@ -120,7 +132,8 @@ final class ConversationTurn
             ['read_only' => true] + $patterns->definition(),
         ], $route, $cancel);
         if ($answer['stop_reason'] !== 'end_turn') {
-            throw new \RuntimeException('Incomplete response. No proposal was prepared.');
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
+            throw new BilledTurnException(new \RuntimeException('Incomplete response. No proposal was prepared.'), (string) $answer['model'], (array) $answer['calls']);
         }
         if (trim((string) $answer['content']) === '') {
             // A finished, billed turn with no text. It is not a proposal: say so and keep the usage, instead of storing an empty reply as one.
@@ -149,7 +162,9 @@ final class ConversationTurn
     /**
      * A model copying "Sleep & Rest" from a design writes a bare ampersand. WordPress's HTML filter rewrites it, so the proposal would be refused as
      * "requiring unsafe HTML filtering" although nothing unsafe was written. Put it in the form the filter expects, with the same meaning:
-     * `&amp;` in HTML (text and attributes), and `\u0026` inside a block comment's JSON. Anything that is already an entity or already escaped is left alone.
+     * `&amp;` in HTML (text and attributes). Inside a block comment's JSON an ampersand becomes `\u0026`, the canonical JSON form: that keeps the JSON valid and the
+     * meaning the same, but it does NOT get past the filter (which rewrites `\u0026` to `\u0026amp;`); that case is handled by the prompt rule and by DraftProposal's
+     * explanation. Anything that is already an entity or already escaped is left alone.
      */
     public static function normaliseAmpersands(string $markup): string
     {
@@ -161,7 +176,13 @@ final class ConversationTurn
             if (str_starts_with($part, '<!--')) {
                 $parts[$i] = str_replace('&', '\\u0026', $part); // a block comment: its attributes are JSON, whose escape for & is \u0026
             } else {
-                $parts[$i] = preg_replace('/&(?!(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);)/', '&amp;', $part) ?? $part;
+                // A KNOWN named entity (HTML 4.01, which is what the filter allows) or a numeric one stays; "&foo;" is not an entity and is escaped.
+                $parts[$i] = preg_replace_callback('/&(?:([A-Za-z][A-Za-z0-9]*);|(#[0-9]+;|#[xX][0-9A-Fa-f]+;)|)/', static function (array $m): string {
+                    // Group 2 matched: numeric entity. Group 1 matched: a name, known when it decodes to something else.
+                    $name = strlen($m[0]) > 1 && !str_starts_with($m[0], '&#') ? substr($m[0], 1, -1) : '';
+                    $known = str_starts_with($m[0], '&#') || ($name !== '' && html_entity_decode($m[0], ENT_QUOTES | ENT_HTML401, 'UTF-8') !== $m[0]);
+                    return $known ? $m[0] : '&amp;' . substr($m[0], 1);
+                }, $part) ?? $part;
             }
         }
         return implode('', $parts);

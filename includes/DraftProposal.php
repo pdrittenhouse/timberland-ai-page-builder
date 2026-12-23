@@ -94,7 +94,7 @@ final class DraftProposal
             $stable = wp_kses_post($withoutAmp);
             $ampOnly = $withoutAmp !== $markup && ($stable === $withoutAmp || self::normalizeVoidTags($stable) === self::normalizeVoidTags($withoutAmp));
             $validation['errors'][] = $ampOnly
-                ? 'A block field contains "&", which WordPress\'s HTML filter would turn into the wrong text when the page is saved. Write "and" in block field values; "&" is fine in ordinary text.'
+                ? 'A block\'s data contains "&", which WordPress\'s HTML filter would turn into the wrong text when the page is saved. In a text field write "and"; in a URL leave "&" out (for a literal one use %26). "&" is fine in ordinary body text.'
                 : 'Markup requires unsafe HTML filtering.';
         }
         if (str_contains($markup, '[') && (preg_match('/' . get_shortcode_regex() . '/', $markup) !== 0 || self::hasShortcodeText($markup, parse_blocks($markup)))) {

@@ -331,4 +331,17 @@ $row = TimberlandAIPageBuilder\ConversationStore::load($e1);
 ok($empty->get_status() === 502 && $empty->get_data()['code'] === 'taipb_conversation_empty' && str_contains($empty->get_data()['message'], 'Send your message again'), 'an empty reply is reported plainly');
 ok($row['payload']['messages'] === [] && $row['payload']['proposal'] === null && count($row['payload']['usage']) === $before + 1, 'nothing is stored in the history, and the billed usage is recorded');
 $fake->reply = $markup;
+// A turn that fails AFTER the provider answered is still billed: usage is kept and nothing is stored.
+$stop = new class implements ConversationClient {
+    public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
+        return ['content' => 'cut off', 'model' => 'fixture', 'calls' => [['input_tokens' => 7, 'output_tokens' => 3, 'cache_read_tokens' => null, 'cache_write_tokens' => null]], 'stop_reason' => 'max_tokens', 'tool_turns' => 0];
+    }
+};
+remove_all_actions('rest_api_init');
+add_action('rest_api_init', fn() => (new ConversationRestController(fn() => $stop))->register_routes());
+$GLOBALS['wp_rest_server'] = null;
+$e2 = call('POST', '/conversations')->get_data()['uuid'];
+$cut = call('POST', "/conversations/$e2/turn", ['message' => 'anything', 'revision' => 1]);
+$row = TimberlandAIPageBuilder\ConversationStore::load($e2);
+ok($cut->get_status() >= 400 && $row['payload']['messages'] === [] && count($row['payload']['usage']) === 1 && $row['payload']['usage'][0]['calls'][0]['input_tokens'] === 7, 'a turn cut off after the paid call keeps its usage and stores nothing');
 echo "ALL OK\n";

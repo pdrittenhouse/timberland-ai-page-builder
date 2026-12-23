@@ -59,8 +59,8 @@ export default function References({ view, onView, onReload, onBusy, disabled, e
             setTimeout(() => headRef.current && headRef.current.focus(), 0);
             return true;
         } catch (e) {
-            if (e && e.code === 'taipb_conversation_stale') {
-                onReload(); // the conversation moved on: show it as it is now, then let the person try again
+            if (e && (e.code === 'taipb_conversation_stale' || e.code === 'taipb_image_failed')) {
+                onReload(); // the conversation moved on (a failed reading is also recorded): show it as it is now
             }
             if (e && e.code === 'taipb_reference_conflict') {
                 setConflict({ data, message: errorText(e), id: e.data && e.data.conflicts_with });
@@ -82,6 +82,15 @@ export default function References({ view, onView, onReload, onBusy, disabled, e
             onBusy(false);
             setDoing('');
         }
+    };
+
+    // A frame, section or choice made for one kind or scope must never carry over to another.
+    const resetChoice = () => {
+        setChoices(null);
+        setSections(null);
+        setSection('');
+        setPage('');
+        setConflict(null);
     };
 
     const spec = () => ({
@@ -111,7 +120,7 @@ export default function References({ view, onView, onReload, onBusy, disabled, e
                     <li key={r.id} className="taipb-ref">
                         <strong>{r.kind === 'figma' ? 'Figma' : 'Image'}</strong> · {SCOPE_LABEL[r.scope]}{r.scope === 'section' ? ': ' + r.label : r.label ? ' · ' + r.label : ''}
                         <p className="taipb-muted">{r.limits}</p>
-                        {r.sent && <p className="taipb-muted">Sent to the model provider: {r.sent.what === 'image-bytes' ? 'the image (' + r.sent.bytes + ' bytes) once, ' + r.sent.when : (r.sent.what === 'attachment-reference' ? 'its id, title and alt text ' : 'derived text ') + r.sent.when + ' (' + r.sent.messages + ' so far)'}.</p>}
+                        {r.sent && <p className="taipb-muted">Sent to the model provider: {r.sent.what === 'image-bytes' ? 'the image (' + r.sent.bytes + ' bytes) once, ' + r.sent.when : (r.sent.what === 'attachment-reference' ? 'its id, label (or title) and alt text ' : 'derived text ') + r.sent.when + ' (' + r.sent.messages + ' so far)'}.</p>}
                         {r.figma && <p className="taipb-muted">Frame {r.figma.node}, read {r.figma.fetched_at ? new Date(r.figma.fetched_at * 1000).toLocaleString() : 'at an unknown time'}{r.figma.from_cache ? ' (saved reading)' : ''}.</p>}
                         {!locked && (
                             <>
@@ -135,8 +144,8 @@ export default function References({ view, onView, onReload, onBusy, disabled, e
             {!locked && (
                 <fieldset disabled={busy}>
                     <legend>Add a reference</legend>
-                    <label>Type <select value={kind} onChange={(e) => { setKind(e.target.value); setScope('page'); setChoices(null); }}><option value="figma">Figma frame</option><option value="image">Image</option></select></label>{' '}
-                    <label>Used as <select value={scope} onChange={(e) => setScope(e.target.value)}>{scopes.map((s) => <option key={s} value={s}>{SCOPE_LABEL[s]}</option>)}</select></label>
+                    <label>Type <select value={kind} onChange={(e) => { setKind(e.target.value); setScope('page'); resetChoice(); }}><option value="figma">Figma frame</option><option value="image">Image</option></select></label>{' '}
+                    <label>Used as <select value={scope} onChange={(e) => { setScope(e.target.value); resetChoice(); }}>{scopes.map((s) => <option key={s} value={s}>{SCOPE_LABEL[s]}</option>)}</select></label>
                     {scope === 'section' && <label> Which section <input type="text" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} /></label>}
                     {kind === 'figma' ? (
                         <p><label>Figma link <input type="url" value={url} onChange={(e) => { setUrl(e.target.value); setChoices(null); setSections(null); setPage(''); setSection(''); }} placeholder="https://www.figma.com/design/…?node-id=…" /></label></p>

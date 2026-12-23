@@ -298,6 +298,10 @@ final class ConversationRestController
                 $stored = ['target' => $proposal->target, 'title' => $proposal->title, 'markup' => $markup,
                     'references' => $proposal->references, 'context' => $proposal->inspection['context']];
             }
+        } catch (BilledTurnException $e) {
+            // The provider was paid and the text went out, but something after it failed: usage and the disclosure counts still move.
+            $this->keepUsage($uuid, ['at' => time(), 'model' => $e->model, 'calls' => $e->calls]);
+            return $this->failure($e->getPrevious() ?? $e);
         } catch (EmptyReplyException $e) {
             // Billed, but nothing to keep: the usage is recorded, the conversation is unchanged, and the person is told to send it again.
             $this->keepUsage($uuid, ['at' => time(), 'model' => $e->model, 'calls' => $e->calls]);
@@ -388,6 +392,22 @@ final class ConversationRestController
                     'refresh' => $request->get_param('refresh'), 'attachment_id' => $request->get_param('attachment_id'),
                 ], static fn($v): bool => $v !== null);
             }
+            // Room is checked BEFORE anything is read or billed: a reference that cannot be kept must not be paid for.
+            if ($action === 'add') {
+                $room = ConversationReferences::MAX_SUMMARY_BYTES + 2500;
+                $now = strlen((string) wp_json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32));
+                $probe = $payload;
+                $probe['messages'] = [];
+                $probe['proposal'] = null;
+                $probe['usage'] = [];
+                $bareNow = strlen((string) wp_json_encode($probe, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32));
+                if ($now + $room > ConversationStore::MAX_BYTES) {
+                    return new \WP_Error('taipb_conversation_too_large', 'This conversation (its messages and proposal) is too large to hold another reference. Start a new conversation.', ['status' => 413]);
+                }
+                if ($bareNow + $room > self::REFERENCES_BYTE_BUDGET) {
+                    return new \WP_Error('taipb_conversation_too_large', 'The references and brief already take most of the room. Remove a reference first.', ['status' => 413]);
+                }
+            }
             // A read that goes to Figma or to the provider is charged to the rate limit when it is attempted, not only when it succeeds.
             $reading = ($spec['kind'] ?? '') === 'figma' || (($spec['kind'] ?? '') === 'image' && ($spec['scope'] ?? '') !== 'asset');
             $limiter = new RateLimiter();
@@ -405,11 +425,13 @@ final class ConversationRestController
             }
             if (!is_wp_error($result) && $action === 'refresh') {
                 // Same reference, read again: it keeps its id, its place and the count of messages that carried it.
-                $last = count($result['references']) - 1;
-                $result['references'][$last]['id'] = $old['id'];
-                $result['references'][$last]['added_at'] = $old['added_at'];
-                $result['references'][$last]['sent']['messages'] = (int) ($old['sent']['messages'] ?? 0);
-                $result['added'] = $result['references'][$last];
+                $fresh = array_pop($result['references']);
+                $fresh['id'] = $old['id'];
+                $fresh['added_at'] = $old['added_at'];
+                $fresh['sent']['messages'] = (int) ($old['sent']['messages'] ?? 0);
+                $at = (int) array_search($old['id'], array_column($refs, 'id'), true);
+                array_splice($result['references'], $at, 0, [$fresh]);
+                $result['added'] = $fresh;
             }
             if (($spec['kind'] ?? '') === 'image' && $reading) {
                 $path = (string) get_attached_file((int) ($spec['attachment_id'] ?? 0));
@@ -430,7 +452,7 @@ final class ConversationRestController
         }
         if ($refs instanceof \WP_Error) {
             if ($disclosure !== null) {
-                ConversationStore::save($uuid, $row['revision'], $payload); // keep the disclosure of a failed reading; the error is still returned
+                $this->recordDisclosure($uuid, $disclosure); // the reading failed after the image was sent: that is still recorded, and the error still returned
             }
             return $refs;
         }
@@ -441,10 +463,16 @@ final class ConversationRestController
         $bare['proposal'] = null;
         $bare['usage'] = []; // usage trims itself and is not the person's to manage
         if (!$this->fits($payload) || strlen((string) wp_json_encode($bare, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32)) > self::REFERENCES_BYTE_BUDGET) {
+            if ($disclosure !== null) {
+                $this->recordDisclosure($uuid, $disclosure); // the image was read and billed even though the reference cannot be kept
+            }
             return new \WP_Error('taipb_conversation_too_large', 'These references are too large to keep with the conversation. Remove one first.', ['status' => 413]);
         }
         $revision = ConversationStore::save($uuid, $row['revision'], $payload);
         if ($revision === 0) {
+            if ($disclosure !== null) {
+                $this->recordDisclosure($uuid, $disclosure); // the conversation moved on during the read; the reading still happened
+            }
             return $this->stale();
         }
         return $this->respond($this->view($uuid, $revision, $payload));
@@ -713,6 +741,25 @@ final class ConversationRestController
                 return;
             }
         }
+    }
+
+    /** Appends one disclosure to the conversation as it is now, retrying when it moves, like keepUsage. */
+    private function recordDisclosure(string $uuid, array $disclosure): void
+    {
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $current = ConversationStore::load($uuid);
+            if ($current === null) {
+                return;
+            }
+            $payload = $current['payload'];
+            $log = array_values(array_filter((array) ($payload['disclosures'] ?? []), 'is_array'));
+            $log[] = $disclosure;
+            $payload['disclosures'] = array_slice($log, -ConversationReferences::MAX_DISCLOSURES);
+            if ($this->fits($payload) && ConversationStore::save($uuid, $current['revision'], $payload) !== 0) {
+                return;
+            }
+        }
+        error_log('[taipb conversations] a disclosure could not be recorded'); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational log, no content.
     }
 
     /** Remove this request's claim, reloading until the write lands or the claim is no longer this request's. */
