@@ -58,6 +58,16 @@ $json = json_decode(substr($n, strlen('<!-- wp:acf/card '), strpos($n, ' -->') -
 ok($json['data']['title'] === 'Sleep & Rest' && $json['data']['body'] === 'a & b' && str_contains($n, '<p>x &amp; y</p>') && substr_count($n, '\u0026') === 2, 'a block comment keeps its JSON valid and its meaning');
 ok(ConversationTurn::normaliseAmpersands('<!-- wp:paragraph --><p>Rock &amp; roll &copy; 5 &lt; 6</p><!-- /wp:paragraph -->') === '<!-- wp:paragraph --><p>Rock &amp; roll &copy; 5 &lt; 6</p><!-- /wp:paragraph -->', 'markup that is already correct is unchanged');
 
+// An ampersand in block field data cannot be kept by WordPress's filter: the refusal says so plainly, and the prompt tells the model to avoid it.
+$field = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"Sleep \u0026 Rest"},"mode":"preview"} --><!-- /wp:acf/card -->';
+$why = DraftProposal::analyze($field)['validation']['errors'];
+ok(count(array_filter($why, fn($e) => str_contains($e, 'Write "and" in block field values'))) === 1 && !in_array('Markup requires unsafe HTML filtering.', $why, true), 'a "&" in block field data is refused with the reason and the fix');
+$same = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"Sleep and Rest"},"mode":"preview"} --><!-- /wp:acf/card -->';
+ok(!count(array_filter(DraftProposal::analyze($same)['validation']['errors'], fn($e) => str_contains($e, 'filter'))), 'the same field written with "and" passes the filter check');
+$other = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"x"},"mode":"preview"} --><p onclick="x()">hi</p><!-- /wp:acf/card -->';
+ok(in_array('Markup requires unsafe HTML filtering.', DraftProposal::analyze($other)['validation']['errors'], true), 'a genuinely unsafe attribute still gets the generic refusal');
+ok(str_contains((string) (new ReflectionClassConstant('TimberlandAIPageBuilder\ConversationTurn', 'AMPERSAND_RULES'))->getValue(), 'write "and"'), 'the prompt rule exists');
+
 // A tool result the validator would discard must not be charged to the budget or recorded as served.
 use TimberlandAIPageBuilder\{BlockContextTool, PromptBudget, PromptBuilder, Plugin, ConversationValidator};
 $manifest = Plugin::get_manifest_store()->get();

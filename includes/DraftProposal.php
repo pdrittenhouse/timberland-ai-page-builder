@@ -88,7 +88,14 @@ final class DraftProposal
         }
         $safe = wp_kses_post($markup);
         if ($safe !== $markup && self::normalizeVoidTags($safe) !== self::normalizeVoidTags($markup)) {
-            $validation['errors'][] = 'Markup requires unsafe HTML filtering.';
+            // An "&" inside a block's field data is the one cause a person can fix themselves, so name it: WordPress's filter rewrites it ("\u0026" becomes
+            // "\u0026amp;") and the page would show the wrong text. Say so only when removing the ampersands from block comments makes the markup stable.
+            $withoutAmp = preg_replace_callback('/<!--.*?-->/s', static fn(array $m): string => str_replace(['\\u0026', '&'], '', $m[0]), $markup) ?? $markup;
+            $stable = wp_kses_post($withoutAmp);
+            $ampOnly = $withoutAmp !== $markup && ($stable === $withoutAmp || self::normalizeVoidTags($stable) === self::normalizeVoidTags($withoutAmp));
+            $validation['errors'][] = $ampOnly
+                ? 'A block field contains "&", which WordPress\'s HTML filter would turn into the wrong text when the page is saved. Write "and" in block field values; "&" is fine in ordinary text.'
+                : 'Markup requires unsafe HTML filtering.';
         }
         if (str_contains($markup, '[') && (preg_match('/' . get_shortcode_regex() . '/', $markup) !== 0 || self::hasShortcodeText($markup, parse_blocks($markup)))) {
             $validation['errors'][] = 'Executable shortcodes are unsupported.';

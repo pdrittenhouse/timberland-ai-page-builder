@@ -44,3 +44,7 @@ Nothing is stored when a read fails. The messages are specific: no Figma token (
 ## Not built here
 
 The block-editor panel does not manage references yet; its conversations are text. Comparing a rendered draft with a reference is not available: no production-capable preview adapter exists. The OpenAI image path has not been verified, and the panel says so when the provider reports that.
+
+## Ampersands
+
+WordPress's HTML filter cannot keep an `&` that sits in a block's field data (the filter rewrites `\u0026` to `\u0026amp;`, so the page would show the wrong text), and the proposal check refuses such markup. Conversations therefore tell the model to write "and" in block field values; `&` in ordinary body text is fine and is written as `&amp;` for it. When a proposal still contains one, the refusal names the cause and the fix instead of the generic "unsafe HTML" message. Text copied from a design that contains `&` will read "and" in block fields.
