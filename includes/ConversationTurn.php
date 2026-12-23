@@ -58,7 +58,7 @@ final class ConversationTurn
             . "Answer with ONLY block markup that replaces exactly that scope: complete and valid, nothing else. Keep everything they did not ask to change identical.\n";
         $answer = self::run($client, get_current_user_id(), $history, $extra, $cancel);
         return [
-            'analysis' => DraftProposal::analyze(self::markupFromReply($answer['content'])),
+            'analysis' => DraftProposal::analyze(self::markupFromReply($answer['content']), $scope === 'selection'),
             'model' => $answer['model'],
             'calls' => $answer['calls'],
         ];

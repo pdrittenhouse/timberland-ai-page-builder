@@ -269,8 +269,9 @@ $r1 = call('POST', "/conversations/$ev/turn", ['message' => 'Tidy', 'revision' =
 ok($r1->get_status() === 400 && $fake->count === $ecount && str_contains($r1->get_data()['message'], 'could not keep'), 'content that already fails validation is refused before the provider call');
 // Invalid UTF-8 and NUL in content are normalised, not fatal.
 $r2 = call('POST', "/conversations/$ev/turn", ['message' => 'Tidy', 'revision' => 1, 'scope' => 'page', 'content' => "<!-- wp:paragraph --><p>a\0b\xFF</p><!-- /wp:paragraph -->"]);
-$cleaned = "<!-- wp:paragraph --><p>ab\u{FFFD}</p><!-- /wp:paragraph -->";
-ok($r2->get_status() === 200 && str_contains($fake->system, "<p>ab\u{FFFD}</p>") && Store::load($ev)['payload']['proposal']['base_hash'] === hash('sha256', $cleaned), 'NUL is removed and invalid UTF-8 replaced, and the hash covers the cleaned text');
+// What core makes of the bad byte differs by version (U+FFFD or removal); the contract is that the text is cleaned and hashed as cleaned, never emptied.
+$cleaned = '<!-- wp:paragraph --><p>' . str_replace("\0", '', (string) wp_check_invalid_utf8("a\0b\xFF", true)) . '</p><!-- /wp:paragraph -->';
+ok($cleaned !== '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->' && $r2->get_status() === 200 && str_contains($fake->system, $cleaned) && Store::load($ev)['payload']['proposal']['base_hash'] === hash('sha256', $cleaned), 'NUL is removed and invalid UTF-8 replaced, and the hash covers the cleaned text');
 ok(call('POST', "/conversations/$ev/turn", ['message' => 'x', 'revision' => $r2->get_data()['revision'], 'scope' => 'selection', 'content' => ''])->get_status() === 400, 'an empty selection is refused');
 $kept = Store::load($ev)['payload']; $keys = array_keys($kept);
 ok(array_slice($keys, 0, 4) === ['title', 'target', 'post_id', 'messages'], 'payload key order the post_id filter relies on');
@@ -304,6 +305,21 @@ $a2 = call('POST', "/conversations/$ev2/turn", ['message' => 'two', 'revision' =
 ok($a1->get_status() === 200 && $a2->get_status() === 429, 'the rate limit applies to editor turns');
 $o['rate_limit_per_hour'] = 1000; update_option('taipb_settings', $o);
 wp_delete_user($author);
+// Selection scope: a child block with a `parent` rule is judged in place, not at the top level (review 30).
+$manifest = TimberlandAIPageBuilder\Plugin::get_manifest_store()->get();
+$childBlock = '';
+foreach (($manifest['blocks'] ?? []) as $bname => $binfo) {
+    if (!empty($binfo['parent'])) { $childBlock = $bname; break; }
+}
+if ($childBlock !== '') {
+    $childMarkup = '<!-- wp:' . $childBlock . ' /-->';
+    $full = DraftProposalAnalyzeProbe($childMarkup, false);
+    $part = DraftProposalAnalyzeProbe($childMarkup, true);
+    ok(!$full['valid'] && $part['valid'] !== false && !array_filter($part['errors'], fn($e) => str_contains($e, 'at the top level')), 'a parent-ruled child is flagged as a whole page but not as a selection');
+} else {
+    echo "SKIP no block with a parent rule in the fixture manifest\n";
+}
+function DraftProposalAnalyzeProbe(string $m, bool $partial): array { return TimberlandAIPageBuilder\DraftProposal::analyze($m, $partial)['validation']; }
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";

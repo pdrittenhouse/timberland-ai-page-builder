@@ -65,9 +65,12 @@ final class DraftProposal
      * Everything inspect() learns from the markup itself, without a page or site context (the editor panel has none: the open editor is
      * authoritative there). Returns the canonical markup, its block names, the validation result and the pattern usage.
      *
+     * With `$partial` the markup is a piece of a page (selected blocks), so the blocks at its top level are not judged against `parent` and
+     * `ancestor` rules: where they really sit is not known here, and WordPress enforces it in the editor.
+     *
      * @return array{markup:string,blocks:array,validation:array,patterns:array}
      */
-    public static function analyze(string $markup): array
+    public static function analyze(string $markup, bool $partial = false): array
     {
         // Canonical block serialization (what core's kses pass would produce): spacing, escapes and `wp:core/` prefixes stop being a reason to reject.
         $canonicalErrors = [];
@@ -92,6 +95,13 @@ final class DraftProposal
         }
         $patterns = [];
         self::checkBlocks(parse_blocks($markup), $patterns, $validation['errors']);
+        if ($partial) {
+            $validation['errors'] = array_values(array_filter(
+                $validation['errors'],
+                static fn($e) => 1 !== preg_match('/^Block `[^`]+` may only (?:be placed inside|appear beneath) .*, but it is at the top level\.$/s', (string) $e)
+            ));
+            $validation['valid'] = !$validation['errors'];
+        }
         $validation['valid'] = $validation['valid'] && !$validation['errors'];
         return ['markup' => $markup, 'blocks' => $names, 'validation' => $validation, 'patterns' => $patterns];
     }

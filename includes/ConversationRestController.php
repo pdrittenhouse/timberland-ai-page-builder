@@ -209,7 +209,7 @@ final class ConversationRestController
                 // Say so before the paid call, with the validator's own reasons.
                 if (trim($content) !== '') {
                     try {
-                        $check = DraftProposal::analyze($content);
+                        $check = DraftProposal::analyze($content, $scope === 'selection');
                     } catch (\RuntimeException $e) {
                         return new \WP_Error('taipb_conversation_input', 'The content could not be read as blocks: ' . $e->getMessage(), ['status' => 400]);
                     }
@@ -414,7 +414,7 @@ final class ConversationRestController
         if ($stored !== null && ($stored['mode'] ?? '') === 'editor') {
             // Editor proposals are checked again on every view; the browser compares base_hash with the page as it is now.
             try {
-                $analysis = DraftProposal::analyze((string) $stored['markup']);
+                $analysis = DraftProposal::analyze((string) $stored['markup'], ($stored['scope'] ?? '') === 'selection');
                 $proposal = ['mode' => 'editor', 'scope' => (string) $stored['scope'], 'title' => '', 'markup' => $analysis['markup'], 'target' => 0,
                     'digest' => hash('sha256', $analysis['markup'] . '|' . (string) $stored['base_hash']), 'base_hash' => (string) $stored['base_hash'],
                     'validation' => $analysis['validation'], 'blocks' => $analysis['blocks'], 'stale' => false];

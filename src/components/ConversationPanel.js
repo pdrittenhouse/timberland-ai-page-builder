@@ -115,7 +115,13 @@ export default function ConversationPanel({ postId, postType }) {
 
     const reload = async (uuid) => {
         try {
-            setView(await apiFetch({ path: BASE + '/' + uuid }));
+            const next = await apiFetch({ path: BASE + '/' + uuid });
+            setView((prev) => {
+                if (!prev || !prev.proposal || !next.proposal || prev.proposal.digest !== next.proposal.digest) {
+                    sentIds.current = null; // a proposal written elsewhere is not tied to the blocks this tab sent
+                }
+                return next;
+            });
         } catch (e) {
             // keep what is on screen; the error is shown below
         }
