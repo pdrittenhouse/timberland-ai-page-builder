@@ -1,0 +1,403 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TimberlandAIPageBuilder;
+
+defined('ABSPATH') || exit;
+
+/**
+ * A review step for changes made over MCP (Phase 6a). With review required, a client's apply does not write: it files a request holding the prepared
+ * change exactly as the client was shown it. A person who could make that change themselves approves or declines it on a signed-in WordPress screen.
+ * Only an approval runs the write, through the same DraftService / PatternWriter paths and checks as a direct apply, as the person who asked.
+ * No MCP tool approves anything: this class is called by the admin screen, never by a connection.
+ */
+final class McpReview
+{
+    public const OPTION = 'taipb_mcp_review';
+    public const DAYS_OPTION = 'taipb_mcp_review_days';
+    public const DEFAULT_DAYS = 30;
+    public const MIN_DAYS = 1;
+    public const MAX_DAYS = 90;
+    public const MAX_OPEN = 20;
+    public const MAX_RECORD = 600000;
+    public const NOTE_MAX = 500;
+    /** Failures a later approval attempt may fix, so the request stays open. */
+    private const RETRY = ['taipb_apply_uncertain', 'taipb_rate_limited'];
+
+    // ------------------------------------------------------------------ settings
+
+    public static function configured(): bool
+    {
+        if (defined('TAIPB_MCP_REVIEW')) {
+            return true === constant('TAIPB_MCP_REVIEW');
+        }
+        return '1' === get_option(self::OPTION, '0');
+    }
+
+    public static function controlledByConstant(): bool
+    {
+        return defined('TAIPB_MCP_REVIEW');
+    }
+
+    /** MCP itself must be on; the review switch never turns MCP on. */
+    public static function required(): bool
+    {
+        return McpRuntime::enabled() && self::configured();
+    }
+
+    public static function setRequired(bool $on, int $actor): bool
+    {
+        if (self::controlledByConstant()) {
+            return false;
+        }
+        if ($on === self::configured()) {
+            return true;
+        }
+        update_option(self::OPTION, $on ? '1' : '0', false);
+        McpAccess::audit($on ? 'review_on' : 'review_off', 0, $actor, '');
+        return true;
+    }
+
+    public static function days(): int
+    {
+        $days = defined('TAIPB_MCP_REVIEW_DAYS') ? (int) constant('TAIPB_MCP_REVIEW_DAYS') : (int) get_option(self::DAYS_OPTION, self::DEFAULT_DAYS);
+        return max(self::MIN_DAYS, min(self::MAX_DAYS, $days > 0 ? $days : self::DEFAULT_DAYS));
+    }
+
+    public static function setDays(int $days, int $actor): bool
+    {
+        if (defined('TAIPB_MCP_REVIEW_DAYS') || $days < self::MIN_DAYS || $days > self::MAX_DAYS) {
+            return false;
+        }
+        if ($days !== self::days()) {
+            update_option(self::DAYS_OPTION, (string) $days, false);
+            McpAccess::audit('review_days', 0, $actor, $days . ' day(s)');
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ the requester's side
+
+    /**
+     * File what the client prepared, instead of applying it. Safe to repeat: the same prepared id gives the same request.
+     *
+     * @return array<string,mixed>|\WP_Error the request as the requester sees it
+     */
+    public static function submit(string $kind, string $preparedId, string $token, string $impactDigest = ''): array|\WP_Error
+    {
+        global $wpdb;
+        $allowed = McpGate::authorize();
+        if (is_wp_error($allowed)) {
+            return $allowed;
+        }
+        if (!self::required()) {
+            return new \WP_Error('taipb_mcp_review_off', 'Review is not required on this site.', ['status' => 409]);
+        }
+        if ($kind === 'pattern' && !McpRuntime::patternWritesEnabled()) {
+            return new \WP_Error('taipb_mcp_pattern_writes_off', 'Pattern writes over MCP are switched off on this site.', ['status' => 403]);
+        }
+        if (!in_array($kind, ['draft', 'pattern'], true) || !ConversationStore::ready() || !McpRuntime::tablesExist()) {
+            return new \WP_Error('taipb_mcp_unavailable', 'The review queue is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
+        }
+        $uid = get_current_user_id();
+        $preparedId = strtolower($preparedId);
+        if (!wp_is_uuid($preparedId, 4)) {
+            return new \WP_Error('taipb_mcp_input', 'prepared_id is not valid.', ['status' => 400]);
+        }
+        self::expireDue();
+        $existing = self::row($uid, $preparedId);
+        if ($existing !== null) {
+            return $existing['kind'] === $kind ? self::view($existing, $uid) : new \WP_Error('taipb_mcp_prepared_missing', 'That prepared change is not a ' . $kind . ' change.', ['status' => 404]);
+        }
+        $record = McpPrepared::get($uid, $preparedId);
+        $isPattern = is_array($record) && ($record['family'] ?? '') === 'pattern';
+        if ($record === null || $isPattern !== ($kind === 'pattern')) {
+            return new \WP_Error('taipb_mcp_prepared_missing', 'That prepared change has expired or does not exist. Prepare it again.', ['status' => 404]);
+        }
+        $valid = $kind === 'pattern' ? PatternWriter::tokenValid($token, $preparedId, (string) $record['digest']) : McpDrafts::tokenValid($record, $preparedId, $token);
+        if (!$valid) {
+            return new \WP_Error('taipb_mcp_token', 'The review token does not match this prepared change.', ['status' => 403]);
+        }
+        $ack = (string) ($record['impact_digest'] ?? '');
+        if ($kind === 'pattern' && $ack !== '' && !hash_equals($ack, $impactDigest)) {
+            return new \WP_Error('taipb_mcp_impact_ack', 'This changes a shared pattern. Send the impact_digest from prepare to confirm you have read where it is used.', ['status' => 400]);
+        }
+        $open = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE requester_id = %d AND status IN ('pending','approving')", McpRuntime::reviewTable(), $uid));
+        if ($open >= self::MAX_OPEN) {
+            return new \WP_Error('taipb_mcp_too_many', 'You have ' . self::MAX_OPEN . ' requests waiting for review. Wait for a decision or withdraw some.', ['status' => 429]);
+        }
+        $serialized = serialize($record);
+        if (strlen($serialized) > self::MAX_RECORD) {
+            return new \WP_Error('taipb_mcp_too_large', 'That change is too large to put in the review queue.', ['status' => 413]);
+        }
+        $detail = ['title' => (string) ($record['title'] ?? ''), 'summary' => (string) ($record['summary'] ?? ''), 'diff' => (array) ($record['diff'] ?? []), 'diff_truncated' => (bool) ($record['diff_truncated'] ?? false),
+            'warnings' => (array) ($record['warnings'] ?? []), 'blocks' => (array) ($record['blocks'] ?? []), 'impact' => $record['impact'] ?? null];
+        $now = time();
+        $id = strtolower(wp_generate_uuid4());
+        $target = $kind === 'pattern' ? (int) $record['pattern_id'] : (int) $record['target'];
+        $inserted = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, %s, %s, %d, %s, 'pending', %s, %s, %s, '', %d, %d)",
+            McpRuntime::reviewTable(), $id, $uid, $kind, (string) ($record['operation'] ?? ($kind === 'pattern' ? (string) $record['kind'] : 'draft')), $target, $preparedId, $ack, (string) wp_json_encode($detail), $serialized, $now, $now + self::days() * DAY_IN_SECONDS
+        ));
+        if (!$inserted) {
+            $raced = self::row($uid, $preparedId);
+            return $raced !== null ? self::view($raced, $uid) : new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
+        }
+        McpPrepared::forget($uid, $preparedId); // the queue holds it now; the short-lived copy would only expire
+        McpAccess::audit('review_requested', $target, $uid, $kind . ' request ' . substr($id, 0, 8));
+        return self::view(self::byId($id) ?? [], $uid);
+    }
+
+    /** The requester takes a request back. */
+    public static function withdraw(string $id, int $uid): array|\WP_Error
+    {
+        $row = self::byId($id);
+        if ($row === null || (int) $row['requester_id'] !== $uid) {
+            return self::missing();
+        }
+        if (!self::move($id, 'pending', 'withdrawn', ['record' => ''])) {
+            return self::notOpen(self::byId($id) ?? $row);
+        }
+        McpAccess::audit('review_withdrawn', (int) $row['target_id'], $uid, 'request ' . substr($id, 0, 8));
+        return self::view(self::byId($id) ?? $row, $uid);
+    }
+
+    // ------------------------------------------------------------------ reading
+
+    /** @return array<string,mixed>|\WP_Error */
+    public static function get(string $id, int $viewer): array|\WP_Error
+    {
+        self::expireDue();
+        $row = self::byId($id);
+        return $row !== null && self::mayView($viewer, $row) ? self::view($row, $viewer) : self::missing();
+    }
+
+    /**
+     * The viewer's own requests, and other people's that the viewer could approve.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public static function listFor(int $viewer, int $limit = 50): array
+    {
+        global $wpdb;
+        self::expireDue();
+        $rows = (array) $wpdb->get_results($wpdb->prepare('SELECT * FROM %i ORDER BY created_at DESC LIMIT 300', McpRuntime::reviewTable()), ARRAY_A);
+        $out = [];
+        foreach ($rows as $row) {
+            if (self::mayView($viewer, $row)) {
+                $out[] = self::view($row, $viewer);
+                if (count($out) >= $limit) {
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** Open requests the viewer could approve (for a badge). */
+    public static function pendingFor(int $viewer): int
+    {
+        return count(array_filter(self::listFor($viewer, 200), static fn(array $r): bool => $r['status'] === 'pending' && $r['can_decide'] === true));
+    }
+
+    /**
+     * May this person approve this request? Only if they could make the change themselves under WordPress's own rules, now.
+     *
+     * @param array<string,mixed> $row
+     */
+    public static function canDecide(int $viewer, array $row): bool
+    {
+        $user = $viewer > 0 ? get_userdata($viewer) : false;
+        if (!$user) {
+            return false;
+        }
+        $target = (int) $row['target_id'];
+        if ($row['kind'] === 'draft') {
+            $page = (string) $row['op'] === 'update-draft' ? get_post($target) : null;
+            $create = (string) get_post_type_object('page')->cap->create_posts;
+            return (string) $row['op'] === 'update-draft' ? (bool) $page && $page->post_type === 'page' && user_can($user, 'edit_post', $target) : user_can($user, $create);
+        }
+        $create = (string) get_post_type_object('wp_block')->cap->create_posts;
+        if (in_array($row['op'], ['create', 'duplicate'], true)) {
+            return user_can($user, $create);
+        }
+        $post = get_post($target);
+        if (!$post || $post->post_type !== 'wp_block' || !user_can($user, 'edit_post', $target)) {
+            return false;
+        }
+        return $row['op'] !== 'available' || user_can($user, $create);
+    }
+
+    // ------------------------------------------------------------------ the reviewer's side
+
+    /**
+     * Approve or decline. Approving runs the write, as the requester, through the usual apply paths.
+     *
+     * @return array<string,mixed>|\WP_Error the request after the decision
+     */
+    public static function decide(string $id, bool $approve, string $note, int $reviewer): array|\WP_Error
+    {
+        self::expireDue();
+        $row = self::byId($id);
+        if ($row === null || !self::mayView($reviewer, $row) || !self::canDecide($reviewer, $row)) {
+            return self::missing(); // a request the person could not decide looks the same as one that does not exist
+        }
+        $note = mb_substr(trim(wp_strip_all_tags($note)), 0, self::NOTE_MAX);
+        if (!$approve) {
+            if (!self::move($id, 'pending', 'declined', ['record' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()])) {
+                return self::notOpen(self::byId($id) ?? $row);
+            }
+            McpAccess::audit('review_declined', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8));
+            return self::view(self::byId($id) ?? $row, $reviewer);
+        }
+        if (!self::move($id, 'pending', 'approving', ['decided_by' => $reviewer, 'decided_at' => time()])) { // only one approval can claim it
+            return self::notOpen(self::byId($id) ?? $row);
+        }
+        $outcome = self::execute($row);
+        $failed = is_wp_error($outcome);
+        $code = $failed ? $outcome->get_error_code() : '';
+        $retry = $failed && in_array($code, self::RETRY, true);
+        $fields = ['result' => (string) wp_json_encode($failed ? ['error' => $code, 'message' => $outcome->get_error_message()] : $outcome)];
+        if (!$retry) {
+            $fields += ['record' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()];
+        }
+        self::move($id, 'approving', $retry ? 'pending' : ($failed ? 'failed' : 'approved'), $fields);
+        McpAccess::audit($failed ? 'review_failed' : 'review_approved', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8) . ($failed ? ' ' . $code : ''));
+        return self::view(self::byId($id) ?? $row, $reviewer);
+    }
+
+    /** @param array<string,mixed> $row @return array<string,mixed>|\WP_Error */
+    private static function execute(array $row): array|\WP_Error
+    {
+        $requester = (int) $row['requester_id'];
+        $record = @unserialize((string) $row['record'], ['allowed_classes' => false]);
+        if (!is_array($record) || !get_userdata($requester)) {
+            return new \WP_Error('taipb_mcp_review_gone', 'The prepared change or the person who asked is no longer available.', ['status' => 410]);
+        }
+        $preparedId = (string) $row['prepared_id'];
+        $previous = get_current_user_id();
+        wp_set_current_user($requester);
+        try {
+            return McpGate::whileReviewing($requester, static function () use ($row, $record, $requester, $preparedId): array|\WP_Error {
+                $gate = McpGate::authorize();
+                if (is_wp_error($gate)) {
+                    return $gate;
+                }
+                if ($row['kind'] === 'pattern') {
+                    if (!McpRuntime::patternWritesEnabled()) {
+                        return new \WP_Error('taipb_mcp_pattern_writes_off', 'Pattern writes over MCP are switched off on this site.', ['status' => 403]);
+                    }
+                    McpPrepared::put($requester, $preparedId, $record);
+                    return PatternWriter::apply($preparedId, PatternWriter::tokenFor($preparedId, (string) $record['digest']), (string) $row['impact_digest']);
+                }
+                $token = McpDrafts::tokenFor($record, $preparedId);
+                if (is_wp_error($token)) {
+                    return $token;
+                }
+                McpPrepared::put($requester, $preparedId, $record);
+                return McpDrafts::apply($preparedId, $token);
+            });
+        } finally {
+            wp_set_current_user($previous);
+            McpPrepared::forget($requester, $preparedId);
+        }
+    }
+
+    // ------------------------------------------------------------------ housekeeping
+
+    /** Marks open requests past their time as expired and drops the stored change. Never applies anything. */
+    public static function expireDue(): void
+    {
+        global $wpdb;
+        if (!McpRuntime::tablesExist()) {
+            return;
+        }
+        $wpdb->query($wpdb->prepare("UPDATE %i SET status = 'expired', record = '' WHERE status = 'pending' AND expires_at < %d", McpRuntime::reviewTable(), time()));
+        // An approval that never finished (the request died mid-way) is closed as unknown rather than left claimed for ever; the person should look at the target before asking again.
+        $wpdb->query($wpdb->prepare("UPDATE %i SET status = 'failed', record = '', result = %s WHERE status = 'approving' AND decided_at < %d", McpRuntime::reviewTable(),
+            (string) wp_json_encode(['error' => 'taipb_review_interrupted', 'message' => 'The approval did not finish, so the outcome is unknown. Check the page or pattern before asking again.']), time() - 600));
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    /** @return array<string,mixed>|null */
+    private static function byId(string $id): ?array
+    {
+        global $wpdb;
+        if (!wp_is_uuid($id, 4)) {
+            return null;
+        }
+        $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE id = %s', McpRuntime::reviewTable(), strtolower($id)), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function row(int $uid, string $preparedId): ?array
+    {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE requester_id = %d AND prepared_id = %s', McpRuntime::reviewTable(), $uid, $preparedId), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * Change status only if it still has the expected one (one winner when two people act at once).
+     *
+     * @param array<string,scalar> $more
+     */
+    private static function move(string $id, string $from, string $to, array $more): bool
+    {
+        global $wpdb;
+        $sets = ['status = %s'];
+        $args = [$to];
+        foreach ($more as $column => $value) {
+            if (!in_array($column, ['record', 'result', 'note', 'decided_by', 'decided_at'], true)) {
+                continue;
+            }
+            $sets[] = $column . (is_int($value) ? ' = %d' : ' = %s');
+            $args[] = $value;
+        }
+        $sql = 'UPDATE %i SET ' . implode(', ', $sets) . ' WHERE id = %s AND status = %s';
+        return 1 === (int) $wpdb->query($wpdb->prepare($sql, McpRuntime::reviewTable(), ...[...$args, $id, $from])); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- column names are fixed above, values are placeholders
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function mayView(int $viewer, array $row): bool
+    {
+        return $viewer > 0 && ((int) $row['requester_id'] === $viewer || self::canDecide($viewer, $row));
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     * @return array<string,mixed>
+     */
+    private static function view(array $row, int $viewer): array
+    {
+        $detail = json_decode((string) ($row['detail'] ?? ''), true);
+        $detail = is_array($detail) ? $detail : [];
+        $result = json_decode((string) ($row['result'] ?? ''), true);
+        $requester = get_userdata((int) ($row['requester_id'] ?? 0));
+        $open = ($row['status'] ?? '') === 'pending';
+        return [
+            'note' => McpRestController::DATA_NOTE,
+            'request_id' => (string) ($row['id'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'kind' => (string) ($row['kind'] ?? ''), 'operation' => (string) ($row['op'] ?? ''),
+            'target_id' => (int) ($row['target_id'] ?? 0), 'requester_id' => (int) ($row['requester_id'] ?? 0), 'requester' => $requester ? (string) $requester->display_name : '',
+            'title' => (string) ($detail['title'] ?? ''), 'summary' => (string) ($detail['summary'] ?? ''), 'diff' => (array) ($detail['diff'] ?? []), 'diff_truncated' => (bool) ($detail['diff_truncated'] ?? false),
+            'warnings' => (array) ($detail['warnings'] ?? []), 'impact' => $detail['impact'] ?? null,
+            'created_at' => (int) ($row['created_at'] ?? 0), 'expires_at' => (int) ($row['expires_at'] ?? 0), 'decided_by' => (int) ($row['decided_by'] ?? 0), 'decided_at' => (int) ($row['decided_at'] ?? 0),
+            'reviewer_note' => (string) ($row['note'] ?? ''), 'result' => is_array($result) ? $result : null,
+            'can_decide' => $open && $row !== [] && self::canDecide($viewer, $row),
+        ];
+    }
+
+    private static function missing(): \WP_Error
+    {
+        return new \WP_Error('taipb_mcp_review_missing', 'No such review request that you can see.', ['status' => 404]);
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function notOpen(array $row): \WP_Error
+    {
+        return new \WP_Error('taipb_mcp_review_closed', 'That request is not waiting for a decision (it is ' . (string) ($row['status'] ?? 'closed') . ').', ['status' => 409, 'request_status' => (string) ($row['status'] ?? '')]);
+    }
+}

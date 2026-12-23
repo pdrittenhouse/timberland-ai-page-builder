@@ -108,6 +108,28 @@ final class McpGate
         self::$credentialApp = '';
     }
 
+    /** The person an approved review is being applied for, set only by McpReview while it runs the write (no connection is present then). */
+    private static ?int $reviewing = null;
+
+    /**
+     * Runs a write that a reviewer approved, as the person who asked. Their approval, eligibility and the existence of a connection are still
+     * required; only the request's own credential is not (the approval came from a signed-in screen, not from the client).
+     *
+     * @template T
+     * @param callable():T $run
+     * @return T
+     */
+    public static function whileReviewing(int $userId, callable $run): mixed
+    {
+        $before = self::$reviewing;
+        self::$reviewing = $userId;
+        try {
+            return $run();
+        } finally {
+            self::$reviewing = $before;
+        }
+    }
+
     /** @return true|\WP_Error */
     public static function authorize(): bool|\WP_Error
     {
@@ -126,6 +148,9 @@ final class McpGate
             return new \WP_Error('taipb_mcp_not_approved', 'An administrator has not approved MCP access for this account.', ['status' => 403]);
         }
         $bound = (string) $row['credential_uuid'];
+        if (self::$reviewing === $userId && $bound !== '') {
+            return true;
+        }
         if ($bound === '' || !hash_equals($bound, self::credential())) {
             // Cookie sign-in, an application password made elsewhere, or one that was replaced: none of them is this person's MCP connection.
             return new \WP_Error('taipb_mcp_credential', 'This request did not come from your MCP connection.', ['status' => 403]);

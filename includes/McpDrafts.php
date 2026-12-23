@@ -78,22 +78,56 @@ final class McpDrafts
         }
         $id = strtolower(wp_generate_uuid4());
         $now = time();
+        $diff = self::diff($before, $proposal->markup);
+        $summary = self::summary($target > 0, $beforeTitle, $proposal->title, $diff);
+        $blocks = array_values(array_unique(array_map('strval', (array) $proposal->inspection['blocks'])));
+        $warnings = array_slice(array_map('strval', (array) ($validation['warnings'] ?? [])), 0, 25);
+        // What a reviewer is shown later is kept with the prepared change, so it is exactly what the client was shown.
         set_transient(self::key($uid, $id), ['title' => $proposal->title, 'markup' => $proposal->markup, 'target' => $target, 'context' => $context, 'digest' => $proposal->digest(),
-            'fingerprint' => $target > 0 ? (string) $in['fingerprint'] : '', 'at' => $now], self::TTL);
+            'fingerprint' => $target > 0 ? (string) $in['fingerprint'] : '', 'at' => $now, 'operation' => $target > 0 ? 'update-draft' : 'create-draft', 'summary' => $summary,
+            'diff' => $diff['changes'], 'diff_truncated' => $diff['truncated'], 'blocks' => $blocks, 'warnings' => $warnings], self::TTL);
         $pending[$id] = $now + self::TTL;
         set_transient(self::indexKey($uid), $pending, self::TTL);
         McpAccess::audit('draft_prepared', $target, $uid, 'digest ' . substr($proposal->digest(), 0, 12) . ($target > 0 ? ' update' : ' create'));
 
-        $diff = self::diff($before, $proposal->markup);
         return [
             'note' => McpRestController::DATA_NOTE, 'prepared_id' => $id, 'token' => $proposal->reviewToken($id), 'digest' => $proposal->digest(), 'expires_at' => $now + self::TTL,
             'operation' => $target > 0 ? 'update-draft' : 'create-draft', 'page_id' => $target, 'title' => $proposal->title,
-            'summary' => self::summary($target > 0, $beforeTitle, $proposal->title, $diff), 'diff' => $diff['changes'], 'diff_truncated' => $diff['truncated'],
-            'blocks' => array_values(array_unique(array_map('strval', (array) $proposal->inspection['blocks']))),
-            'warnings' => array_slice(array_map('strval', (array) ($validation['warnings'] ?? [])), 0, 25),
+            'summary' => $summary, 'diff' => $diff['changes'], 'diff_truncated' => $diff['truncated'],
+            'blocks' => $blocks,
+            'warnings' => $warnings,
             'will_publish' => false,
             'next' => 'Show the summary to the person you work for and, when they agree, call apply_draft with prepared_id and token. Applying makes or updates a DRAFT only.',
         ];
+    }
+
+    /**
+     * The review token for a stored prepared change, for the person it was prepared for (the current user). Used when a reviewer's approval is applied.
+     *
+     * @param array<string,mixed> $stored
+     */
+    public static function tokenFor(array $stored, string $id): string|\WP_Error
+    {
+        $proposal = self::proposalFor($stored);
+        return is_wp_error($proposal) ? $proposal : $proposal->reviewToken($id);
+    }
+
+    /** @param array<string,mixed> $stored */
+    public static function tokenValid(array $stored, string $id, string $token): bool
+    {
+        $proposal = self::proposalFor($stored);
+        return !is_wp_error($proposal) && $proposal->confirmed($id, $token);
+    }
+
+    /** @param array<string,mixed> $stored */
+    private static function proposalFor(array $stored): DraftProposal|\WP_Error
+    {
+        try {
+            $proposal = DraftProposal::inspect((array) ($stored['context'] ?? []), (string) ($stored['title'] ?? ''), (string) ($stored['markup'] ?? ''), []);
+        } catch (\RuntimeException | \InvalidArgumentException $e) {
+            return self::refusal($e);
+        }
+        return hash_equals($proposal->digest(), (string) ($stored['digest'] ?? '')) ? $proposal : new \WP_Error('taipb_mcp_stale', 'The page or site changed since this change was prepared. Prepare it again.', ['status' => 409]);
     }
 
     /** @return array<string,mixed>|\WP_Error */

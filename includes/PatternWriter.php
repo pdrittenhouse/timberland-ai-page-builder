@@ -337,6 +337,17 @@ final class PatternWriter
         return null;
     }
 
+    /** The review token for a stored prepared change, for the current user (used when a reviewer's approval is applied). */
+    public static function tokenFor(string $id, string $digest): string
+    {
+        return wp_create_nonce(self::action($id, $digest));
+    }
+
+    public static function tokenValid(string $token, string $id, string $digest): bool
+    {
+        return false !== wp_verify_nonce($token, self::action($id, $digest));
+    }
+
     private static function action(string $id, string $digest): string
     {
         return 'taipb_pattern:' . $id . ':' . $digest;
@@ -634,15 +645,16 @@ final class PatternWriter
     {
         $id = strtolower(wp_generate_uuid4());
         $digest = hash('sha256', (string) wp_json_encode([$kind, $patternId, $fingerprint, $impactDigest, $fields]));
+        $diff = McpDrafts::diff($post ? (string) $post->post_content : '', (string) $fields['markup']);
+        $summary = self::summary($kind, $fields, $post, $impact, $diff, $from);
         McpPrepared::put($uid, $id, ['family' => 'pattern', 'kind' => $kind, 'pattern_id' => $patternId, 'fingerprint' => $fingerprint, 'impact_digest' => $impactDigest, 'digest' => $digest,
-            'title' => $fields['title'], 'markup' => $fields['markup'], 'categories' => $fields['categories'], 'notes' => $fields['notes'], 'sync' => $fields['sync'], 'revision' => (int) ($fields['revision'] ?? 0), 'at' => time()]);
+            'title' => $fields['title'], 'markup' => $fields['markup'], 'categories' => $fields['categories'], 'notes' => $fields['notes'], 'sync' => $fields['sync'], 'revision' => (int) ($fields['revision'] ?? 0), 'at' => time(),
+            'operation' => $kind, 'summary' => $summary, 'diff' => $diff['changes'], 'diff_truncated' => $diff['truncated'], 'warnings' => $warnings, 'impact' => $impact !== null ? $impact['view'] : null]);
         McpAccess::audit('pattern_prepared', $patternId, $uid, $kind . ' digest ' . substr($digest, 0, 12));
-        $before = $post ? (string) $post->post_content : '';
-        $diff = McpDrafts::diff($before, (string) $fields['markup']);
         $out = [
             'note' => McpRestController::DATA_NOTE, 'prepared_id' => $id, 'token' => wp_create_nonce(self::action($id, $digest)), 'digest' => $digest, 'expires_at' => time() + McpPrepared::TTL,
             'operation' => $kind, 'pattern_id' => $patternId, 'sync' => $fields['sync'], 'title' => $fields['title'], 'categories' => $fields['categories'],
-            'summary' => self::summary($kind, $fields, $post, $impact, $diff, $from), 'diff' => $diff['changes'], 'diff_truncated' => $diff['truncated'],
+            'summary' => $summary, 'diff' => $diff['changes'], 'diff_truncated' => $diff['truncated'],
             'warnings' => $warnings, 'shared_change' => $impact !== null && $impact['shared'],
             'will_be_available' => $kind === 'available' || ($post !== null && $post->post_status === 'publish' && $kind !== 'create' && $kind !== 'duplicate'),
             'next' => 'Show the summary to the person you work for and, when they agree, call apply_pattern with prepared_id and token' . ($impactDigest !== '' ? ' and impact_digest' : '') . '.',

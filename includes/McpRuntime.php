@@ -19,7 +19,7 @@ final class McpRuntime
     /** The switch has its own option: saving notification settings can never write an old value of it back. */
     public const ENABLED_OPTION = 'taipb_mcp_enabled';
     private const SCHEMA_OPTION = 'taipb_mcp_schema';
-    private const DB_VERSION = '1';
+    private const DB_VERSION = '2';
     public const AUDIT_MONTHS = 24;
 
     public static function accessTable(): string
@@ -32,6 +32,12 @@ final class McpRuntime
     {
         global $wpdb;
         return $wpdb->prefix . 'taipb_mcp_audit';
+    }
+
+    public static function reviewTable(): string
+    {
+        global $wpdb;
+        return $wpdb->prefix . 'taipb_mcp_review';
     }
 
     /** @return array{enabled:bool,notify_enabled:bool,recipients:list<int>,notify_requester:bool} */
@@ -165,6 +171,28 @@ final class McpRuntime
   KEY subject_id (subject_id),
   KEY at (at)
 ) ENGINE=InnoDB {$charset};");
+        $review = self::reviewTable();
+        dbDelta("CREATE TABLE {$review} (
+  id char(36) NOT NULL,
+  requester_id bigint(20) unsigned NOT NULL,
+  kind varchar(8) NOT NULL,
+  op varchar(16) NOT NULL,
+  target_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  prepared_id char(36) NOT NULL,
+  status varchar(10) NOT NULL,
+  impact_digest varchar(64) NOT NULL DEFAULT '',
+  detail longtext NOT NULL,
+  record longtext NOT NULL,
+  result longtext NOT NULL,
+  note varchar(500) NOT NULL DEFAULT '',
+  decided_by bigint(20) unsigned NOT NULL DEFAULT 0,
+  decided_at bigint(20) unsigned NOT NULL DEFAULT 0,
+  created_at bigint(20) unsigned NOT NULL,
+  expires_at bigint(20) unsigned NOT NULL,
+  PRIMARY KEY  (id),
+  UNIQUE KEY requester_prepared (requester_id,prepared_id),
+  KEY status_expires (status,expires_at)
+) ENGINE=InnoDB {$charset};");
         if (self::tablesExist()) {
             update_option(self::SCHEMA_OPTION, self::DB_VERSION, false);
         }
@@ -173,7 +201,7 @@ final class McpRuntime
     public static function tablesExist(): bool
     {
         global $wpdb;
-        foreach ([self::accessTable(), self::auditTable()] as $table) {
+        foreach ([self::accessTable(), self::auditTable(), self::reviewTable()] as $table) {
             if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) !== $table) {
                 return false;
             }
