@@ -33,16 +33,39 @@ final class McpGate
         // the MCP routes only. A person's own application passwords (any other app id) are untouched.
         add_action('wp_authenticate_application_password_errors', [self::class, 'refuseOutsideRest'], 10, 3);
         add_filter('rest_request_before_callbacks', [self::class, 'limitToMcpRoutes'], 10, 3);
+        // Answered before routing too (OPTIONS and cache short-circuits run before the callbacks hook); the callbacks hook still covers batch and embedded sub-requests.
+        add_filter('rest_pre_dispatch', [self::class, 'limitToMcpRoutes'], PHP_INT_MIN, 3);
     }
 
     /** Core accepts application passwords on REST and XML-RPC. This credential is refused on XML-RPC and on any other web context. */
     public static function refuseOutsideRest($error, $user = null, $item = []): void
     {
-        $ours = is_array($item) && hash_equals(McpAccess::APP_ID, (string) ($item['app_id'] ?? ''));
-        $rest = defined('REST_REQUEST') && REST_REQUEST;
-        if ($ours && $error instanceof \WP_Error && !$rest && (PHP_SAPI !== 'cli' || (defined('XMLRPC_REQUEST') && XMLRPC_REQUEST))) {
+        if ($error instanceof \WP_Error && self::shouldRefuse(
+            is_array($item) ? (string) ($item['app_id'] ?? '') : '',
+            defined('REST_REQUEST') && REST_REQUEST,
+            defined('XMLRPC_REQUEST') && XMLRPC_REQUEST,
+            PHP_SAPI === 'cli',
+            doing_filter('determine_current_user')
+        )) {
             $error->add('taipb_mcp_scope', 'This connection only works with the AI Page Builder MCP routes.');
         }
+    }
+
+    /**
+     * Whether a login with this application password must be refused. Ours is accepted only as a REST request's own Basic-auth pass (WordPress
+     * resolves the user while determining the current user): not on XML-RPC, not on other web requests, and not when a REST route calls
+     * wp_authenticate() or wp_signon() itself (a login or token endpoint would otherwise turn it into something unrestricted). The command line has
+     * no web request and is left alone, except for an XML-RPC call.
+     */
+    public static function shouldRefuse(string $appId, bool $rest, bool $xmlrpc, bool $cli, bool $inRequestAuthPass): bool
+    {
+        if (!hash_equals(McpAccess::APP_ID, $appId)) {
+            return false;
+        }
+        if ($cli && !$xmlrpc) {
+            return false;
+        }
+        return !($rest && $inRequestAuthPass);
     }
 
     /**

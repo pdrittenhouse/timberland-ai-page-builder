@@ -20,7 +20,17 @@ delete_transient('taipb_manifest_cache');
 wp_clear_scheduled_hook('taipb_expire_conversations');
 delete_option('taipb_conversation_schema');
 
-// MCP: its settings, its tables and its schema marker. Application passwords made for MCP are users' own credentials and are not touched here.
+// MCP: the connections this plugin issued (they are only restricted while the plugin runs), its settings, tables and schema marker.
+// Application passwords people made themselves (any other app id) are not touched.
+if (class_exists('WP_Application_Passwords')) {
+    foreach (get_users(['meta_key' => WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, 'fields' => 'ID', 'number' => -1, 'blog_id' => 0]) as $taipb_user) {
+        foreach (WP_Application_Passwords::get_user_application_passwords((int) $taipb_user) as $taipb_item) {
+            if (($taipb_item['app_id'] ?? '') === '6f1c1b9e-3c1d-4b7e-9a52-7c0f5e3b2a11') {
+                WP_Application_Passwords::delete_application_password((int) $taipb_user, (string) $taipb_item['uuid']);
+            }
+        }
+    }
+}
 delete_option('taipb_mcp_settings');
 delete_option('taipb_mcp_enabled');
 delete_option('taipb_mcp_schema');

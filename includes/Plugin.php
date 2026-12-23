@@ -120,6 +120,8 @@ class Plugin
     {
         wp_clear_scheduled_hook(ConversationRuntime::CRON);
         delete_transient('taipb_manifest_cache');
+        // The MCP connections are restricted by this plugin's code; without it they would be ordinary, unrestricted application passwords.
+        McpAccess::deleteAllCredentials();
     }
 
     /** The screens used to live under Settings and Pages; keep bookmarks and old links working. */

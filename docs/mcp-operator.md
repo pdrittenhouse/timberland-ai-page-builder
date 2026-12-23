@@ -12,7 +12,7 @@ Still treat it like a password:
 
 - Keep it in a file only they can read (mode 600), never in a repository, chat or screenshot.
 - Inside the MCP routes it acts as the person: it reads what they can edit and makes drafts as them.
-- The plugin's routes check it again on every call (switch on, person approved, this exact credential). An administrator can remove access at any time, which stops those routes at once. The **Remove access** form ticks "also delete the application password" by default; leave it ticked unless there is a reason. Switching MCP off for everyone, or changing someone's role so they are no longer eligible, leaves the password in place, though it stays unable to reach anything but the (refusing) MCP routes.
+- The plugin's routes check it again on every call (switch on, person approved, this exact credential). An administrator can remove access at any time, which stops those routes at once. The **Remove access** form ticks "also delete the application password" by default; leave it ticked unless there is a reason. Switching MCP off for everyone, or changing someone's role so they are no longer eligible, leaves the password in place, though it stays unable to reach anything but the (refusing) MCP routes. **Deactivating or uninstalling the plugin deletes every connection it issued**, because the restriction only exists while the plugin runs. On a network the plugin must be network-activated to make connections.
 - The restriction is the plugin's own check, not a WordPress feature. It was tested on REST and XML-RPC; it does not cover an entry point a third-party plugin adds that accepts application passwords by itself.
 
 ## Turn it on (administrator)

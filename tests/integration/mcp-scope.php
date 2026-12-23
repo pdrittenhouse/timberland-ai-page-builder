@@ -46,6 +46,17 @@ $login($mcp['secret']); ok(McpGate::scoped() === true, 'scoped again after the c
 apply_filters('determine_current_user', $ed);
 ok(McpGate::scoped() === false, 'a new authentication pass clears it');
 
+// The refusal decision, for every context (the CLI harness has no web request, so the web cases are decided here and proven over HTTP).
+$app = McpAccess::APP_ID;
+ok(McpGate::shouldRefuse($app, true, false, false, true) === false, 'a REST request\'s own authentication pass is accepted');
+ok(McpGate::shouldRefuse($app, true, false, false, false) === true, 'a login a REST route makes itself (token endpoint) is refused');
+ok(McpGate::shouldRefuse($app, false, true, false, true) === true, 'XML-RPC is refused');
+ok(McpGate::shouldRefuse($app, false, false, false, true) === true, 'a web request that is not REST is refused');
+ok(McpGate::shouldRefuse($app, false, false, true, false) === false && McpGate::shouldRefuse($app, false, true, true, false) === true, 'the command line is left alone, except for XML-RPC');
+ok(McpGate::shouldRefuse(wp_generate_uuid4(), false, true, false, false) === false && McpGate::shouldRefuse('', false, true, false, false) === false, 'any other application is never refused here');
+// Deactivation and uninstall remove what the plugin issued, and only that.
+ok(McpAccess::deleteAllCredentials() >= 1 && WP_Application_Passwords::get_user_application_password($ed, $mcp['uuid']) === null, 'deleting what the plugin issued removes the MCP connection');
+ok(WP_Application_Passwords::get_user_application_password($ed, $other[1]['uuid']) !== null, 'and leaves a person\'s own application password');
 // The XML-RPC / non-REST refusal, called as core calls it.
 $err = new WP_Error();
 McpGate::refuseOutsideRest($err, new WP_User($ed), ['app_id' => McpAccess::APP_ID]);

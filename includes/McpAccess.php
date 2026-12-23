@@ -240,6 +240,15 @@ final class McpAccess
         if (!McpRuntime::eligible($userId)) {
             return new \WP_Error('taipb_mcp_ineligible', 'Your account cannot use MCP.', ['status' => 403]);
         }
+        if (is_multisite()) {
+            if (!function_exists('is_plugin_active_for_network')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+            if (!is_plugin_active_for_network(plugin_basename(TAIPB_PLUGIN_FILE))) {
+                // An application password works across the whole network, but the restriction only exists where this plugin runs.
+                return new \WP_Error('taipb_mcp_network', 'On a network, MCP connections need this plugin to be network-activated.', ['status' => 409]);
+            }
+        }
         if (!wp_is_application_passwords_available_for_user($userId)) {
             return new \WP_Error('taipb_mcp_no_app_passwords', 'Application passwords are not available for your account on this site (WordPress requires HTTPS, or a local environment, and they can be disabled by a plugin or setting).', ['status' => 409]);
         }
@@ -279,6 +288,23 @@ final class McpAccess
         }
         self::deleteCredential($userId, $uuid, $actorId);
         return true;
+    }
+
+    /**
+     * Deletes every application password this plugin issued, for every user. The restriction to the MCP routes exists only while this plugin runs, so
+     * the credentials must not outlive it (deactivation and uninstall call this).
+     */
+    public static function deleteAllCredentials(): int
+    {
+        $count = 0;
+        foreach (get_users(['meta_key' => \WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, 'fields' => 'ID', 'number' => -1, 'blog_id' => 0]) as $userId) {
+            foreach (\WP_Application_Passwords::get_user_application_passwords((int) $userId) as $item) {
+                if (hash_equals(self::APP_ID, (string) ($item['app_id'] ?? '')) && true === \WP_Application_Passwords::delete_application_password((int) $userId, (string) $item['uuid'])) {
+                    $count++;
+                }
+            }
+        }
+        return $count;
     }
 
     private static function deleteCredential(int $userId, string $uuid, int $actorId): void
