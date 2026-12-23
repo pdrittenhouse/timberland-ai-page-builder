@@ -48,4 +48,18 @@ ok(count($served) >= 1 && count($served) < count($slugs), 'only what was deliver
 $again = $tool->dispatch(BlockContextTool::NAME, ['slugs' => array_values(array_diff($slugs, $served))]);
 ok(!str_contains($again, 'budget') && strlen($again) > 500, 'the rest can be requested again and is delivered, not skipped as a duplicate');
 ok($budget->report()['spent'] > $spent, 'and only then charged');
+// Many slugs: the notes for the ones that do not fit must not push the reply over the limit.
+$budget2 = new PromptBudget(['post_type' => 'page'], 1000000);
+$tool2 = new BlockContextTool($manifest, $budget2, $pb, ConversationValidator::MAX_TOOL_RESULT_BYTES - 512);
+$many = array_merge(['acf/section', 'acf/hero-unit'], array_map(fn($i) => 'acf/nope-' . str_repeat('x', 300) . $i, range(1, 10)));
+$r = $tool2->dispatch(BlockContextTool::NAME, ['slugs' => $many]);
+ok(strlen($r) <= ConversationValidator::MAX_TOOL_RESULT_BYTES - 512, 'twelve slugs with long unknown names still fit the limit: ' . strlen($r));
+$tight = new BlockContextTool($manifest, new PromptBudget(['post_type' => 'page'], 1000000), $pb, 3000);
+$one = $tight->dispatch(BlockContextTool::NAME, ['slugs' => ['acf/section']]);
+ok(str_contains($one, 'TOO LARGE') && str_contains($one, '`fields`') && $tight->served() === [], 'a block larger than the limit is told to be requested in pieces, and is not marked served');
+// An existing block in URL mode keeps its mode even if a stale attachment id is also present.
+$card = '<!-- wp:acf/card {"name":"acf/card","data":{"include_image":"1","image_image_type":"url","image_image_url":"https://example.com/a.jpg","image_image":42},"mode":"preview"} /-->';
+$gen = new TimberlandAIPageBuilder\MarkupGenerator(Plugin::get_manifest_store(), new TimberlandAIPageBuilder\RateLimiter());
+$out = $gen->finalize_markup($card, 'Reword');
+ok(str_contains($out, '"image_image_type":"url"') && str_contains($out, '"image_image_url":"https://example.com/a.jpg"'), 'an existing URL-mode image is not switched to file mode');
 echo "ALL OK\n";

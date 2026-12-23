@@ -108,8 +108,13 @@ final class ConversationTurn
         if (!str_contains($markup, '<!-- wp:acf/')) {
             return $markup;
         }
-        $generator = new MarkupGenerator(Plugin::get_manifest_store(), new RateLimiter());
-        return $generator->finalize_markup($markup, (string) (end($history)['content'] ?? ''));
+        try {
+            $generator = new MarkupGenerator(Plugin::get_manifest_store(), new RateLimiter());
+            return $generator->finalize_markup($markup, (string) (end($history)['content'] ?? ''));
+        } catch (\Throwable $e) {
+            // E.g. an alignment the block does not support: leave the reply as written so validation reports it, instead of failing a paid turn.
+            return $markup;
+        }
     }
 
     /** Same rules as MarkupGenerator: drop code fences and any prose around the block comments. A reply with no block comment is left for inspect() to reject. */

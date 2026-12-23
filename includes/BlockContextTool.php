@@ -36,6 +36,9 @@ class BlockContextTool
 
     private PromptBuilder $prompt_builder;
 
+    /** Upper bound for each one-line note this tool writes about a slug (names are cut to 64 characters). */
+    private const NOTE_BYTES = 400;
+
     /** Largest result one call may return, or null for no limit. Blocks that would not fit are neither served nor charged to the budget. */
     private ?int $max_bytes;
 
@@ -118,12 +121,14 @@ class BlockContextTool
         if (count(array_filter($slugs, 'is_string')) !== count($slugs)) {
             return 'UNAVAILABLE: block slugs must be strings.';
         }
-        foreach ($slugs as $slug) {
+        $slugs = array_values($slugs);
+        foreach ($slugs as $index => $slug) {
             $block_name = $this->normalise_slug((string) $slug);
 
             if ($block_name === null) {
                 $this->unknown[] = (string) $slug;
-                $sections[] = "### `{$slug}` — NOT A BLOCK ON THIS SITE. Do not use it.";
+                $shown = mb_substr((string) $slug, 0, 64);
+                $sections[] = "### `{$shown}` — NOT A BLOCK ON THIS SITE. Do not use it.";
                 continue;
             }
 
@@ -146,9 +151,14 @@ class BlockContextTool
 
             // A result over the caller's size limit would be discarded after the budget had paid for it, and the retry would then be skipped as a
             // duplicate. Decide before charging, and leave the block requestable.
+            // Room is kept for the one-line notes the slugs still to come may need, so the whole reply stays under the limit.
             $used = strlen(implode("\n\n", $sections));
-            if ($this->max_bytes !== null && $used + strlen($section) + 2 > $this->max_bytes) {
-                $sections[] = "### `{$block_name}` — NOT SERVED in this call: the reply size limit would be exceeded. Nothing was charged. "
+            $reserve = (count($slugs) - $index - 1) * self::NOTE_BYTES;
+            if ($this->max_bytes !== null && $used + strlen($section) + 2 + $reserve > $this->max_bytes) {
+                $alone = $sections === [] && strlen($section) + self::NOTE_BYTES > $this->max_bytes;
+                $sections[] = $alone
+                    ? "### `{$block_name}` — TOO LARGE to return whole. Nothing was charged. Request it in pieces: pass `fields` (the field names you need), or `categories`, or `limit` and `offset`."
+                    : "### `{$block_name}` — NOT SERVED in this call: the reply size limit would be exceeded. Nothing was charged. "
                     . 'Ask for this block again in its own call (and keep the other blocks you still need for later calls).';
                 continue;
             }

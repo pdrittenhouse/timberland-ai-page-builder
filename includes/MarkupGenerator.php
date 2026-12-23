@@ -435,7 +435,11 @@ class MarkupGenerator
      */
     public function finalize_markup(string $markup, string $user_prompt): string
     {
-        return $this->post_process_markup($this->strip_markdown_fences($markup), $this->manifest_store->get(), [], $user_prompt);
+        $manifest = $this->manifest_store->get();
+        if (!$this->manifest_has_type_maps($manifest)) {
+            $manifest = $this->manifest_store->regenerate(); // same staleness rule as generate(): never write companions from an old map
+        }
+        return $this->post_process_markup($this->strip_markdown_fences($markup), $manifest, [], $user_prompt);
     }
 
     /**
@@ -503,7 +507,8 @@ class MarkupGenerator
                         $data[$type_field] = 'url';
                     }
                     // Fix: If file field has a numeric value, cast to int and ensure type is "file"
-                    elseif (is_numeric($file_value) && (int) $file_value > 0) {
+                    elseif (is_numeric($file_value) && (int) $file_value > 0
+                        && !($current_type === 'url' && is_string($url_value) && preg_match('#^https?://#i', $url_value))) {
                         $data[$file_field] = (int) $file_value;
                         if (empty($current_type) || $current_type !== 'file') {
                             $data[$type_field] = 'file';
