@@ -15,7 +15,7 @@ function call(string $method, string $route, array $params = []): WP_REST_Respon
     foreach ($params as $k => $v) { $r->set_param($k, $v); }
     return rest_do_request($r);
 }
-$GLOBALS['wp_rest_server'] = null;
+$GLOBALS['wp_rest_server'] = null; $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 $admin = get_current_user_id();
 $mk = fn(string $l, string $role): int => wp_insert_user(['user_login' => $l, 'user_pass' => wp_generate_password(20), 'user_email' => $l . '@example.test', 'role' => $role]);
 $ed = $mk('mcpr_editor', 'editor'); $contrib = $mk('mcpr_contrib', 'contributor');
@@ -74,8 +74,32 @@ wp_set_current_user($ed);
 wp_set_current_user($contrib); ok(in_array(call('GET', '/mcp/pages/' . $priv)->get_status(), [401, 403], true), 'an ineligible user is refused');
 $redo();
 
+// A role that may write pages but not other people's: it must see only what it can edit, and totals must match (no counting oracle).
+add_role('mcpr_limited', 'Limited', ['read' => true, 'edit_pages' => true, 'upload_files' => true]);
+$lim = $mk('mcpr_limited_user', 'mcpr_limited');
+$origSettings = get_option('taipb_settings', false); $opts = (array) $origSettings; $opts['allowed_roles'] = array_values(array_unique(array_merge((array) TimberlandAIPageBuilder\Plugin::get_settings()['allowed_roles'], ['mcpr_limited']))); update_option('taipb_settings', $opts);
+wp_set_current_user($admin); McpAccess::request($lim) ; wp_set_current_user($lim); McpAccess::request($lim); wp_set_current_user($admin); McpAccess::decide($lim, true, '', $admin);
+wp_set_current_user($lim); $limMade = McpAccess::createConnection($lim);
+$login = function (string $name, string $secret) use ($lim) { McpGate::forgetCredential(); wp_set_current_user(0); wp_authenticate_application_password(null, $name, $secret); wp_set_current_user($lim); };
+$login('mcpr_limited_user', $limMade['secret']);
+$limOwn = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Limited own', 'post_content' => 'zebra', 'post_author' => $lim]);
+$hidden = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Hidden from limited', 'post_content' => 'zebra secret words', 'post_author' => $admin]);
+$pw = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Locked', 'post_content' => 'zebra pw', 'post_password' => 'x', 'post_author' => $admin]);
+ok(call('GET', '/mcp/pages/' . $hidden)->get_status() === 404 && call('GET', '/mcp/pages/999999')->get_status() === 404, 'a page you cannot edit looks exactly like a missing one');
+$res = call('GET', '/mcp/pages', ['search' => 'zebra'])->get_data();
+ok($res['total'] === 1 && count($res['pages']) === 1 && $res['pages'][0]['id'] === $limOwn && $res['has_more'] === false, 'search totals count only pages you can edit (no oracle on others\' content)');
+ok(call('GET', '/mcp/pages', ['search' => 'secret words'])->get_data()['total'] === 0, 'a phrase found only on someone else\'s page counts as nothing');
+$att = wp_insert_post(['post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'quokka', 'post_mime_type' => 'image/png', 'post_parent' => $hidden, 'post_author' => $admin]);
+$mm = call('GET', '/mcp/media', ['search' => 'quokka'])->get_data();
+ok($mm['total'] === count($mm['media']), 'media totals match what is shown');
+ok(call('GET', '/mcp/blocks/item', ['name' => 'core/paragraph', 'post_id' => $hidden])->get_status() < 500, 'a post_id you cannot edit is ignored, not an error');
+foreach ([$limOwn, $hidden, $pw, $att] as $id) { wp_delete_post($id, true); }
+wp_set_current_user($admin); McpAccess::revoke($lim, $admin, true, ''); wp_delete_user($lim); remove_role('mcpr_limited'); $origSettings === false ? delete_option('taipb_settings') : update_option('taipb_settings', $origSettings);
+$redo();
+
 // Blocks.
-$bl = call('GET', '/mcp/blocks', ['per_page' => 5]); ok($bl->get_status() === 200 && is_array($bl->get_data()), 'blocks list');
+$bl = call('GET', '/mcp/blocks', ['per_page' => 5]); if ($bl->get_status() !== 200) { var_dump($bl->get_status(), $bl->get_data()); }
+ok($bl->get_status() === 200 && is_array($bl->get_data()), 'blocks list');
 ok(call('GET', '/mcp/blocks/fields', ['block' => 'nope/none'])->get_status() === 404, 'unknown block fields 404');
 ok(call('GET', '/mcp/blocks/item', ['name' => 'nope/none'])->get_status() === 404, 'unknown block 404');
 $first = $bl->get_data()['blocks'][0]['name'] ?? ($bl->get_data()['items'][0]['name'] ?? null);

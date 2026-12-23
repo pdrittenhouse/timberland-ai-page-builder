@@ -15,6 +15,9 @@ const run = (env) => spawnSync('node', [server], { env: { PATH: process.env.PATH
 let r = run({}); ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'missing site address is refused');
 r = run({ TAIPB_SITE_URL: 'http://example.com', TAIPB_USER: 'a', TAIPB_APP_PASSWORD: 'b' }); ok(r.status === 2 && /https/.test(r.stderr), 'plain http to a public host is refused');
 r = run({ TAIPB_SITE_URL: 'https://example.com', TAIPB_USER: 'a' }); ok(r.status === 2, 'missing password is refused');
+r = run({ TAIPB_SITE_URL: 'https://example.com', TAIPB_USER: 'a', TAIPB_APP_PASSWORD: 'b', TAIPB_REST_BASE: 'http://evil.example/wp-json' }); ok(r.status === 2 && /path on the site/.test(r.stderr), 'a REST base on another host is refused');
+r = run({ TAIPB_SITE_URL: 'https://example.com', TAIPB_USER: 'a', TAIPB_APP_PASSWORD: 'b', TAIPB_REST_BASE: '//evil.example/x' }); ok(r.status === 2, 'a protocol-relative REST base is refused');
+r = run({ TAIPB_SITE_URL: 'https://example.com', TAIPB_USER: 'a', TAIPB_APP_PASSWORD: 'b', TAIPB_HOST_HEADER: 'other.example' }); ok(r.status === 2 && /local/.test(r.stderr), 'a Host override is refused for a public site');
 
 async function connect(extra = {}) {
   const t = new StdioClientTransport({ command: 'node', args: [server], env: { ...base, TAIPB_APP_PASSWORD: secret, ...extra }, stderr: 'pipe' });
@@ -26,6 +29,16 @@ const text = (res) => res.content.map((x) => x.text).join('');
 
 // A wrong password never starts a session, and never echoes the secret.
 r = run({ ...base, TAIPB_APP_PASSWORD: 'wrong wrong wrong wrong' }); ok(r.status === 3 && !r.stderr.includes('wrong wrong'), 'a wrong password fails at start without echoing it');
+
+// Started through a symlink (as an installed bin would be) the bridge must still run.
+import { symlinkSync, rmSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const tmp = mkdtempSync(join(tmpdir(), 'taipb-'));
+symlinkSync(server, join(tmp, 'taipb-mcp'));
+r = spawnSync('node', [join(tmp, 'taipb-mcp')], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 15000 });
+rmSync(tmp, { recursive: true });
+ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'started through a symlink it still runs (and refuses missing configuration)');
 
 const { c, t } = await connect();
 const tools = (await c.listTools()).tools.map((x) => x.name).sort();
