@@ -89,53 +89,49 @@ final class BlockLibrary
     }
 
     /**
-     * Which tier supplies the block's template now, and whether an upper tier overrides the one that registered it. Relative paths only.
+     * Which tier supplies the block's template now, and whether an upper tier overrides the one that registered it. Relative ids only.
+     * A template that cannot be resolved is reported as the registering tier, never as an override.
      *
      * @return array{tier:string,id:string,overridden:bool,registered_in:string}
      */
     public static function provenance(string $name): array
     {
-        $type = \WP_Block_Type_Registry::get_instance()->get_registered($name);
-        $path = is_object($type) && isset($type->path) && is_string($type->path) ? $type->path : '';
-        $registered = self::owner($path);
+        $descriptor = function_exists('acf_get_block_type') ? acf_get_block_type($name) : false;
+        $path = is_array($descriptor) && !empty($descriptor['path']) && is_string($descriptor['path']) ? $descriptor['path'] : '';
+        $owners = TierOwners::all(self::frameworkRoot());
+        $registered = self::owner($path, $owners);
         $winning = $registered;
-        if ($path !== '' && class_exists('\Timberland\Framework\Blocks')) {
-            $winning = self::owner((string) \Timberland\Framework\Blocks::template_path(['name' => $name, 'path' => $path]));
+        if ($path !== '' && is_array($descriptor) && class_exists('\Timberland\Framework\Blocks')) {
+            $template = \Timberland\Framework\Blocks::template_path($descriptor);
+            $found = $template !== '' && realpath($template) !== false ? self::owner($template, $owners) : null;
+            if ($found !== null && $found['tier'] !== 'unattributed') {
+                $winning = $found;
+            }
         }
         return ['tier' => $winning['tier'], 'id' => $winning['id'], 'overridden' => $winning['tier'] !== $registered['tier'] || $winning['id'] !== $registered['id'], 'registered_in' => $registered['tier']];
     }
 
-    /** @return array{tier:string,id:string} */
-    private static function owner(string $file): array
+    private static function frameworkRoot(): string
     {
-        $real = $file === '' ? false : realpath($file);
-        if ($real === false) {
-            return ['tier' => 'unattributed', 'id' => ''];
-        }
-        $owners = [];
-        if (class_exists('\Timberland\Framework\Framework')) {
-            $owners[] = [(string) realpath(\Timberland\Framework\Framework::packagePath('')), 'framework', 'framework'];
-        }
-        $owners[] = [(string) realpath(get_template_directory()), 'parent', get_template()];
-        if (get_stylesheet() !== get_template()) {
-            $owners[] = [(string) realpath(get_stylesheet_directory()), 'child', get_stylesheet()];
-        }
-        $plugins = (string) realpath(WP_PLUGIN_DIR);
-        if ($plugins !== '' && str_starts_with($real, $plugins . '/')) {
-            $owners[] = [$plugins . '/' . explode('/', substr($real, strlen($plugins) + 1))[0], 'plugin', explode('/', substr($real, strlen($plugins) + 1))[0]];
-        }
-        $best = ['tier' => 'unattributed', 'id' => ''];
-        $length = -1;
-        foreach ($owners as [$root, $tier, $id]) {
-            if ($root !== '' && ($real === $root || str_starts_with($real, $root . '/')) && strlen($root) > $length) {
-                $length = strlen($root);
-                $best = ['tier' => (string) $tier, 'id' => (string) $id];
-            }
-        }
-        return $best;
+        return class_exists('\Timberland\Framework\Framework') ? (string) realpath(\Timberland\Framework\Framework::packagePath('')) : '';
     }
 
-    /** @return array{parent:string,stack:list<string>}|null */
+    /**
+     * @param list<array{path:string,tier:string,id:string}> $owners
+     * @return array{tier:string,id:string}
+     */
+    private static function owner(string $file, array $owners): array
+    {
+        $real = $file === '' ? false : realpath($file);
+        return ($real === false ? null : TierOwners::match($real, $owners)) ?? ['tier' => 'unattributed', 'id' => ''];
+    }
+
+    /**
+     * The position to judge, as /blocks/placeable takes it: `parent` is the immediate container and `ancestors` the open stack above
+     * the position, outermost first. When only a stack is given the last entry is the parent, as the validator does.
+     *
+     * @return array{parent:string,stack:list<string>}|null
+     */
     private static function position(array $args): ?array
     {
         $parent = (string) ($args['parent'] ?? '');
@@ -143,18 +139,21 @@ final class BlockLibrary
         if ($parent === '' && $stack === []) {
             return null;
         }
-        return ['parent' => $parent, 'stack' => $parent !== '' && !in_array($parent, $stack, true) ? array_merge($stack, [$parent]) : $stack];
+        if ($parent === '') {
+            $parent = (string) end($stack);
+        }
+        return ['parent' => $parent, 'stack' => $stack];
     }
 
-    /** @return list<string>|null null = no post given or no restriction known */
-    private static function allowedInPost(int $postId): ?array
+    /** @return bool|list<string>|null null = not evaluated (no post, or one the user cannot edit); true/false = all/none; a list = only those */
+    private static function allowedInPost(int $postId): bool|array|null
     {
         $post = $postId > 0 ? get_post($postId) : null;
         if (!$post || !current_user_can('edit_post', $postId)) {
             return null;
         }
-        $allowed = apply_filters('allowed_block_types_all', true, new \WP_Block_Editor_Context(['post' => $post]));
-        return is_array($allowed) ? array_values(array_map('strval', $allowed)) : null;
+        $allowed = get_allowed_block_types(new \WP_Block_Editor_Context(['post' => $post]));
+        return is_array($allowed) ? array_values(array_map('strval', $allowed)) : (bool) $allowed;
     }
 
     /** @param array<string,mixed> $curated @return array<string,mixed> */
@@ -173,10 +172,10 @@ final class BlockLibrary
 
     /**
      * @param array<string,mixed> $block @param array<string,mixed> $guide @param array<string,mixed> $blocks
-     * @param array{parent:string,stack:list<string>}|null $position @param list<string>|null $allowed
+     * @param array{parent:string,stack:list<string>}|null $position @param bool|list<string>|null $allowed
      * @return array<string,mixed>
      */
-    private static function row(string $name, array $block, array $guide, array $blocks, ?array $position, ?array $allowed): array
+    private static function row(string $name, array $block, array $guide, array $blocks, ?array $position, bool|array|null $allowed): array
     {
         return [
             'name' => $name,
@@ -189,7 +188,7 @@ final class BlockLibrary
             'best_for' => mb_substr((string) ($guide['best_for'] ?? ''), 0, 400),
             'provenance' => self::provenance($name),
             'placeable' => $position === null ? null : BlockPlacement::allows($name, $position['parent'], $position['stack'], $blocks),
-            'allowed_in_post' => $allowed === null ? null : in_array($name, $allowed, true),
+            'allowed_in_post' => $allowed === null ? null : (is_bool($allowed) ? $allowed : in_array($name, $allowed, true)),
         ];
     }
 }

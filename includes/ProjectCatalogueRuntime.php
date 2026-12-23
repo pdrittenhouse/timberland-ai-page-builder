@@ -13,16 +13,7 @@ final class ProjectCatalogueRuntime
     public function __construct()
     {
         $this->roots = ['wordpress'=>rtrim((string) realpath(ABSPATH), '/'), 'framework'=>rtrim((string) realpath(\Timberland\Framework\Framework::packagePath('')), '/')];
-        $this->owners[] = ['path'=>$this->roots['framework'],'tier'=>'framework','id'=>'framework'];
-        $this->owners[] = ['path'=>realpath(get_template_directory()),'tier'=>'parent','id'=>get_template()];
-        if (get_stylesheet() !== get_template()) { $this->owners[] = ['path'=>realpath(get_stylesheet_directory()),'tier'=>'child','id'=>get_stylesheet()]; }
-        $plugins = array_unique(array_merge((array) get_option('active_plugins', []), array_keys((array) get_site_option('active_sitewide_plugins', []))));
-        foreach ($plugins as $file) {
-            $path = realpath(WP_PLUGIN_DIR . '/' . $file);
-            if ($path) { $this->owners[] = ['path'=>dirname($file)==='.' ? $path : dirname($path),'tier'=>'plugin','id'=>$file]; }
-        }
-        foreach (wp_get_mu_plugins() as $file) { $this->owners[] = ['path'=>realpath($file),'tier'=>'mu-plugin','id'=>basename($file)]; }
-        usort($this->owners, static fn($a,$b)=>strlen((string) $b['path'])<=>strlen((string) $a['path']));
+        $this->owners = TierOwners::all($this->roots['framework']);
     }
 
     /** Provisioned source roots the snapshot's source references are relative to. */
@@ -37,7 +28,7 @@ final class ProjectCatalogueRuntime
         if (!$real || !is_file($real)) { return null; }
         $owner = null;
         foreach ($this->owners as $candidate) {
-            if ($candidate['path'] && ($real === $candidate['path'] || str_starts_with($real, $candidate['path'].'/'))) { $owner=$candidate; break; }
+            if (TierOwners::match($real, [$candidate]) !== null) { $owner=$candidate; break; }
         }
         foreach ($this->roots as $role=>$root) {
             if (str_starts_with($real, $root.'/')) {

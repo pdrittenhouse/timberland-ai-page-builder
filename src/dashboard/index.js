@@ -596,6 +596,8 @@ function BlockLibrary({ onAsk }) {
     const [detail, setDetail] = useState(null);
     const [fields, setFields] = useState(null);
     const [detailError, setDetailError] = useState('');
+    const [fieldsError, setFieldsError] = useState('');
+    const [categories, setCategories] = useState([]);
     const latest = useRef(0);
     const detailRef = useRef(0);
     const headingRef = useRef(null);
@@ -606,7 +608,7 @@ function BlockLibrary({ onAsk }) {
         setError('');
         const q = 'search=' + encodeURIComponent(term) + '&category=' + encodeURIComponent(category) + '&page=' + page;
         apiFetch({ path: '/taipb/v1/blocks/library?' + q })
-            .then((d) => mine === latest.current && setData(d))
+            .then((d) => { if (mine === latest.current) { setData(d); setCategories(d.categories); } })
             .catch((e) => mine === latest.current && setError(errorText(e)));
     }, [term, category, page]);
 
@@ -616,18 +618,24 @@ function BlockLibrary({ onAsk }) {
         setDetail(null);
         setFields(null);
         setDetailError('');
+        setFieldsError('');
         setTimeout(() => headingRef.current && headingRef.current.focus(), 0);
-        try {
-            const d = await apiFetch({ path: '/taipb/v1/blocks/library/item?name=' + encodeURIComponent(row.name) });
-            const f = await apiFetch({ path: '/taipb/v1/blocks/fields?block=' + encodeURIComponent(row.name) + '&limit=40' });
-            if (mine === detailRef.current) {
-                setDetail(d);
-                setFields(f);
-            }
-        } catch (e) {
-            if (mine === detailRef.current) {
-                setDetailError(errorText(e));
-            }
+        const [d, f] = await Promise.allSettled([
+            apiFetch({ path: '/taipb/v1/blocks/library/item?name=' + encodeURIComponent(row.name) }),
+            apiFetch({ path: '/taipb/v1/blocks/fields?block=' + encodeURIComponent(row.name) + '&limit=40' }),
+        ]);
+        if (mine !== detailRef.current) {
+            return;
+        }
+        if (d.status === 'fulfilled') {
+            setDetail(d.value);
+        } else {
+            setDetailError(errorText(d.reason));
+        }
+        if (f.status === 'fulfilled') {
+            setFields(f.value);
+        } else {
+            setFieldsError(errorText(f.reason));
         }
     };
 
@@ -640,7 +648,7 @@ function BlockLibrary({ onAsk }) {
                 <label htmlFor="taipb-blk-cat">Category </label>
                 <select id="taipb-blk-cat" value={category} onChange={(e) => { setPage(1); setCategory(e.target.value); }}>
                     <option value="">All</option>
-                    {data && data.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                    {categories.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <label htmlFor="taipb-blk-search"> Search </label>
                 <input id="taipb-blk-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -687,7 +695,8 @@ function BlockLibrary({ onAsk }) {
                             {detail.usage_notes && <details><summary>Usage notes</summary><p>{detail.usage_notes}</p></details>}
                             {detail.configuration && <details><summary>Configuration notes</summary><p>{detail.configuration}</p></details>}
                             <details>
-                                <summary>Fields ({list.length} shown of {n(open.field_count)})</summary>
+                                <summary>Fields ({fieldsError ? 'unavailable' : list.length + ' shown of ' + n(open.field_count)})</summary>
+                                {fieldsError && <p className="taipb-bad" role="alert">{fieldsError}</p>}
                                 <ul>{list.map((f) => <li key={f.name}><code>{f.name}</code> ({f.type})</li>)}</ul>
                             </details>
                             <p className="taipb-warnings">Preview: {detail.preview.reason}</p>
