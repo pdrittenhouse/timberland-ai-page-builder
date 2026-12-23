@@ -70,9 +70,19 @@ final class McpAccess
         if (!McpRuntime::tablesExist()) {
             return [];
         }
-        $where = $subject > 0 ? $wpdb->prepare('WHERE subject_id = %d', $subject) : '';
+        $where = $subject > 0 ? $wpdb->prepare('WHERE subject_id = %d OR actor_id = %d', $subject, $subject) : '';
         $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM %i {$where} ORDER BY id DESC LIMIT %d", McpRuntime::auditTable(), $limit), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $where is prepared above.
         return (array) $rows;
+    }
+
+    /** When this event last happened for this person (0 if never). */
+    public static function lastEventAt(string $event, int $subject): int
+    {
+        global $wpdb;
+        if (!McpRuntime::tablesExist()) {
+            return 0;
+        }
+        return (int) $wpdb->get_var($wpdb->prepare('SELECT MAX(at) FROM %i WHERE event = %s AND subject_id = %d', McpRuntime::auditTable(), $event, $subject));
     }
 
     /** One short line. Never a credential, prompt or page content: callers pass fixed words, people's names or ids, and a bounded reason. */
@@ -84,7 +94,7 @@ final class McpAccess
         }
         $wpdb->insert(McpRuntime::auditTable(), [
             'at' => time(), 'event' => substr($event, 0, 32), 'subject_id' => max(0, $subject), 'actor_id' => max(0, $actor),
-            'detail' => mb_substr(Redact::credentials($detail), 0, 255),
+            'detail' => mb_substr((string) preg_replace('/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+/', '[email]', Redact::credentials($detail)), 0, 255), // no addresses either: the audit names people by number
         ]);
         // Old entries leave with a small batch, so the table needs no schedule of its own.
         if (wp_rand(1, 50) === 1) {
@@ -192,9 +202,19 @@ final class McpAccess
             return new \WP_Error('taipb_mcp_changed', 'This person has no approved access to remove.', ['status' => 409]);
         }
         $reason = self::cleanReason($reason);
-        $uuid = (string) $row['credential_uuid'];
-        if (!self::move($userId, self::APPROVED, self::REVOKED, $actorId, $reason)) {
-            return new \WP_Error('taipb_mcp_changed', 'This access changed. Reload and try again.', ['status' => 409]);
+        // The row is moved only if it is still exactly as read, so a connection made a moment ago is the one deleted, not forgotten.
+        for ($try = 0; $try < 3; ++$try) {
+            $uuid = (string) $row['credential_uuid'];
+            if (self::move($userId, self::APPROVED, self::REVOKED, $actorId, $reason, $uuid)) {
+                break;
+            }
+            $row = self::get($userId);
+            if ($row === null || $row['status'] !== self::APPROVED) {
+                return new \WP_Error('taipb_mcp_changed', 'This access changed. Reload and try again.', ['status' => 409]);
+            }
+            if ($try === 2) {
+                return new \WP_Error('taipb_mcp_changed', 'This access changed while it was being removed. Try again.', ['status' => 409]);
+            }
         }
         self::audit('revoked', $userId, $actorId, $reason);
         if ($deleteCredential && $uuid !== '') {
@@ -267,17 +287,42 @@ final class McpAccess
         self::audit($gone === true ? 'credential_deleted' : 'credential_missing', $userId, $actorId, '');
     }
 
-    /** A person who is deleted loses MCP access with them. */
+    /** A person who is deleted loses MCP access with them, on every site of a network. */
     public static function onUserDeleted(int $userId): void
     {
-        global $wpdb;
-        if (!McpRuntime::tablesExist()) {
-            return;
+        $sites = is_multisite() ? get_sites(['fields' => 'ids', 'number' => 0]) : [get_current_blog_id()];
+        foreach ($sites as $site) {
+            self::eraseOnSite($userId, (int) $site, 'user_deleted');
         }
-        $row = self::get($userId);
-        if ($row !== null) {
-            $wpdb->delete(McpRuntime::accessTable(), ['user_id' => $userId]);
-            self::audit('user_deleted', $userId, get_current_user_id(), 'status was ' . (string) $row['status']);
+    }
+
+    /** A person removed from one site of a network keeps their account but not their approval there (it would otherwise come back if they were re-added). */
+    public static function onUserRemovedFromSite(int $userId, int $site = 0): void
+    {
+        self::eraseOnSite($userId, $site, 'removed_from_site');
+    }
+
+    private static function eraseOnSite(int $userId, int $site, string $event): void
+    {
+        global $wpdb;
+        $switch = $site > 0 && is_multisite() && $site !== get_current_blog_id();
+        try {
+            if ($switch) {
+                switch_to_blog($site);
+            }
+            if (McpRuntime::tablesExist()) {
+                $row = self::get($userId);
+                if ($row !== null) {
+                    $wpdb->delete(McpRuntime::accessTable(), ['user_id' => $userId]);
+                    self::audit($event, $userId, get_current_user_id(), 'status was ' . (string) $row['status']);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('AI Page Builder: could not remove MCP access on site ' . $site . '.'); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational, no data.
+        } finally {
+            if ($switch) {
+                restore_current_blog();
+            }
         }
     }
 
@@ -287,11 +332,12 @@ final class McpAccess
     }
 
     /** One compare-and-set transition. True when this call made it. */
-    private static function move(int $userId, string $from, string $to, int $actor, string $reason): bool
+    private static function move(int $userId, string $from, string $to, int $actor, string $reason, ?string $expectCredential = null): bool
     {
         global $wpdb;
+        $guard = $expectCredential === null ? '' : $wpdb->prepare(' AND credential_uuid = %s', $expectCredential);
         $done = $wpdb->query($wpdb->prepare(
-            "UPDATE %i SET status = %s, reason = %s, decided_at = %d, decided_by = %d, credential_uuid = '', updated_at = %d WHERE user_id = %d AND status = %s",
+            "UPDATE %i SET status = %s, reason = %s, decided_at = %d, decided_by = %d, credential_uuid = '', updated_at = %d WHERE user_id = %d AND status = %s" . $guard, // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $guard is prepared above.
             McpRuntime::accessTable(), $to, $reason, time(), $actor, time(), $userId, $from
         ));
         return $done === 1;

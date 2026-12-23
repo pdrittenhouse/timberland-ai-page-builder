@@ -22,6 +22,7 @@ delete_option('taipb_conversation_schema');
 
 // MCP: its settings, its tables and its schema marker. Application passwords made for MCP are users' own credentials and are not touched here.
 delete_option('taipb_mcp_settings');
+delete_option('taipb_mcp_enabled');
 delete_option('taipb_mcp_schema');
 
 // Drop history table

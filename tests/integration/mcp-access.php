@@ -22,7 +22,7 @@ $admin = get_current_user_id();
 $const = getenv('TAIPB_TEST_MCP_CONST');
 if ($const !== false && $const !== '') {
     define('TAIPB_MCP', $const === '1');
-    update_option(McpRuntime::OPTION, ['enabled' => $const === '0']); // the stored choice is the opposite: the constant must win
+    update_option(McpRuntime::ENABLED_OPTION, $const === '0' ? '1' : '0'); // the stored choice is the opposite: the constant must win
     ok(McpRuntime::controlled_by_constant() && McpRuntime::configured() === ($const === '1'), 'the wp-config constant decides alone, over the stored choice');
     ok(McpRuntime::setEnabled($const !== '1', $admin) === false, 'the screen cannot override the constant');
     ok(McpRuntime::enabled() === ($const === '1'), 'enabled() follows the constant');
@@ -37,7 +37,7 @@ function rest(string $route): WP_REST_Response { return rest_do_request(new WP_R
 $GLOBALS['wp_rest_server'] = null;
 
 // 1. Off by default: nothing is reachable and nothing is stored.
-delete_option(McpRuntime::OPTION);
+delete_option(McpRuntime::OPTION); delete_option(McpRuntime::ENABLED_OPTION);
 ok(McpRuntime::configured() === false && McpRuntime::enabled() === false, 'MCP is off by default');
 $as($editor);
 ok(code(McpGate::authorize()) === 'taipb_mcp_disabled', 'the gate refuses while MCP is off');
@@ -104,6 +104,22 @@ ok(!str_contains(json_encode(rest('/mcp/status')->get_data()), $made['secret']),
 $as($editor2); McpGate::capture(new WP_User($editor2), ['uuid' => $made['uuid']]);
 ok(code(McpGate::authorize()) === 'taipb_mcp_not_approved', 'another person is not approved by someone else\'s approval');
 // The capability is read now, every time.
+// The real authentication path, not a stand-in: core's own application-password check fires the hook the gate relies on.
+McpGate::forgetCredential(); wp_set_current_user(0);
+add_filter('application_password_is_api_request', '__return_true'); // core only checks them on API requests; this stands in for one
+$real = wp_authenticate_application_password(null, 'mcp_editor', $made['secret']);
+ok($real instanceof WP_User && (int) $real->ID === $editor, 'core accepts the real application password');
+wp_set_current_user($editor);
+ok(McpGate::authorize() === true, 'a request really authenticated with their connection passes the gate');
+$wrong = wp_authenticate_application_password(null, 'mcp_editor', $made['secret'] . 'x');
+ok(is_wp_error($wrong), 'a wrong password does not authenticate');
+// A captured credential belongs to the user it authenticated: another current user, or a new authentication pass, must not inherit it.
+wp_set_current_user($editor2);
+ok(McpGate::credential() === '', 'a credential captured for one person is not credential for another');
+wp_set_current_user($editor);
+ok(McpGate::credential() === $made['uuid'], 'and is theirs again for them');
+apply_filters('determine_current_user', $editor);
+ok(McpGate::credential() === '' && code(McpGate::authorize()) === 'taipb_mcp_credential', 'a new authentication pass starts with no credential (nothing carries over in a long-lived process)');
 $as($editor); McpGate::capture(new WP_User($editor), ['uuid' => $made['uuid']]);
 $u = new WP_User($editor); $u->set_role('subscriber');
 ok(code(McpGate::authorize()) === 'taipb_mcp_ineligible', 'losing the role stops access at once');
@@ -135,6 +151,17 @@ McpAccess::request($editor); McpAccess::decide($editor, true, '', $admin);
 $third = McpAccess::createConnection($editor);
 ok(McpAccess::removeConnection($editor, $editor) === true && McpAccess::get($editor)['status'] === 'approved' && WP_Application_Passwords::get_user_application_password($editor, $third['uuid']) === null, 'removing only the connection keeps the approval and deletes the password');
 ok(code(McpAccess::removeConnection($editor, $editor)) === 'taipb_mcp_changed', 'removing twice is refused');
+
+// The revoke guard: a row whose connection changed after it was read is not moved (so the new connection is not forgotten).
+$mv = new ReflectionMethod(McpAccess::class, 'move'); $mv->setAccessible(true);
+McpAccess::request($editor); McpAccess::decide($editor, true, '', $admin);
+$guarded = McpAccess::createConnection($editor);
+ok($mv->invoke(null, $editor, 'approved', 'revoked', $admin, '', 'some-other-uuid') === false && McpAccess::get($editor)['status'] === 'approved' && McpAccess::get($editor)['credential_uuid'] === $guarded['uuid'], 'a revoke built on a stale view of the connection does not apply, and the binding is untouched');
+McpAccess::revoke($editor, $admin, true);
+ok(WP_Application_Passwords::get_user_application_password($editor, $guarded['uuid']) === null, 'revoking with delete removes the connection that existed');
+$wpdb->update(McpRuntime::accessTable(), ['decided_at' => time() - McpAccess::COOLDOWN - 5], ['user_id' => $editor]);
+McpAccess::request($editor); McpAccess::decide($editor, true, '', $admin); $third = McpAccess::createConnection($editor); McpAccess::removeConnection($editor, $editor);
+McpAccess::revoke($editor, $editor, false);
 
 // 7. The audit and storage never hold a secret.
 McpAccess::audit('test', $editor, $admin, 'key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX leaked?');
@@ -174,17 +201,25 @@ if ($box) {
     McpAccess::request($editor2); $as($admin);
     ok($countMail() === 0, 'no mail is sent until notifications are enabled');
     McpAccess::withdraw($editor2);
+    add_filter('wp_mail_content_type', fn() => 'text/html'); // another plugin asking for HTML must not change these mails
     McpRuntime::save(['notify_enabled' => true, 'recipients' => [$admin2, $editor, 999999]]);
     $as($editor2); McpAccess::request($editor2);
     $m = $api('/api/v1/messages');
     ok($m['total'] === 1, 'one mail is sent for a new request');
+    $htmlFull = $api('/api/v1/message/' . $m['messages'][0]['ID']);
     $to = array_column($m['messages'][0]['To'], 'Address');
     ok($to === ['mcp_admin2@example.test'], 'only a real administrator recipient is mailed (a non-admin and a missing user are dropped)');
     $full = $api('/api/v1/message/' . $m['messages'][0]['ID']);
     $text = (string) ($full['Text'] ?? '');
+    ok(($full['HTML'] ?? '') === '' && $text !== '', 'the mail is plain text even when another plugin asks for HTML');
     ok(str_contains($full['Subject'], 'MCP access requested') && str_contains($text, 'page=' . McpAdmin::SLUG) && str_contains($text, 'you must be signed in') && !preg_match('/secret|password|token/i', $text), 'the mail names the request and the login-protected screen, and carries no credential');
     ok(McpAccess::history(1)[0]['event'] === 'notify_sent', 'the outcome is recorded');
     ok(str_contains(McpAccess::history(1)[0]['detail'], 'delivery is not confirmed'), 'and says only that it was accepted, not delivered');
+    // Asking, withdrawing and asking again does not mail the administrators every time.
+    $api('/api/v1/messages', 'DELETE'); McpAccess::withdraw($editor2);
+    $as($editor2); McpAccess::request($editor2);
+    ok($countMail() === 0 && McpAccess::history(1)[0]['event'] === 'notify_skipped', 'a second new-request mail for the same person within the hour is skipped and says so');
+    $wpdb->delete(McpRuntime::auditTable(), ['event' => 'notify_sent', 'subject_id' => $editor2]);
     // A failing mail server changes nothing about the request.
     $smtp = 1; $api('/api/v1/messages', 'DELETE'); McpAccess::withdraw($editor2);
     $as($editor2); $r = McpAccess::request($editor2);
@@ -211,6 +246,7 @@ if ($box) {
     $as($editor); McpAccess::withdraw($editor); // reset editor to a state where a new request can be made
     $api('/api/v1/messages', 'DELETE');
     $wpdb->update(McpRuntime::accessTable(), ['status' => 'withdrawn'], ['user_id' => $editor2]);
+    $wpdb->delete(McpRuntime::auditTable(), ['event' => 'notify_sent', 'subject_id' => $editor2]);
     $as($editor2); McpAccess::request($editor2);
     ok($countMail() === 0 && McpAccess::history(1)[0]['event'] === 'notify_failed', 'with no valid administrator recipient nothing is sent and the failure is recorded');
     McpRuntime::save(['notify_enabled' => false, 'notify_requester' => false, 'recipients' => []]);
@@ -240,9 +276,43 @@ ob_start(); McpAdmin::render(); $html = ob_get_clean();
 ok(str_contains($html, '<form') && str_contains($html, 'name="taipb_mcp"') && str_contains($html, '_taipb_nonce') && preg_match('/<button[^>]*name="choice"[^>]*value="approve"|<button[^>]*value="approve"[^>]*name="choice"/', $html) === 1 && str_contains($html, 'type="checkbox"'), 'the administrator screen renders its forms intact');
 ok(preg_match_all('/\sid="([^"]+)"/', $html, $ids) && count($ids[1]) === count(array_unique($ids[1])), 'the screen has no duplicate element ids');
 ok(!str_contains($html, '<script') && !str_contains($html, '<img') && str_contains($html, '&lt;script&gt;alert(3)'), 'hostile text in the history is shown as text, never as markup');
+ok(strpos($html, 'value="deny"') !== false && strpos($html, 'value="approve"') !== false && strpos($html, 'value="deny"') < strpos($html, 'value="approve"'), 'Deny comes before Approve, so Enter in the reason box can never approve');
 $as($evil); ob_start(); McpAdmin::render(); $own = ob_get_clean();
 ok(str_contains($own, 'Your request is waiting') && !str_contains($own, 'Waiting for a decision') && !str_contains($own, 'Recent history'), 'a person sees only their own status, not the administrator sections');
 wp_delete_user($evil);
+// The one-time secret survives the output filter, appears once, and is gone afterwards.
+$as($editor2 > 0 && get_userdata($editor2) ? $admin : $admin);
+$prop = new ReflectionProperty(McpAdmin::class, 'secret'); $prop->setAccessible(true);
+$prop->setValue(null, 'abcd EFGH 1234 ijkl MNOP 5678');
+ob_start(); McpAdmin::render(); $withSecret = ob_get_clean();
+ok(str_contains($withSecret, 'id="taipb-mcp-secret"') && str_contains($withSecret, 'abcd EFGH 1234 ijkl MNOP 5678') && str_contains($withSecret, 'shown once'), 'the new secret is rendered once, inside the page, intact');
+ob_start(); McpAdmin::render(); $again = ob_get_clean();
+ok(!str_contains($again, 'abcd EFGH') && !str_contains($again, 'taipb-mcp-secret'), 'and not on the next render');
+// Ending access never waits for the switch.
+$off = $mk('mcp_off', 'editor');
+$as($off); McpAccess::request($off); McpAccess::decide($off, true, '', $admin); $offConn = McpAccess::createConnection($off);
+McpRuntime::setEnabled(false, $admin);
+$as($admin); ob_start(); McpAdmin::render(); $adminOff = ob_get_clean();
+ok(str_contains($adminOff, 'Remove access') && str_contains($adminOff, 'MCP is off.'), 'with MCP off, an administrator can still remove someone\'s access');
+$as($off); ob_start(); McpAdmin::render(); $ownOff = ob_get_clean();
+ok(str_contains($ownOff, 'Give up my MCP access') && str_contains($ownOff, 'Remove my connection'), 'with MCP off, a person can still give up their own access');
+ok(code(McpAccess::revoke($off, $off, true)) === 'ok' && WP_Application_Passwords::get_user_application_password($off, $offConn['uuid']) === null, 'and doing so works while MCP is off');
+McpRuntime::setEnabled(true, $admin);
+// A person who lost eligibility can still open the screen to give access up.
+$lost = $mk('mcp_lost', 'editor'); $as($lost); McpAccess::request($lost); McpAccess::decide($lost, true, '', $admin);
+(new WP_User($lost))->set_role('subscriber');
+$as($lost); ob_start(); McpAdmin::render(); $lostHtml = ob_get_clean();
+ok(str_contains($lostHtml, 'cannot use MCP') && str_contains($lostHtml, 'Give up my MCP access'), 'someone who lost eligibility can still give their access up');
+// Multisite hooks, single-site form: removing a person from the site removes their approval and audits it.
+McpAccess::onUserRemovedFromSite($lost);
+ok(McpAccess::get($lost) === null && McpAccess::history(1)[0]['event'] === 'removed_from_site', 'removing a person from a site removes their approval there');
+wp_delete_user($lost); wp_delete_user($off);
+// The audit never holds an address; the export includes lines where the person acted.
+McpAccess::audit('test', $admin, $editor, 'mail to someone@example.com failed');
+ok(!str_contains(McpAccess::history(1)[0]['detail'], 'someone@example.com') && str_contains(McpAccess::history(1)[0]['detail'], '[email]'), 'an email address in an audit detail is redacted');
+$as($admin);
+$exp2 = apply_filters('wp_privacy_personal_data_exporters', [])['taipb-mcp']['callback']('mcp_editor@example.test');
+ok(str_contains(json_encode($exp2), 'mail to [email] failed'), 'the export includes lines where the person was the actor, not only the subject');
 $as($sub);
 try { ob_start(); McpAdmin::render(); ob_end_clean(); $denied = false; } catch (RuntimeException $e) { ob_end_clean(); $denied = true; }
 ok($denied, 'someone who could not ask cannot open the screen');

@@ -16,6 +16,8 @@ defined('ABSPATH') || exit;
 final class McpRuntime
 {
     public const OPTION = 'taipb_mcp_settings';
+    /** The switch has its own option: saving notification settings can never write an old value of it back. */
+    public const ENABLED_OPTION = 'taipb_mcp_enabled';
     private const SCHEMA_OPTION = 'taipb_mcp_schema';
     private const DB_VERSION = '1';
     public const AUDIT_MONTHS = 24;
@@ -38,17 +40,19 @@ final class McpRuntime
         $stored = get_option(self::OPTION, []);
         $stored = is_array($stored) ? $stored : [];
         return [
-            'enabled' => true === ($stored['enabled'] ?? false),
+            'enabled' => '1' === (string) get_option(self::ENABLED_OPTION, '0'),
             'notify_enabled' => true === ($stored['notify_enabled'] ?? false),
             'recipients' => array_values(array_unique(array_filter(array_map('intval', (array) ($stored['recipients'] ?? [])), static fn(int $id): bool => $id > 0))),
             'notify_requester' => true === ($stored['notify_requester'] ?? false),
         ];
     }
 
-    /** Merges into the stored settings (so one form cannot erase another's keys). Callers check manage_options. */
+    /** Merges into the stored settings (so one form cannot erase another's keys). Callers check manage_options. The switch is not stored here (setEnabled). */
     public static function save(array $changes): void
     {
+        unset($changes['enabled']);
         $now = array_merge(self::settings(), $changes);
+        unset($now['enabled']);
         $now['recipients'] = array_values(array_unique(array_filter(array_map('intval', (array) $now['recipients']), static fn(int $id): bool => $id > 0)));
         update_option(self::OPTION, $now, false);
     }
@@ -149,7 +153,7 @@ final class McpRuntime
         if ($on === self::settings()['enabled']) {
             return true;
         }
-        self::save(['enabled' => $on]);
+        update_option(self::ENABLED_OPTION, $on ? '1' : '0', false);
         if ($on) {
             self::install();
         }

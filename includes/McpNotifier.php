@@ -19,6 +19,11 @@ final class McpNotifier
         if (!$settings['notify_enabled']) {
             return;
         }
+        // Asking, withdrawing and asking again must not mail the administrators each time: one new-request mail per person per hour.
+        if (McpAccess::lastEventAt('notify_sent', $userId) > time() - HOUR_IN_SECONDS) {
+            McpAccess::audit('notify_skipped', $userId, 0, 'an administrator was already told about this person within the hour');
+            return;
+        }
         self::notifyAdministrators($userId);
     }
 
@@ -70,8 +75,12 @@ final class McpNotifier
         $catch = static function (\WP_Error $e) use (&$error): void {
             $error = $e->get_error_message();
         };
+        // Plain text always: a name or reason must never be read as markup, whatever another plugin sets for other mail.
+        $plain = static fn(): string => 'text/plain';
         add_action('wp_mail_failed', $catch);
+        add_filter('wp_mail_content_type', $plain, PHP_INT_MAX);
         $accepted = wp_mail($to, $subject, $body);
+        remove_filter('wp_mail_content_type', $plain, PHP_INT_MAX);
         remove_action('wp_mail_failed', $catch);
         if ($accepted) {
             McpAccess::audit($event . '_sent', $subject_id, get_current_user_id(), 'accepted by WordPress for ' . count($to) . ' recipient(s); delivery is not confirmed');

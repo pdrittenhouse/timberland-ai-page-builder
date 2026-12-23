@@ -39,6 +39,9 @@ class Plugin
                 McpAccess::onUserDeleted((int) $id);
             }
         });
+        add_action('remove_user_from_blog', static function ($id, $blog = 0): void {
+            McpAccess::onUserRemovedFromSite((int) $id, (int) $blog);
+        }, 10, 2);
         add_filter('wp_privacy_personal_data_exporters', [McpAccess::class, 'exporters']);
         add_filter('wp_privacy_personal_data_erasers', [McpAccess::class, 'erasers']);
         add_action(ConversationRuntime::CRON, [ConversationStore::class, 'prune']);

@@ -133,6 +133,7 @@ final class McpAdmin
             case 'connect':
                 $result = McpAccess::createConnection($me);
                 if (!is_wp_error($result)) {
+                    header('Cache-Control: no-store, private, max-age=0'); // explicit: nocache_headers() only adds no-store from WordPress 6.8
                     self::$secret = (string) $result['secret'];
                     return; // no redirect: the page is rendered once with the secret
                 }
@@ -179,7 +180,7 @@ final class McpAdmin
     {
         $me = get_current_user_id();
         $admin = current_user_can('manage_options');
-        if (!$admin && !McpRuntime::eligible($me)) {
+        if (!$admin && !McpRuntime::eligible($me) && McpAccess::get($me) === null) {
             wp_die(esc_html__('You are not allowed to see this page.', 'timberland-ai-page-builder'), '', ['response' => 403]);
         }
         $notice = get_transient('taipb_mcp_notice_' . $me);
@@ -240,7 +241,8 @@ final class McpAdmin
             }
         }
         if (!$on) {
-            $o .= '<p><strong>MCP is off.</strong> Requests and connections are paused until it is turned on.</p>';
+            // While off nothing new can start, but ending access never waits for the switch.
+            $o .= '<p><strong>MCP is off.</strong> Requests and connections are paused until it is turned on. You can still remove access below.</p>' . self::approvedTable();
             return $o;
         }
 
@@ -264,13 +266,22 @@ final class McpAdmin
                 $uid = (int) $r['user_id'];
                 $eligible = McpRuntime::eligible($uid);
                 $inner = '<label class="screen-reader-text" for="taipb-reason-' . $uid . '">Reason (optional)</label><input type="text" id="taipb-reason-' . $uid . '" name="reason" maxlength="' . McpAccess::REASON_MAX . '" placeholder="Reason (optional)"> '
-                    . '<button type="submit" name="choice" value="approve" class="button button-primary"' . ($eligible ? '' : ' disabled') . '>Approve</button> <button type="submit" name="choice" value="deny" class="button">Deny</button>';
+                    // Deny comes first on purpose: pressing Enter in the reason box submits the first button, and that must never be Approve.
+                    . '<button type="submit" name="choice" value="deny" class="button">Deny</button> <button type="submit" name="choice" value="approve" class="button button-primary"' . ($eligible ? '' : ' disabled') . '>Approve</button>';
                 $o .= '<tr><td>' . esc_html(self::name($uid)) . ($eligible ? '' : ' <em>(can no longer use the plugin)</em>') . '</td><td>' . esc_html(self::when((int) $r['requested_at'])) . '</td><td>' . self::form('decide', $uid, $inner)
                     . self::form('retry_notify', $uid, '<button type="submit" class="button-link">Send the notification again</button>') . '</td></tr>';
             }
             $o .= '</tbody></table>';
         }
 
+        $o .= self::approvedTable();
+        return $o;
+    }
+
+    /** People with access and the controls to end it. Shown even while MCP is off: ending access never waits for the switch. */
+    private static function approvedTable(): string
+    {
+        $o = '';
         $approved = McpAccess::byStatus(McpAccess::APPROVED);
         $o .= '<h2>People with access (' . count($approved) . ')</h2>';
         if ($approved === []) {
@@ -284,7 +295,7 @@ final class McpAdmin
                 $conn = $c === null ? 'None yet' : (!empty($c['missing']) ? 'Its application password is gone' : esc_html($c['name']) . ', made ' . esc_html(self::when((int) $c['created'])) . ', last used ' . esc_html($c['last_used'] ? self::when((int) $c['last_used']) : 'never'));
                 $inner = '<label class="screen-reader-text" for="taipb-rev-' . $uid . '">Reason (optional)</label><input type="text" id="taipb-rev-' . $uid . '" name="reason" maxlength="' . McpAccess::REASON_MAX . '" placeholder="Reason (optional)"> '
                     . '<label><input type="checkbox" name="delete_credential" value="1"> also delete the application password</label> <button type="submit" class="button">Remove access</button>';
-                $o .= '<tr><td>' . esc_html(self::name($uid)) . '</td><td>' . esc_html(self::when((int) $r['decided_at'])) . ' by ' . esc_html(self::name((int) $r['decided_by'])) . '</td><td>' . ($c === null ? $conn : $conn) . '</td><td>'
+                $o .= '<tr><td>' . esc_html(self::name($uid)) . '</td><td>' . esc_html(self::when((int) $r['decided_at'])) . ' by ' . esc_html(self::name((int) $r['decided_by'])) . '</td><td>' . $conn . '</td><td>'
                     . self::form('revoke', $uid, $inner) . ($c !== null ? self::form('remove_connection', $uid, '<button type="submit" class="button-link-delete">Delete only the connection</button>') : '') . '</td></tr>';
             }
             $o .= '</tbody></table>';
@@ -299,10 +310,19 @@ final class McpAdmin
         $st = McpGate::status($me);
         if (!$st['eligible']) {
             $o .= '<p>Your account cannot use MCP on this site.</p>';
+            if ($st['status'] === McpAccess::APPROVED) {
+                $o .= self::form('revoke', $me, '<p><label><input type="checkbox" name="delete_credential" value="1" checked> also delete my application password</label></p><button type="submit" class="button">Give up my MCP access</button>');
+            }
             return $o;
         }
         if (!$on) {
             $o .= '<p><strong>MCP is off on this site.</strong> You can ask for access once an administrator turns it on.</p>';
+            if ($st['status'] === McpAccess::APPROVED) {
+                // Ending your own access never waits for the switch.
+                $o .= '<p>You still have approved access, paused while MCP is off.</p>'
+                    . ($st['connection'] !== null ? self::form('remove_connection', $me, '<button type="submit" class="button">Remove my connection</button>') : '')
+                    . self::form('revoke', $me, '<p><label><input type="checkbox" name="delete_credential" value="1" checked> also delete my application password</label></p><button type="submit" class="button">Give up my MCP access</button>');
+            }
             return $o;
         }
         switch ($st['status']) {
