@@ -123,9 +123,9 @@ ok(McpReview::withdraw($r['request_id'], $ed)['status'] === 'withdrawn', 'the re
 
 // MCP switched off: approval does nothing.
 $as(); $d = $prepDraft('MCP off', 'x'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
-wp_set_current_user($admin); McpRuntime::setEnabled(false, $admin);
+$nBefore = $pageCount(); wp_set_current_user($admin); McpRuntime::setEnabled(false, $admin);
 wp_set_current_user($ed2); $off = McpReview::decide($r['request_id'], true, '', $ed2);
-ok($off['status'] === 'failed' && ($off['result']['error'] ?? '') === 'taipb_mcp_disabled', 'with MCP off an approval applies nothing');
+ok($off['status'] === 'failed' && ($off['result']['error'] ?? '') === 'taipb_mcp_disabled' && $pageCount() === $nBefore, 'with MCP off an approval applies nothing');
 wp_set_current_user($admin); McpRuntime::setEnabled(true, $admin); $as();
 
 // The open-request cap.
@@ -163,6 +163,74 @@ $r = McpReview::submit('pattern', $e['prepared_id'], $e['token'], (string) $e['i
 wp_set_current_user($lim);
 ok(code(McpReview::decide($r['request_id'], true, '', $lim)) === 'taipb_mcp_review_missing' && code(McpReview::get($r['request_id'], $lim)) === 'taipb_mcp_review_missing', 'a limited account that cannot edit another person\'s pattern cannot see or decide that request');
 wp_set_current_user($ed2); McpReview::decide($r['request_id'], false, '', $ed2);
+
+
+// ---- Review 54 follow-ups ----
+$as();
+// Retry: a rate limit leaves the request open as 'uncertain', which cannot be withdrawn or expire, and a later approval succeeds.
+$d = $prepDraft('Retry me', 'retry'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']); $n = $pageCount();
+$limit = fn() => 0; add_filter('taipb_mcp_draft_hourly_limit', $limit);
+wp_set_current_user($ed2); $try = McpReview::decide($r['request_id'], true, '', $ed2);
+ok($try['status'] === 'uncertain' && $try['can_decide'] === true && $pageCount() === $n, 'a retryable failure keeps the request open as uncertain and writes nothing');
+ok(code(McpReview::withdraw($r['request_id'], $ed)) === 'taipb_mcp_review_closed' && code(McpReview::decide($r['request_id'], false, '', $ed2)) === 'taipb_mcp_review_closed', 'an uncertain request cannot be withdrawn or declined');
+$wpdb->update(McpRuntime::reviewTable(), ['expires_at' => time() - 5], ['id' => $r['request_id']]); McpReview::expireDue();
+ok(McpReview::get($r['request_id'], $ed2)['status'] === 'uncertain', 'nor does it expire while the outcome is unknown');
+remove_filter('taipb_mcp_draft_hourly_limit', $limit);
+$ok2 = McpReview::decide($r['request_id'], true, '', $ed2);
+ok($ok2['status'] === 'approved' && $pageCount() === $n + 1, 'a later approval of the uncertain request succeeds');
+
+// An exception while applying is contained: the request fails, the reviewer is restored and the review flag is cleared.
+$as(); $d = $prepDraft('Boom', 'boom'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+$boom = function () { throw new RuntimeException('boom'); }; add_filter('taipb_mcp_draft_hourly_limit', $boom);
+wp_set_current_user($ed2); $b = McpReview::decide($r['request_id'], true, '', $ed2);
+remove_filter('taipb_mcp_draft_hourly_limit', $boom);
+ok($b['status'] === 'failed' && get_current_user_id() === $ed2, 'an exception fails the request and restores the reviewer');
+McpGate::forgetCredential(); wp_set_current_user($ed);
+ok(code(McpGate::authorize()) === 'taipb_mcp_credential', 'and the review bypass is cleared afterwards');
+
+// An approval that never finished is closed as unknown.
+$as(); $d = $prepDraft('Stuck', 's'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+$wpdb->update(McpRuntime::reviewTable(), ['status' => 'approving', 'decided_at' => time() - 1200], ['id' => $r['request_id']]);
+ok(McpReview::get($r['request_id'], $ed)['status'] === 'failed' && (McpReview::get($r['request_id'], $ed)['result']['error'] ?? '') === 'taipb_review_interrupted', 'a claimed approval that never finished is closed as interrupted');
+
+// Withdrawn requests cannot be approved; an unreadable stored change fails cleanly; the size cap; a wrong impact digest.
+$as(); $d = $prepDraft('Gone', 'g'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+$wpdb->update(McpRuntime::reviewTable(), ['record' => 'not serialized'], ['id' => $r['request_id']]);
+wp_set_current_user($ed2); $g = McpReview::decide($r['request_id'], true, '', $ed2);
+ok($g['status'] === 'failed' && ($g['result']['error'] ?? '') === 'taipb_mcp_review_gone', 'an unreadable stored change fails cleanly');
+$as(); $d = $prepDraft('Withdraw then approve', 'w'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']); McpReview::withdraw($r['request_id'], $ed);
+wp_set_current_user($ed2);
+ok(code(McpReview::decide($r['request_id'], true, '', $ed2)) === 'taipb_mcp_review_closed', 'a withdrawn request cannot be approved');
+$as(); $d = $prepDraft('Big', 'b'); $rec = TimberlandAIPageBuilder\McpPrepared::get($ed, $d['prepared_id']); $rec['pad'] = str_repeat('x', McpReview::MAX_RECORD); TimberlandAIPageBuilder\McpPrepared::put($ed, $d['prepared_id'], $rec);
+ok(code(McpReview::submit('draft', $d['prepared_id'], $d['token'])) === 'taipb_mcp_too_large', 'an oversized change cannot be put in the queue');
+$fpS = (string) call('GET', '/mcp/patterns/item', ['source' => 'synced', 'id' => (string) $sid])->get_data()['fingerprint'];
+$e = $prepPat(['kind' => 'edit', 'pattern_id' => $sid, 'fingerprint' => $fpS, 'markup' => $para('Shared v4')]);
+ok(code(McpReview::submit('pattern', $e['prepared_id'], $e['token'], 'wrong-digest')) === 'taipb_mcp_impact_ack', 'a wrong impact digest cannot file a shared pattern change');
+
+// A reviewer who cannot edit another person's page cannot see or decide an update to it.
+$as(); $pg = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Owned by editor', 'post_content' => $para('Old'), 'post_author' => $ed]);
+$d = $prepDraft('Owned by editor', 'Changed', $pg, TimberlandAIPageBuilder\McpRestController::fingerprint(get_post($pg))); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+wp_set_current_user($lim);
+ok(code(McpReview::decide($r['request_id'], true, '', $lim)) === 'taipb_mcp_review_missing', 'a limited account cannot decide an update to a page it cannot edit');
+wp_set_current_user($ed2); McpReview::decide($r['request_id'], false, '', $ed2);
+
+// A deleted application password ends the connection even though the access row still names it.
+$as3 = function () use ($ed3, $secret3) { McpGate::forgetCredential(); wp_set_current_user(0); wp_authenticate_application_password(null, 'rv_editor3', $secret3); wp_set_current_user($ed3); };
+$ed4 = $mk('rv_editor4', 'editor');
+wp_set_current_user($ed4); McpAccess::request($ed4); wp_set_current_user($admin); McpAccess::decide($ed4, true, '', $admin); wp_set_current_user($ed4); $secret4 = McpAccess::createConnection($ed4)['secret'];
+McpGate::forgetCredential(); wp_set_current_user(0); wp_authenticate_application_password(null, 'rv_editor4', $secret4); wp_set_current_user($ed4);
+$d = $prepDraft('Deleted password', 'd'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']); $n = $pageCount();
+foreach (WP_Application_Passwords::get_user_application_passwords($ed4) as $item) { WP_Application_Passwords::delete_application_password($ed4, $item['uuid']); }
+wp_set_current_user($ed2); $dp = McpReview::decide($r['request_id'], true, '', $ed2);
+ok($dp['status'] === 'failed' && ($dp['result']['error'] ?? '') === 'taipb_mcp_credential' && $pageCount() === $n, 'a deleted application password stops an approved change from being applied');
+
+// Retention and the list are not crowded out by newer closed requests.
+$as(); $d = $prepDraft('Old pending', 'o'); $oldPending = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+$wpdb->update(McpRuntime::reviewTable(), ['created_at' => time() - 100000], ['id' => $oldPending['request_id']]);
+for ($i = 0; $i < 320; $i++) { $wpdb->insert(McpRuntime::reviewTable(), ['id' => wp_generate_uuid4(), 'requester_id' => $ed, 'kind' => 'draft', 'op' => 'create-draft', 'target_id' => 0, 'prepared_id' => wp_generate_uuid4(), 'status' => 'declined', 'detail' => '{}', 'record' => '', 'result' => '', 'created_at' => time() - $i, 'expires_at' => time() + 100]); }
+ok(in_array($oldPending['request_id'], array_column(McpReview::listFor($ed2, 500), 'request_id'), true) && McpReview::pendingFor($ed2) >= 1, 'an old open request is still listed when hundreds of newer closed ones exist');
+$wpdb->update(McpRuntime::reviewTable(), ['created_at' => time() - 200 * DAY_IN_SECONDS], ['status' => 'declined']); McpReview::expireDue();
+ok((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE status = 'declined' AND created_at < %d", McpRuntime::reviewTable(), time() - 180 * DAY_IN_SECONDS)) === 0, 'closed requests are removed after the retention period');
 
 // Audit.
 $ev = $wpdb->get_col("SELECT event FROM " . McpRuntime::auditTable() . " WHERE event LIKE 'review_%'");

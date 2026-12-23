@@ -22,7 +22,8 @@ final class McpReview
     public const MAX_OPEN = 20;
     public const MAX_RECORD = 600000;
     public const NOTE_MAX = 500;
-    /** Failures a later approval attempt may fix, so the request stays open. */
+    public const KEEP_DAYS = 180;
+    /** Failures a later approval attempt may fix: the request stays open as 'uncertain' (it cannot be withdrawn or expire while the outcome is unknown). */
     private const RETRY = ['taipb_apply_uncertain', 'taipb_rate_limited'];
 
     // ------------------------------------------------------------------ settings
@@ -112,7 +113,7 @@ final class McpReview
         }
         $record = McpPrepared::get($uid, $preparedId);
         $isPattern = is_array($record) && ($record['family'] ?? '') === 'pattern';
-        if ($record === null || $isPattern !== ($kind === 'pattern')) {
+        if ($record === null || $isPattern !== ($kind === 'pattern') || !isset($record['summary'], $record['operation'])) { // a change prepared before review existed has nothing to show a reviewer
             return new \WP_Error('taipb_mcp_prepared_missing', 'That prepared change has expired or does not exist. Prepare it again.', ['status' => 404]);
         }
         $valid = $kind === 'pattern' ? PatternWriter::tokenValid($token, $preparedId, (string) $record['digest']) : McpDrafts::tokenValid($record, $preparedId, $token);
@@ -123,7 +124,7 @@ final class McpReview
         if ($kind === 'pattern' && $ack !== '' && !hash_equals($ack, $impactDigest)) {
             return new \WP_Error('taipb_mcp_impact_ack', 'This changes a shared pattern. Send the impact_digest from prepare to confirm you have read where it is used.', ['status' => 400]);
         }
-        $open = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE requester_id = %d AND status IN ('pending','approving')", McpRuntime::reviewTable(), $uid));
+        $open = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain')", McpRuntime::reviewTable(), $uid));
         if ($open >= self::MAX_OPEN) {
             return new \WP_Error('taipb_mcp_too_many', 'You have ' . self::MAX_OPEN . ' requests waiting for review. Wait for a decision or withdraw some.', ['status' => 429]);
         }
@@ -182,7 +183,10 @@ final class McpReview
     {
         global $wpdb;
         self::expireDue();
-        $rows = (array) $wpdb->get_results($wpdb->prepare('SELECT * FROM %i ORDER BY created_at DESC LIMIT 300', McpRuntime::reviewTable()), ARRAY_A);
+        // Open requests first (never crowded out by newer closed ones), then the most recent closed ones.
+        $open = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 500", McpRuntime::reviewTable()), ARRAY_A);
+        $closed = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status NOT IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 200", McpRuntime::reviewTable()), ARRAY_A);
+        $rows = array_merge($open, $closed);
         $out = [];
         foreach ($rows as $row) {
             if (self::mayView($viewer, $row)) {
@@ -198,7 +202,7 @@ final class McpReview
     /** Open requests the viewer could approve (for a badge). */
     public static function pendingFor(int $viewer): int
     {
-        return count(array_filter(self::listFor($viewer, 200), static fn(array $r): bool => $r['status'] === 'pending' && $r['can_decide'] === true));
+        return count(array_filter(self::listFor($viewer, 200), static fn(array $r): bool => $r['can_decide'] === true));
     }
 
     /**
@@ -214,9 +218,12 @@ final class McpReview
         }
         $target = (int) $row['target_id'];
         if ($row['kind'] === 'draft') {
-            $page = (string) $row['op'] === 'update-draft' ? get_post($target) : null;
             $create = (string) get_post_type_object('page')->cap->create_posts;
-            return (string) $row['op'] === 'update-draft' ? (bool) $page && $page->post_type === 'page' && user_can($user, 'edit_post', $target) : user_can($user, $create);
+            if ($target > 0) { // an update is decided by the target, whatever the stored operation says
+                $page = get_post($target);
+                return (bool) $page && $page->post_type === 'page' && user_can($user, 'edit_post', $target);
+            }
+            return user_can($user, $create);
         }
         $create = (string) get_post_type_object('wp_block')->cap->create_posts;
         if (in_array($row['op'], ['create', 'duplicate'], true)) {
@@ -251,10 +258,15 @@ final class McpReview
             McpAccess::audit('review_declined', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8));
             return self::view(self::byId($id) ?? $row, $reviewer);
         }
-        if (!self::move($id, 'pending', 'approving', ['decided_by' => $reviewer, 'decided_at' => time()])) { // only one approval can claim it
+        $claim = ['decided_by' => $reviewer, 'decided_at' => time()];
+        if (!self::move($id, 'pending', 'approving', $claim) && !self::move($id, 'uncertain', 'approving', $claim)) { // only one approval can claim it
             return self::notOpen(self::byId($id) ?? $row);
         }
-        $outcome = self::execute($row);
+        try {
+            $outcome = self::execute($row);
+        } catch (\Throwable $e) {
+            $outcome = new \WP_Error('taipb_mcp_failed', 'The change could not be applied.', ['status' => 500]);
+        }
         $failed = is_wp_error($outcome);
         $code = $failed ? $outcome->get_error_code() : '';
         $retry = $failed && in_array($code, self::RETRY, true);
@@ -262,7 +274,10 @@ final class McpReview
         if (!$retry) {
             $fields += ['record' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()];
         }
-        self::move($id, 'approving', $retry ? 'pending' : ($failed ? 'failed' : 'approved'), $fields);
+        $final = $retry ? 'uncertain' : ($failed ? 'failed' : 'approved');
+        if (!self::move($id, 'approving', $final, $fields) && !self::move($id, 'failed', $final, $fields)) {
+            McpAccess::audit('review_outcome_lost', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8));
+        }
         McpAccess::audit($failed ? 'review_failed' : 'review_approved', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8) . ($failed ? ' ' . $code : ''));
         return self::view(self::byId($id) ?? $row, $reviewer);
     }
@@ -314,6 +329,8 @@ final class McpReview
             return;
         }
         $wpdb->query($wpdb->prepare("UPDATE %i SET status = 'expired', record = '' WHERE status = 'pending' AND expires_at < %d", McpRuntime::reviewTable(), time()));
+        // Closed requests are kept for a while for the history, then removed (the audit log keeps ids only).
+        $wpdb->query($wpdb->prepare("DELETE FROM %i WHERE status NOT IN ('pending','approving','uncertain') AND created_at < %d LIMIT 500", McpRuntime::reviewTable(), time() - self::KEEP_DAYS * DAY_IN_SECONDS));
         // An approval that never finished (the request died mid-way) is closed as unknown rather than left claimed for ever; the person should look at the target before asking again.
         $wpdb->query($wpdb->prepare("UPDATE %i SET status = 'failed', record = '', result = %s WHERE status = 'approving' AND decided_at < %d", McpRuntime::reviewTable(),
             (string) wp_json_encode(['error' => 'taipb_review_interrupted', 'message' => 'The approval did not finish, so the outcome is unknown. Check the page or pattern before asking again.']), time() - 600));
@@ -377,7 +394,6 @@ final class McpReview
         $detail = is_array($detail) ? $detail : [];
         $result = json_decode((string) ($row['result'] ?? ''), true);
         $requester = get_userdata((int) ($row['requester_id'] ?? 0));
-        $open = ($row['status'] ?? '') === 'pending';
         return [
             'note' => McpRestController::DATA_NOTE,
             'request_id' => (string) ($row['id'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'kind' => (string) ($row['kind'] ?? ''), 'operation' => (string) ($row['op'] ?? ''),
@@ -386,7 +402,7 @@ final class McpReview
             'warnings' => (array) ($detail['warnings'] ?? []), 'impact' => $detail['impact'] ?? null,
             'created_at' => (int) ($row['created_at'] ?? 0), 'expires_at' => (int) ($row['expires_at'] ?? 0), 'decided_by' => (int) ($row['decided_by'] ?? 0), 'decided_at' => (int) ($row['decided_at'] ?? 0),
             'reviewer_note' => (string) ($row['note'] ?? ''), 'result' => is_array($result) ? $result : null,
-            'can_decide' => $open && $row !== [] && self::canDecide($viewer, $row),
+            'can_decide' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && $row !== [] && self::canDecide($viewer, $row),
         ];
     }
 

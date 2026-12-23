@@ -149,6 +149,11 @@ final class McpGate
         }
         $bound = (string) $row['credential_uuid'];
         if (self::$reviewing === $userId && $bound !== '') {
+            // The connection must still exist: a deleted application password ends it even though the access row still names it.
+            $item = \WP_Application_Passwords::get_user_application_password($userId, $bound);
+            if (!is_array($item) || (string) ($item['app_id'] ?? '') !== McpAccess::APP_ID) {
+                return new \WP_Error('taipb_mcp_credential', 'This person\'s MCP connection no longer exists.', ['status' => 403]);
+            }
             return true;
         }
         if ($bound === '' || !hash_equals($bound, self::credential())) {
