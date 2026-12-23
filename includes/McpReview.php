@@ -25,6 +25,8 @@ final class McpReview
     public const KEEP_DAYS = 180;
     /** Failures a later approval attempt may fix: the request stays open as 'uncertain' (it cannot be withdrawn or expire while the outcome is unknown). */
     private const RETRY = ['taipb_apply_uncertain', 'taipb_rate_limited'];
+    /** Nothing was written, so the request goes back to waiting; every other retryable failure may have written, so it becomes 'uncertain'. */
+    private const NOTHING_WRITTEN = ['taipb_rate_limited'];
 
     // ------------------------------------------------------------------ settings
 
@@ -185,8 +187,9 @@ final class McpReview
         self::expireDue();
         // Open requests first (never crowded out by newer closed ones), then the most recent closed ones.
         $open = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 500", McpRuntime::reviewTable()), ARRAY_A);
+        $own = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 100", McpRuntime::reviewTable(), $viewer), ARRAY_A);
         $closed = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status NOT IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 200", McpRuntime::reviewTable()), ARRAY_A);
-        $rows = array_merge($open, $closed);
+        $rows = array_values(array_column(array_merge($own, $open, $closed), null, 'id'));
         $out = [];
         foreach ($rows as $row) {
             if (self::mayView($viewer, $row)) {
@@ -265,7 +268,7 @@ final class McpReview
         try {
             $outcome = self::execute($row);
         } catch (\Throwable $e) {
-            $outcome = new \WP_Error('taipb_mcp_failed', 'The change could not be applied.', ['status' => 500]);
+            $outcome = new \WP_Error('taipb_mcp_failed', 'The change could not be applied, and the outcome is unknown. Check the page or pattern before asking again.', ['status' => 500]);
         }
         $failed = is_wp_error($outcome);
         $code = $failed ? $outcome->get_error_code() : '';
@@ -274,8 +277,8 @@ final class McpReview
         if (!$retry) {
             $fields += ['record' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()];
         }
-        $final = $retry ? 'uncertain' : ($failed ? 'failed' : 'approved');
-        if (!self::move($id, 'approving', $final, $fields) && !self::move($id, 'failed', $final, $fields)) {
+        $final = $retry ? (in_array($code, self::NOTHING_WRITTEN, true) ? 'pending' : 'uncertain') : ($failed ? 'failed' : 'approved');
+        if (!self::move($id, 'approving', $final, $fields) && (!in_array($final, ['approved', 'failed'], true) || !self::move($id, 'failed', $final, $fields))) {
             McpAccess::audit('review_outcome_lost', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8));
         }
         McpAccess::audit($failed ? 'review_failed' : 'review_approved', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8) . ($failed ? ' ' . $code : ''));

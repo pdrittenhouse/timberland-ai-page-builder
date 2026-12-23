@@ -167,17 +167,35 @@ wp_set_current_user($ed2); McpReview::decide($r['request_id'], false, '', $ed2);
 
 // ---- Review 54 follow-ups ----
 $as();
-// Retry: a rate limit leaves the request open as 'uncertain', which cannot be withdrawn or expire, and a later approval succeeds.
+// Retry: a rate limit writes nothing, so the request goes back to waiting and can still be withdrawn or declined; a later approval succeeds.
 $d = $prepDraft('Retry me', 'retry'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']); $n = $pageCount();
 $limit = fn() => 0; add_filter('taipb_mcp_draft_hourly_limit', $limit);
 wp_set_current_user($ed2); $try = McpReview::decide($r['request_id'], true, '', $ed2);
-ok($try['status'] === 'uncertain' && $try['can_decide'] === true && $pageCount() === $n, 'a retryable failure keeps the request open as uncertain and writes nothing');
-ok(code(McpReview::withdraw($r['request_id'], $ed)) === 'taipb_mcp_review_closed' && code(McpReview::decide($r['request_id'], false, '', $ed2)) === 'taipb_mcp_review_closed', 'an uncertain request cannot be withdrawn or declined');
-$wpdb->update(McpRuntime::reviewTable(), ['expires_at' => time() - 5], ['id' => $r['request_id']]); McpReview::expireDue();
-ok(McpReview::get($r['request_id'], $ed2)['status'] === 'uncertain', 'nor does it expire while the outcome is unknown');
+ok($try['status'] === 'pending' && $try['can_decide'] === true && $pageCount() === $n, 'a rate-limited approval writes nothing and leaves the request waiting');
 remove_filter('taipb_mcp_draft_hourly_limit', $limit);
 $ok2 = McpReview::decide($r['request_id'], true, '', $ed2);
-ok($ok2['status'] === 'approved' && $pageCount() === $n + 1, 'a later approval of the uncertain request succeeds');
+ok($ok2['status'] === 'approved' && $pageCount() === $n + 1, 'a later approval succeeds');
+// An uncertain request (the write may have happened) cannot be withdrawn, declined or expire, and can be approved again.
+$as(); $d = $prepDraft('Unsure', 'u'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+$wpdb->update(McpRuntime::reviewTable(), ['status' => 'uncertain'], ['id' => $r['request_id']]);
+ok(code(McpReview::withdraw($r['request_id'], $ed)) === 'taipb_mcp_review_closed', 'an uncertain request cannot be withdrawn');
+wp_set_current_user($ed2);
+ok(code(McpReview::decide($r['request_id'], false, '', $ed2)) === 'taipb_mcp_review_closed', 'nor declined');
+$wpdb->update(McpRuntime::reviewTable(), ['expires_at' => time() - 5], ['id' => $r['request_id']]); McpReview::expireDue();
+ok(McpReview::get($r['request_id'], $ed2)['status'] === 'uncertain' && McpReview::get($r['request_id'], $ed2)['can_decide'] === true, 'nor does it expire while the outcome is unknown');
+$un = McpReview::decide($r['request_id'], true, '', $ed2);
+ok($un['status'] === 'approved', 'it can still be approved');
+// A claim swept as interrupted must not come back to life as uncertain with no stored change.
+$as(); $d = $prepDraft('Swept', 'sw'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+$sweep = function () use ($wpdb, $r) { $wpdb->update(McpRuntime::reviewTable(), ['status' => 'failed', 'record' => ''], ['id' => $r['request_id']]); return 0; };
+add_filter('taipb_mcp_draft_hourly_limit', $sweep); // runs inside the apply, after the claim: simulates the sweep closing the row mid-way
+wp_set_current_user($ed2); $sw = McpReview::decide($r['request_id'], true, '', $ed2);
+remove_filter('taipb_mcp_draft_hourly_limit', $sweep);
+ok(McpReview::get($r['request_id'], $ed)['status'] === 'failed', 'a request closed meanwhile is not reopened by a late retryable result');
+
+// A record prepared without review fields is refused.
+$as(); $d = $prepDraft('Old style', 'os'); $rec = TimberlandAIPageBuilder\McpPrepared::get($ed, $d['prepared_id']); unset($rec['summary'], $rec['operation']); TimberlandAIPageBuilder\McpPrepared::put($ed, $d['prepared_id'], $rec);
+ok(code(McpReview::submit('draft', $d['prepared_id'], $d['token'])) === 'taipb_mcp_prepared_missing', 'a change prepared before review existed cannot be filed');
 
 // An exception while applying is contained: the request fails, the reviewer is restored and the review flag is cleared.
 $as(); $d = $prepDraft('Boom', 'boom'); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
@@ -212,6 +230,8 @@ $as(); $pg = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'p
 $d = $prepDraft('Owned by editor', 'Changed', $pg, TimberlandAIPageBuilder\McpRestController::fingerprint(get_post($pg))); $r = McpReview::submit('draft', $d['prepared_id'], $d['token']);
 wp_set_current_user($lim);
 ok(code(McpReview::decide($r['request_id'], true, '', $lim)) === 'taipb_mcp_review_missing', 'a limited account cannot decide an update to a page it cannot edit');
+$wpdb->update(McpRuntime::reviewTable(), ['op' => 'create-draft'], ['id' => $r['request_id']]);
+ok(code(McpReview::decide($r['request_id'], true, '', $lim)) === 'taipb_mcp_review_missing', 'even a row whose stored operation says create is judged by its target');
 wp_set_current_user($ed2); McpReview::decide($r['request_id'], false, '', $ed2);
 
 // A deleted application password ends the connection even though the access row still names it.
