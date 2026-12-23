@@ -315,7 +315,7 @@ function Conversations({ seed, onSeedUsed }) {
                                 type="button"
                                 className={'taipb-item' + (c.uuid === active ? ' is-active' : '')}
                                 aria-current={c.uuid === active ? 'true' : undefined}
-                                onClick={() => setActive(c.uuid)}
+                                onClick={() => { setInitialText(""); setActive(c.uuid); }}
                             >
                                 <span>{c.title || 'New conversation'}</span>
                                 <small>{new Date(c.updated_at * 1000).toLocaleString()}{c.has_proposal ? ' · proposal' : ''}</small>
@@ -470,7 +470,10 @@ function Library({ onAsk }) {
     const [error, setError] = useState('');
     const [open, setOpen] = useState(null);
     const [detail, setDetail] = useState(null);
+    const [detailError, setDetailError] = useState('');
     const latest = useRef(0);
+    const detailRef = useRef(0);
+    const headingRef = useRef(null);
 
     useEffect(() => {
         const mine = ++latest.current;
@@ -483,12 +486,20 @@ function Library({ onAsk }) {
     }, [source, term, page]);
 
     const show = async (row) => {
+        const mine = ++detailRef.current;
         setOpen(row);
         setDetail(null);
+        setDetailError('');
+        setTimeout(() => headingRef.current && headingRef.current.focus(), 0);
         try {
-            setDetail(await apiFetch({ path: '/taipb/v1/patterns/item?source=' + encodeURIComponent(row.source) + '&id=' + encodeURIComponent(row.id) }));
+            const d = await apiFetch({ path: '/taipb/v1/patterns/item?source=' + encodeURIComponent(row.source) + '&id=' + encodeURIComponent(row.id) });
+            if (mine === detailRef.current) {
+                setDetail(d);
+            }
         } catch (e) {
-            setError(errorText(e));
+            if (mine === detailRef.current) {
+                setDetailError(errorText(e));
+            }
         }
     };
 
@@ -516,12 +527,12 @@ function Library({ onAsk }) {
             {error && <p className="taipb-bad" role="alert">{error}</p>}
             {!data && !error && <p>Loading…</p>}
             {data && (
-                <div className="taipb-library-body" aria-live="polite">
-                    <p>{n(data.total)} pattern(s). {data.total === 0 && 'Nothing matched.'}</p>
+                <div className="taipb-library-body">
+                    <p aria-live="polite">{n(data.total)} pattern(s). {data.total === 0 && 'Nothing matched.'}</p>
                     <ul className="taipb-library-list">
                         {data.patterns.map((p) => (
                             <li key={p.source + ':' + p.id}>
-                                <button type="button" className={'taipb-item' + (open && open.source === p.source && open.id === p.id ? ' is-active' : '')} onClick={() => show(p)}>
+                                <button type="button" className={'taipb-item' + (open && open.source === p.source && open.id === p.id ? ' is-active' : '')} aria-current={open && open.source === p.source && open.id === p.id ? 'true' : undefined} onClick={() => show(p)}>
                                     <strong>{p.title || p.id}</strong>
                                     <small>{SOURCE_LABELS[p.source]} · {p.provenance}{p.categories.length ? ' · ' + p.categories.join(', ') : ''}</small>
                                     {p.unavailable_blocks.length > 0 && <small className="taipb-bad">Uses blocks not available on this site</small>}
@@ -537,13 +548,14 @@ function Library({ onAsk }) {
             )}
             {open && (
                 <section className="taipb-library-detail" aria-label="Pattern details">
-                    <h3>{open.title || open.id}</h3>
+                    <h3 tabIndex={-1} ref={headingRef}>{open.title || open.id}</h3>
                     <p><strong>{SOURCE_LABELS[open.source]}.</strong> {open.behaviour}</p>
                     {open.description && <p>{open.description}</p>}
                     <p>Blocks: {open.blocks_used.join(', ') || 'none'}</p>
                     {open.unavailable_blocks.length > 0 && <p className="taipb-bad">Not available on this site: {open.unavailable_blocks.join(', ')}. This pattern cannot be used until they are.</p>}
                     {open.usage_notes && <p>Usage notes: {open.usage_notes}</p>}
-                    {!detail && <p>Loading details…</p>}
+                    {detailError && <p className="taipb-bad" role="alert">{detailError}</p>}
+                    {!detail && !detailError && <p>Loading details…</p>}
                     {detail && detail.usage && (
                         <div>
                             <p>

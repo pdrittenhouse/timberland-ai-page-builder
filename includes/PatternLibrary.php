@@ -205,7 +205,9 @@ final class PatternLibrary
             ]];
         }
         $query = new \WP_Query($args);
-        return array_values(array_filter(array_map('intval', $query->posts), static fn(int $id): bool => current_user_can('read_post', $id)));
+        $ids = array_map('intval', $query->posts);
+        _prime_post_caches($ids, false, false); // one query, not one per pattern, for the permission checks below
+        return array_values(array_filter($ids, static fn(int $id): bool => current_user_can('read_post', $id)));
     }
 
     /** @return array<string,mixed> */
