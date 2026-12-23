@@ -202,9 +202,9 @@ function Conversation({ uuid, initialText = '', onChanged, onDeleted }) {
             <References key={view.uuid} view={view} onView={setView} onReload={() => load(true)} onBusy={setRefBusy} disabled={busy || applying} />
             <ol className="taipb-messages" aria-label="Messages">
                 {view.messages.map((m, i) => (
-                    <li key={i} className={'taipb-msg taipb-' + m.role}>
-                        <strong>{m.role === 'user' ? 'You' : 'Assistant'}</strong>
-                        <pre>{m.content}</pre>
+                    <li key={i} className={'taipb-msg taipb-' + m.role + (m.kind === 'question' ? ' taipb-question' : '')}>
+                        <strong>{m.role === 'user' ? 'You' : (m.kind === 'question' ? 'Assistant asks' : 'Assistant')}</strong>
+                        <pre>{m.kind === 'question' ? m.content.replace(/^QUESTION:\s*/, '') : m.content}</pre>
                     </li>
                 ))}
             </ol>

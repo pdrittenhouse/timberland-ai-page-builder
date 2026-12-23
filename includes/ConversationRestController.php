@@ -287,12 +287,18 @@ final class ConversationRestController
         try {
             $model = (string) $request->get_param('model');
             $client = ($this->client_factory)($model !== '' ? $model : null);
-            if ($postId > 0) {
-                $turn = ConversationTurn::proposeForEditor($client, $postId, $scope, $content, $messages, null, $designRefs, $brief);
+            $turn = $postId > 0
+                ? ConversationTurn::proposeForEditor($client, $postId, $scope, $content, $messages, null, $designRefs, $brief)
+                : ConversationTurn::propose($client, $target, $title, $messages, [], null, $designRefs, $brief);
+            if (isset($turn['question'])) {
+                // A question is a message, not a proposal: whatever proposal the conversation already has stays exactly as it was.
+                $markup = 'QUESTION: ' . $turn['question'];
+                $kind = 'question';
+                $stored = is_array($payload['proposal'] ?? null) ? $payload['proposal'] : null;
+            } elseif ($postId > 0) {
                 $markup = $turn['analysis']['markup'];
                 $stored = ['mode' => 'editor', 'scope' => $scope, 'post_id' => $postId, 'markup' => $markup, 'base_hash' => hash('sha256', $content)];
             } else {
-                $turn = ConversationTurn::propose($client, $target, $title, $messages, [], null, $designRefs, $brief);
                 $proposal = $turn['proposal'];
                 $markup = $proposal->markup;
                 $stored = ['target' => $proposal->target, 'title' => $proposal->title, 'markup' => $markup,
@@ -315,7 +321,7 @@ final class ConversationRestController
         $reply = mb_strlen($markup) > self::HISTORY_REPLY_CHARS
             ? '[A proposal of ' . mb_strlen($markup) . ' characters was prepared. It is shown separately and is not kept in the history.]'
             : $markup;
-        $messages[] = ['role' => 'assistant', 'content' => $reply];
+        $messages[] = ['role' => 'assistant', 'content' => $reply] + (($kind ?? '') === 'question' ? ['kind' => 'question'] : []);
         $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
         $entry = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
         $usage[] = $entry;
@@ -677,6 +683,7 @@ final class ConversationRestController
         'Page conversations are unavailable or unauthorized.', 'Only ordinary editable page drafts are supported.',
         'Close the active editor and retry after its lock expires.', 'Cannot create pages.', 'Draft or site context changed. Review a fresh proposal.',
         'Incomplete response. No proposal was prepared.',
+        ConversationTurn::QUESTION_MIXED, ConversationTurn::QUESTION_UNUSABLE, ConversationTurn::QUESTION_TOO_MANY,
     ];
 
     /** Fixed messages only: provider text is logged (redacted) and never returned. */

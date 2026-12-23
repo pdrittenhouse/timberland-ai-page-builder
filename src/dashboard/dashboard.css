@@ -11,6 +11,7 @@
 .taipb-msg { background: #fff; border: 1px solid #dcdcde; padding: 8px 12px; margin-bottom: 8px; }
 .taipb-msg pre, .taipb-markup { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; font-family: ui-monospace, monospace; font-size: 12px; }
 .taipb-assistant { border-left: 3px solid #2271b1; }
+.taipb-question { border-left-color: #b26200; background: #fff8e5; }
 .taipb-proposal { background: #fff; border: 1px solid #c3c4c7; padding: 8px 16px 16px; margin: 16px 0; }
 .taipb-composer textarea { width: 100%; display: block; margin: 4px 0 8px; }
 .taipb-ok { color: #00630b; }

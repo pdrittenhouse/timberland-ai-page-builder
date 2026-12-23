@@ -230,9 +230,9 @@ export default function ConversationPanel({ postId, postType }) {
             {view && view.messages.length > 0 && (
                 <ol className="taipb-conv-messages" aria-label="Messages">
                     {view.messages.map((m, i) => (
-                        <li key={i} className={'taipb-conv-msg taipb-conv-' + m.role}>
-                            <strong>{m.role === 'user' ? 'You' : 'Assistant'}</strong>
-                            <pre>{m.content}</pre>
+                        <li key={i} className={'taipb-conv-msg taipb-conv-' + m.role + (m.kind === 'question' ? ' taipb-conv-question' : '')}>
+                            <strong>{m.role === 'user' ? 'You' : (m.kind === 'question' ? 'Assistant asks' : 'Assistant')}</strong>
+                            <pre>{m.kind === 'question' ? m.content.replace(/^QUESTION:\s*/, '') : m.content}</pre>
                         </li>
                     ))}
                 </ol>

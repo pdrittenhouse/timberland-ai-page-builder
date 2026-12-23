@@ -1,1 +1,1 @@
-<?php return array('dependencies' => array('react', 'wp-api-fetch', 'wp-element'), 'version' => 'ab4581c74effc4c14274');
+<?php return array('dependencies' => array('react', 'wp-api-fetch', 'wp-element'), 'version' => '71cbeae15aedae51d326');

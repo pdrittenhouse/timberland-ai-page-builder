@@ -371,6 +371,51 @@ $r5 = call('POST', '/conversations')->get_data()['uuid'];
 $tight = call('POST', "/conversations/$r5/turn", ['message' => 'make it', 'revision' => 1]);
 ok($tight->get_status() === 502 && $fake->count === 1, 'the retry counts against the rate limit: with no room left it is not made');
 $o['rate_limit_per_hour'] = 1000; update_option('taipb_settings', $o);
+// A question: stored as a question, no proposal made, an existing proposal untouched, at most two in a row.
+$fake->script = [$markup];
+$q1 = call('POST', '/conversations')->get_data()['uuid'];
+$first = call('POST', "/conversations/$q1/turn", ['message' => 'build the page', 'revision' => 1]);
+$prop = $first->get_data()['proposal'];
+ok($first->get_status() === 200 && is_array($prop), 'a normal turn makes a proposal');
+ok(str_contains($fake->system, '# QUESTIONS') && str_contains($fake->system, 'QUESTION:') && !str_contains($fake->system, 'already asked enough'), 'the model is told it may ask');
+$fake->script = ["QUESTION: Which pricing section do you mean: the one on Home or the one on Plans?"];
+$ask = call('POST', "/conversations/$q1/turn", ['message' => 'use the pricing section', 'revision' => $first->get_data()['revision']]);
+$d = $ask->get_data();
+$last = end($d['messages']);
+ok($ask->get_status() === 200 && ($last['kind'] ?? '') === 'question' && str_starts_with($last['content'], 'QUESTION: Which pricing'), 'a question is stored as a question message');
+ok($d['proposal'] !== null && $d['proposal']['digest'] === $prop['digest'] && $d['proposal']['markup'] === $prop['markup'], 'an existing proposal is left exactly as it was');
+ok(count(end(TimberlandAIPageBuilder\ConversationStore::load($q1)['payload']['usage'])['calls']) === 1, 'the question turn is billed and recorded');
+$fake->script = ["QUESTION: And should it have a heading?"];
+$ask2 = call('POST', "/conversations/$q1/turn", ['message' => 'the one on Plans', 'revision' => $d['revision']]);
+ok($ask2->get_status() === 200 && (end($ask2->get_data()['messages'])['kind'] ?? '') === 'question', 'a second question in a row is accepted');
+ok(str_contains($fake->system, 'reply with ONLY one line') && !str_contains($fake->system, 'already asked enough'), 'with one question asked, a second may still be asked');
+$fake->script = ["QUESTION: One more thing?"];
+$ask3 = call('POST', "/conversations/$q1/turn", ['message' => 'yes', 'revision' => $ask2->get_data()['revision']]);
+ok(str_contains($fake->system, 'already asked enough') && !str_contains($fake->system, 'reply with ONLY one line'), 'after two questions the model is told not to ask again');
+ok($ask3->get_status() === 409 && str_contains($ask3->get_data()['message'], 'another question'), 'a third question is refused with a plain message');
+$row = TimberlandAIPageBuilder\ConversationStore::load($q1);
+ok(count($row['payload']['messages']) === 6 && count($row['payload']['usage']) === 4, 'the refused question stores nothing but its usage is kept');
+// Answering ends the run: a normal turn after questions makes a proposal again, and the nudge counter resets.
+$fake->script = [$markup];
+$done = call('POST', "/conversations/$q1/turn", ['message' => 'no heading, just build it', 'revision' => $row['revision']]);
+ok($done->get_status() === 200 && ($done->get_data()['proposal']['markup'] ?? '') !== '' && (end($done->get_data()['messages'])['kind'] ?? '') === '', 'after the answers a proposal is made');
+$fake->script = ["QUESTION: ok?"];
+$again = call('POST', "/conversations/$q1/turn", ['message' => 'tweak', 'revision' => $done->get_data()['revision']]);
+ok($again->get_status() === 200 && (end($again->get_data()['messages'])['kind'] ?? '') === 'question', 'questions are allowed again after a proposal');
+// An editor conversation: the question leaves the proposal alone and the page is not touched.
+$eq = call('POST', '/conversations', ['post_id' => $pub])->get_data()['uuid'];
+$html = '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->';
+$fake->script = ['QUESTION: Do you want the whole page or only this paragraph changed?'];
+$eqr = call('POST', "/conversations/$eq/turn", ['message' => 'Change it', 'revision' => 1, 'scope' => 'page', 'content' => $html]);
+ok($eqr->get_status() === 200 && $eqr->get_data()['proposal'] === null && (end($eqr->get_data()['messages'])['kind'] ?? '') === 'question', 'an editor conversation can be asked a question, with no proposal made');
+// A question carrying markup, or an over-long one, is not accepted.
+foreach (['QUESTION: Do you mean <b>this</b>?', 'QUESTION: ' . str_repeat('a', 900), 'QUESTION:   ', "QUESTION: ok?\n$markup"] as $bad) {
+    $q = call('POST', '/conversations')->get_data()['uuid'];
+    $fake->script = [$bad];
+    $r = call('POST', "/conversations/$q/turn", ['message' => 'x', 'revision' => 1]);
+    ok($r->get_status() >= 400 && ConversationStoreLoadMessages($q) === [], 'a malformed question is refused and stores nothing: ' . substr($bad, 0, 20));
+}
+function ConversationStoreLoadMessages(string $u): array { return TimberlandAIPageBuilder\ConversationStore::load($u)['payload']['messages']; }
 // A turn that fails AFTER the provider answered is still billed: usage is kept and nothing is stored.
 $stop = new class implements ConversationClient {
     public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
