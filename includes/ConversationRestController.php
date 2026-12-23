@@ -392,8 +392,9 @@ final class ConversationRestController
                     'refresh' => $request->get_param('refresh'), 'attachment_id' => $request->get_param('attachment_id'),
                 ], static fn($v): bool => $v !== null);
             }
+            $reading = ($spec['kind'] ?? '') === 'figma' || (($spec['kind'] ?? '') === 'image' && ($spec['scope'] ?? '') !== 'asset');
             // Room is checked BEFORE anything is read or billed: a reference that cannot be kept must not be paid for.
-            if ($action === 'add') {
+            if ($action === 'add' && $reading) {
                 $room = ConversationReferences::MAX_SUMMARY_BYTES + 2500;
                 $now = strlen((string) wp_json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, 32));
                 $probe = $payload;
@@ -409,7 +410,6 @@ final class ConversationRestController
                 }
             }
             // A read that goes to Figma or to the provider is charged to the rate limit when it is attempted, not only when it succeeds.
-            $reading = ($spec['kind'] ?? '') === 'figma' || (($spec['kind'] ?? '') === 'image' && ($spec['scope'] ?? '') !== 'asset');
             $limiter = new RateLimiter();
             if ($reading) {
                 if (!$limiter->check(get_current_user_id())['allowed']) {

@@ -69,6 +69,10 @@ $other = '<!-- wp:acf/card {"name":"acf/card","data":{"card_title":"x"},"mode":"
 ok(in_array('Markup requires unsafe HTML filtering.', DraftProposal::analyze($other)['validation']['errors'], true), 'a genuinely unsafe attribute still gets the generic refusal');
 ok(str_contains((string) (new ReflectionClassConstant('TimberlandAIPageBuilder\ConversationTurn', 'AMPERSAND_RULES'))->getValue(), 'write "and"'), 'the prompt rule exists');
 
+// Whatever entity forms a model writes, the normalised text is stable under the filter (so it is never refused as "unsafe").
+$forms = '<!-- wp:paragraph --><p>it&#39;s &apos;x&apos; &#X41; &#0; &nbsp; &hellip; &check; a & b &#123 &foo;</p><!-- /wp:paragraph -->';
+$norm = ConversationTurn::normaliseAmpersands($forms);
+ok(wp_kses_post($norm) === $norm, 'normalised entity forms (&#39; &apos; &#X41; &#0; unknown names, bare &) are stable under the filter: ' . $norm);
 // A tool result the validator would discard must not be charged to the budget or recorded as served.
 use TimberlandAIPageBuilder\{BlockContextTool, PromptBudget, PromptBuilder, Plugin, ConversationValidator};
 $manifest = Plugin::get_manifest_store()->get();

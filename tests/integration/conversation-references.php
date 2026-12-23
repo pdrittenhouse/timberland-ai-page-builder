@@ -268,14 +268,26 @@ ok($bad->get_status() === 400, 'a section is refused for a whole-page reference'
 // A refreshed reference keeps its place in the list.
 $u8 = call('POST', '/conversations')->get_data()['uuid'];
 $a1 = call('POST', "/conversations/$u8/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'label' => 'first', 'attachment_id' => $att, 'revision' => 1]);
-$a2 = call('POST', "/conversations/$u8/references", $secArgs + ['revision' => 2, 'scope' => 'section'] + []);
+$a2 = call('POST', "/conversations/$u8/references", array_merge($secArgs, ['revision' => $a1->get_data()['revision']]));
 $refsNow = $a2->get_data()['references'] ?? [];
-if (count($refsNow) === 2) {
+ok($a2->get_status() === 200 && count($refsNow) === 2, 'the setup for the refresh-position check holds two references');
+{
     $a3 = call('POST', "/conversations/$u8/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'label' => 'third', 'attachment_id' => $att, 'revision' => $a2->get_data()['revision']]);
     $figmaAt = array_search('figma', array_column($a3->get_data()['references'], 'kind'), true);
     $re = call('POST', "/conversations/$u8/references", ['action' => 'refresh', 'id' => $a3->get_data()['references'][$figmaAt]['id'], 'revision' => $a3->get_data()['revision']]);
     ok($re->get_status() === 200 && array_search('figma', array_column($re->get_data()['references'], 'kind'), true) === $figmaAt, 'a refreshed reference keeps its place in the list');
 }
+
+// Assets are not read or billed, so a small asset still fits when the worst-case room for a read would not.
+$u9b = call('POST', '/conversations')->get_data()['uuid'];
+$row = TimberlandAIPageBuilder\ConversationStore::load($u9b);
+$p = $row['payload']; $p['pad'] = str_repeat('p', 62000);
+TimberlandAIPageBuilder\ConversationStore::save($u9b, $row['revision'], $p);
+$imgs = $vision->images;
+$tight = call('POST', "/conversations/$u9b/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'page', 'attachment_id' => $att, 'revision' => $row['revision'] + 1]);
+ok($tight->get_status() === 413 && str_contains($tight->get_data()['message'], 'Remove a reference first') && $vision->images === $imgs, 'a read with no room under the references budget is refused before the image is sent');
+$smallAsset = call('POST', "/conversations/$u9b/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'asset', 'label' => 'logo', 'attachment_id' => $att, 'revision' => $row['revision'] + 1]);
+ok($smallAsset->get_status() === 200, 'a small asset is still accepted when only a read would not fit');
 
 // Room is checked before a paid read: a conversation with no room is refused before the provider is asked.
 $u9 = call('POST', '/conversations')->get_data()['uuid'];
@@ -308,6 +320,14 @@ $race = call('POST', "/conversations/$u10/references", ['action' => 'add', 'kind
 $after = TimberlandAIPageBuilder\ConversationStore::load($u10)['payload'];
 ok($race->get_status() === 409 && ($after['disclosures'][0]['outcome'] ?? '') === 'read' && ($after['design_refs'] ?? []) === [], 'a reading that finishes after the conversation moved is refused, and still recorded as sent');
 
+// An image that cannot be sent is refused before anything leaves the site, and is not logged as a disclosure.
+$big = wp_insert_attachment(['post_mime_type' => 'image/png', 'post_title' => 'Empty', 'post_status' => 'inherit'], $upload['path'] . '/empty-ref.png');
+file_put_contents($upload['path'] . '/empty-ref.png', '');
+$ue = call('POST', '/conversations')->get_data()['uuid'];
+$imgs = $vision->images;
+$emptyImg = call('POST', "/conversations/$ue/references", ['action' => 'add', 'kind' => 'image', 'scope' => 'page', 'attachment_id' => $big, 'revision' => 1]);
+ok($emptyImg->get_status() === 400 && $vision->images === $imgs && (TimberlandAIPageBuilder\ConversationStore::load($ue)['payload']['disclosures'] ?? []) === [], 'an empty image file is refused without a disclosure');
+wp_delete_attachment($big, true);
 // Reading Figma is rate limited like reading an image.
 $o['rate_limit_per_hour'] = 1; update_option('taipb_settings', $o);
 $calls1 = $figma->calls; $visionBefore = $vision->images;

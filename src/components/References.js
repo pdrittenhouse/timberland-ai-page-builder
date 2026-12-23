@@ -1,4 +1,4 @@
-import { useRef, useState } from '@wordpress/element';
+import { useEffect, useRef, useState } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
 
 const BASE = '/taipb/v1/conversations';
@@ -29,6 +29,24 @@ export default function References({ view, onView, onReload, onBusy, disabled, e
     const [status, setStatus] = useState('');
     const [doing, setDoing] = useState('');
     const headRef = useRef(null);
+    const lastUuid = useRef(view ? view.uuid : null);
+    // Another conversation (not the first one being created) must not inherit this one's half-made choices.
+    useEffect(() => {
+        const now = view ? view.uuid : null;
+        if (lastUuid.current && now && now !== lastUuid.current) {
+            setChoices(null);
+            setSections(null);
+            setSection('');
+            setPage('');
+            setConflict(null);
+            setError('');
+            setStatus('');
+            setUrl('');
+            setLabel('');
+            setAttachment('');
+        }
+        lastUuid.current = now || lastUuid.current;
+    }, [view && view.uuid]); // eslint-disable-line react-hooks/exhaustive-deps
     const refs = (view && view.references) || [];
     const locked = disabled || !!(view && (view.applied || view.applying));
 

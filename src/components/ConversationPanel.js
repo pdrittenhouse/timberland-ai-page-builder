@@ -38,6 +38,7 @@ export default function ConversationPanel({ postId, postType }) {
     const [appliedDigest, setAppliedDigest] = useState('');
     const [fresh, setFresh] = useState(null); // null = not checked, true/false = the scope still matches the proposal's base
     const loadedFor = useRef(null);
+    const liveUuid = useRef(null); // the conversation's uuid even while the first one is still being created
     const sentIds = useRef(null); // client ids of the blocks the last turn was about (lost on reload; the hash still guards)
 
     const selectedIds = useSelect((select) => (select('core/block-editor')?.getSelectedBlockClientIds?.() || []).join(','), []);
@@ -208,8 +209,12 @@ export default function ConversationPanel({ postId, postType }) {
         setNotice('Applied to the editor. Use Undo to take it back, and save the page when you are happy with it.');
     };
 
+    if (view) {
+        liveUuid.current = view.uuid;
+    }
     const ensure = async () => {
         const made = await apiFetch({ path: BASE, method: 'POST', data: { post_id: postId } });
+        liveUuid.current = made.uuid;
         setView(made);
         return made;
     };
@@ -221,7 +226,7 @@ export default function ConversationPanel({ postId, postType }) {
     return (
         <PanelBody title="Conversation" initialOpen={true}>
             {!view && <p>Describe the change you want. Nothing changes until you review and apply a proposal.</p>}
-            <References key={view ? view.uuid : 'none'} view={view} onView={setView} onReload={() => view && reload(view.uuid)} onBusy={setRefBusy} ensure={ensure} disabled={busy} />
+            <References view={view} onView={setView} onReload={() => liveUuid.current && reload(liveUuid.current)} onBusy={setRefBusy} ensure={ensure} disabled={busy} />
             {view && view.messages.length > 0 && (
                 <ol className="taipb-conv-messages" aria-label="Messages">
                     {view.messages.map((m, i) => (

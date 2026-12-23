@@ -176,13 +176,9 @@ final class ConversationTurn
             if (str_starts_with($part, '<!--')) {
                 $parts[$i] = str_replace('&', '\\u0026', $part); // a block comment: its attributes are JSON, whose escape for & is \u0026
             } else {
-                // A KNOWN named entity (HTML 4.01, which is what the filter allows) or a numeric one stays; "&foo;" is not an entity and is escaped.
-                $parts[$i] = preg_replace_callback('/&(?:([A-Za-z][A-Za-z0-9]*);|(#[0-9]+;|#[xX][0-9A-Fa-f]+;)|)/', static function (array $m): string {
-                    // Group 2 matched: numeric entity. Group 1 matched: a name, known when it decodes to something else.
-                    $name = strlen($m[0]) > 1 && !str_starts_with($m[0], '&#') ? substr($m[0], 1, -1) : '';
-                    $known = str_starts_with($m[0], '&#') || ($name !== '' && html_entity_decode($m[0], ENT_QUOTES | ENT_HTML401, 'UTF-8') !== $m[0]);
-                    return $known ? $m[0] : '&amp;' . substr($m[0], 1);
-                }, $part) ?? $part;
+                // Exactly what WordPress's filter does to entities (bare & escaped, unknown names escaped, numeric ones normalised), so what it keeps is what we keep.
+                // The filter's own normaliser, then its final form for numeric entities (no leading zeros: &#039; is kept as &#39;).
+                $parts[$i] = (string) preg_replace('/&#0+([1-9][0-9]*;)/', '&#$1', wp_kses_normalize_entities($part));
             }
         }
         return implode('', $parts);

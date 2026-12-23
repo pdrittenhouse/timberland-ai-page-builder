@@ -237,8 +237,16 @@ final class ConversationReferences
         }
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local library file the user may read, not a remote URL.
         $bytes = (string) file_get_contents($path);
+        // Everything that can fail BEFORE the image leaves the site is checked here, so a failure after this point really means it may have been sent.
+        if ($bytes === '' || strlen($bytes) > ScreenshotDecomposer::MAX_BYTES) {
+            return new \WP_Error('taipb_image_unusable', $bytes === '' ? 'The image file is empty.' : sprintf('The image is larger than %d MB. Export it at a smaller scale.', (int) (ScreenshotDecomposer::MAX_BYTES / 1048576)), ['status' => 400]);
+        }
         try {
             $client ??= LLMClientFactory::create();
+        } catch (\Throwable $e) {
+            return new \WP_Error('taipb_no_client', Redact::credentials($e->getMessage()), ['status' => 500]);
+        }
+        try {
             $plan = (new ScreenshotDecomposer($client))->from_image($bytes, $type);
         } catch (\Throwable $e) {
             return new \WP_Error('taipb_image_failed', Redact::credentials($e->getMessage()), ['status' => 502]);
