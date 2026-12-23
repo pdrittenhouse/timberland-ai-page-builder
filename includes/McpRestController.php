@@ -398,7 +398,8 @@ final class McpRestController
         if (is_wp_error($detached)) {
             return $detached;
         }
-        $out = McpDrafts::prepare(['title' => (string) $page->post_title, 'markup' => (string) $detached['markup'], 'page_id' => $id, 'fingerprint' => (string) $request->get_param('fingerprint')]);
+        $title = trim((string) $page->post_title) !== '' ? (string) $page->post_title : 'Untitled'; // an untitled draft cannot be prepared without one; the diff shows the title change
+        $out = McpDrafts::prepare(['title' => $title, 'markup' => (string) $detached['markup'], 'page_id' => $id, 'fingerprint' => (string) $request->get_param('fingerprint')]);
         if (is_wp_error($out)) {
             return $out;
         }

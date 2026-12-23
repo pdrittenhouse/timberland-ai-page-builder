@@ -82,8 +82,8 @@ ok(bad2.isError === true && /validation/.test(text(bad2)) && /validation_errors/
 ok(listed.find((x) => x.name === 'apply_pattern').annotations.destructiveHint === true, 'apply_pattern is marked as one that overwrites');
 const pp = JSON.parse(text(await c.callTool({ name: 'prepare_pattern', arguments: { kind: 'create', title: 'SDK pattern', sync: 'synced', markup: para('Shared by SDK') } })));
 ok(pp.prepared_id && pp.token, 'prepare_pattern returns an id and token');
-const pnone = JSON.parse(text(await c.callTool({ name: 'list_patterns', arguments: { search: 'SDK pattern' } })));
-ok(pnone.patterns.length === 0, 'nothing is listed after prepare_pattern');
+const unseen = await c.callTool({ name: 'read_pattern', arguments: { source: 'synced', id: '999999' } });
+ok(unseen.isError === true, 'a pattern id that does not exist is a plain error (nothing saved by prepare is checked in the PHP test)');
 const pmade = JSON.parse(text(await c.callTool({ name: 'apply_pattern', arguments: { prepared_id: pp.prepared_id, token: pp.token } })));
 ok(pmade.pattern_id > 0, 'apply_pattern saves the pattern');
 const pr = JSON.parse(text(await c.callTool({ name: 'read_pattern', arguments: { source: 'synced', id: String(pmade.pattern_id) } })));
@@ -97,6 +97,15 @@ const noAck = await c.callTool({ name: 'apply_pattern', arguments: { prepared_id
 ok(noAck.isError === true && /impact/i.test(text(noAck)), 'changing a synced pattern is refused without its impact digest');
 const edd = JSON.parse(text(await c.callTool({ name: 'apply_pattern', arguments: { prepared_id: ed.prepared_id, token: ed.token, impact_digest: ed.impact_digest } })));
 ok(edd.restore_revision_id > 0, 'the change names the revision that undoes it');
+// Detach through the bridge, then apply_draft, then read the page back.
+const own = JSON.parse(text(await c.callTool({ name: 'prepare_draft', arguments: { title: 'Uses shared', markup: `<!-- wp:block {"ref":${pmade.pattern_id}} /-->` } })));
+const ownMade = JSON.parse(text(await c.callTool({ name: 'apply_draft', arguments: { prepared_id: own.prepared_id, token: own.token } })));
+const ownPage = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
+const det = JSON.parse(text(await c.callTool({ name: 'detach_pattern_in_draft', arguments: { page_id: ownMade.post_id, fingerprint: ownPage.fingerprint, pattern_id: pmade.pattern_id } })));
+ok(det.detached_references === 1, 'detach_pattern_in_draft prepares the replacement');
+await c.callTool({ name: 'apply_draft', arguments: { prepared_id: det.prepared_id, token: det.token } });
+const ownAfter = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
+ok(!ownAfter.content.includes('"ref"') && ownAfter.content.includes('Edited by SDK'), 'after apply_draft the page holds its own copy of the pattern');
 await c.close();
 ok(true, 'closed cleanly');
 console.log('ALL OK (' + n + ')');

@@ -182,7 +182,11 @@ final class McpAdmin
         'credential_deleted' => 'Application password deleted', 'credential_missing' => 'Application password was already gone', 'user_deleted' => 'Account deleted',
         'notify_sent' => 'Notification accepted for sending', 'notify_failed' => 'Notification failed', 'notify_requester_sent' => 'Requester notification accepted for sending',
         'notify_requester_failed' => 'Requester notification failed', 'notify_settings' => 'Notification settings changed',
+        'pattern_writes_on' => 'Pattern writes turned on', 'pattern_writes_off' => 'Pattern writes turned off', 'draft_prepared' => 'Page draft prepared', 'draft_created' => 'Page draft saved',
+        'pattern_prepared' => 'Pattern change prepared', 'pattern_created' => 'Pattern created (draft)', 'pattern_changed' => 'Pattern changed', 'pattern_restored' => 'Pattern restored from a revision', 'pattern_available' => 'Pattern made available',
     ];
+    /** Events whose subject is a post (a page or pattern), not a person. */
+    private const POST_EVENTS = ['draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available'];
 
     public static function render(): void
     {
@@ -380,7 +384,7 @@ final class McpAdmin
         }
         $o .= '<table class="widefat striped"><caption class="screen-reader-text">Recent MCP access events</caption><thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Person</th><th scope="col">By</th><th scope="col">Detail</th></tr></thead><tbody>';
         foreach ($rows as $r) {
-            $o .= '<tr><td>' . esc_html(self::when((int) $r['at'])) . '</td><td>' . esc_html(self::EVENTS[$r['event']] ?? $r['event']) . '</td><td>' . ((int) $r['subject_id'] > 0 ? esc_html(self::name((int) $r['subject_id'])) : '-')
+            $o .= '<tr><td>' . esc_html(self::when((int) $r['at'])) . '</td><td>' . esc_html(self::EVENTS[$r['event']] ?? $r['event']) . '</td><td>' . ((int) $r['subject_id'] > 0 ? esc_html(in_array($r['event'], self::POST_EVENTS, true) ? 'post #' . (int) $r['subject_id'] : self::name((int) $r['subject_id'])) : '-')
                 . '</td><td>' . ((int) $r['actor_id'] > 0 ? esc_html(self::name((int) $r['actor_id'])) : '-') . '</td><td>' . esc_html((string) $r['detail']) . '</td></tr>';
         }
         $o .= '</tbody></table>';
