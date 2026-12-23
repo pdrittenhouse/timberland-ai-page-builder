@@ -388,6 +388,12 @@ final class ConversationStore
             : '';
     }
 
+    /** Updated-at times at or before this are expired, whether or not the daily prune has removed them yet. */
+    public static function expiry(): int
+    {
+        return self::cutoff();
+    }
+
     private static function cutoff(): int
     {
         $options = get_option('taipb_settings', []);

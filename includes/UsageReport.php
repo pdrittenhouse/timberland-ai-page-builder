@@ -49,6 +49,7 @@ final class UsageReport
         global $wpdb;
         $days = max(1, min(self::MAX_DAYS, $days));
         $since = time() - $days * DAY_IN_SECONDS;
+        $floor = max($since, ConversationStore::expiry()); // expired rows are hidden everywhere else, so they are not counted here either
         $rates = self::rates();
         $owner = get_current_user_id();
         $table = $wpdb->prefix . 'taipb_conversations';
@@ -58,16 +59,19 @@ final class UsageReport
         $scanned = 0;
         $truncated = false;
         $offset = 0;
-        while ($scanned < self::MAX_CONVERSATIONS) {
+        while ($scanned <= self::MAX_CONVERSATIONS) {
             $where = $allUsers ? '' : $wpdb->prepare(' AND owner_id = %d', $owner);
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- live rows by design; $where is prepared above.
-            $rows = $wpdb->get_results($wpdb->prepare("SELECT owner_id, uuid, payload FROM %i WHERE updated_at > %d{$where} ORDER BY updated_at DESC LIMIT %d OFFSET %d", $table, $since, self::BATCH, $offset), ARRAY_A);
+            $rows = $wpdb->get_results($wpdb->prepare("SELECT owner_id, uuid, payload FROM %i WHERE updated_at > %d{$where} ORDER BY updated_at DESC, owner_id, uuid LIMIT %d OFFSET %d", $table, $floor, self::BATCH, $offset), ARRAY_A);
             if (!is_array($rows) || $rows === []) {
                 break;
             }
             $offset += count($rows);
             foreach ($rows as $row) {
-                ++$scanned;
+                if (++$scanned > self::MAX_CONVERSATIONS) {
+                    $truncated = true; // a row beyond the cap exists
+                    break 2;
+                }
                 $payload = json_decode((string) $row['payload'], true, 32);
                 if (!is_array($payload) || !is_array($payload['usage'] ?? null)) {
                     continue;
@@ -99,9 +103,6 @@ final class UsageReport
             if (count($rows) < self::BATCH) {
                 break;
             }
-        }
-        if ($scanned >= self::MAX_CONVERSATIONS) {
-            $truncated = true;
         }
 
         ksort($byDay);
@@ -155,7 +156,7 @@ final class UsageReport
      * One turn's figures and its estimated cost.
      *
      * @param array<mixed> $calls
-     * @param array{input:float,output:float,cache_read:float,cache_write:float}|null $rate
+     * @param array<string,mixed>|null $rate
      * @return array<string,int|float|bool>
      */
     private static function line(array $calls, ?array $rate): array
@@ -176,8 +177,10 @@ final class UsageReport
                 }
                 $value = max(0, (int) $value);
                 $line[$key] += $value;
-                if ($rate !== null) {
+                if ($rate !== null && isset($rate[$rateKey]) && is_numeric($rate[$rateKey])) {
                     $line['cost'] += $value * (float) $rate[$rateKey] / 1000000;
+                } elseif ($rate !== null) {
+                    $line['cost_complete'] = false; // a rate schedule missing this category: not guessed as free
                 }
             }
         }

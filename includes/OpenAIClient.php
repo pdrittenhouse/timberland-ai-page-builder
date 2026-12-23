@@ -218,7 +218,7 @@ class OpenAIClient implements LLMClientInterface, ConversationClient
                     'input_tokens' => $response->usage->promptTokens,
                     'output_tokens' => $response->usage->completionTokens ?? null,
                     'cache_read_tokens' => $response->usage->promptTokensDetails->cachedTokens ?? null,
-                    'cache_write_tokens' => null,
+                    'cache_write_tokens' => 0, // OpenAI has no separate cache-write charge
                 ];
                 $model = $response->model;
 

@@ -10,6 +10,7 @@ Safety:
 - Selection proposals apply only while the same blocks are selected.
 - A pending development handoff for the page refuses the turn, as it does for one-shot generation.
 - The scope is validated before the paid call with the same checks a proposal gets. A page or selection that already fails them (for example classic content, `core/html`, shortcode text, bindings, blocks from a deactivated plugin) is refused with the reasons, because a proposal keeps what it was not asked to change and could never be applied. Select only the blocks you want changed. (Removing such a block through the panel is therefore not supported.)
+- A selection is judged in place: parent/ancestor placement rules that depend on where the blocks sit are left to the editor, which silently refuses a block it cannot place. The panel confirms the blocks actually landed and says so if not. Rules about *nested* ancestors are still checked against the proposal alone, so a fragment that is only valid inside a specific ancestor outside the selection can be refused (over-strict, never unsafe).
 - The panel also checks that the selection is the same block instances the turn was about (identical blocks elsewhere do not count) and that parsed blocks, nested ones included, are valid.
 - Page content is sent to the model as marked data, not instructions.
 - Content sent as context is limited to 60,000 characters of markup. Larger pages need a selection.

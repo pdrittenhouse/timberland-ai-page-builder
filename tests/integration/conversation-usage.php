@@ -68,7 +68,13 @@ ok(call('/conversations/usage', ['days' => 0])->get_status() === 400 && call('/c
 add_filter('taipb_usage_rates', fn($r) => ['currency' => 'EUR', 'source' => 'test', 'effective' => '2030-01-01', 'models' => ['claude-sonnet-5-5' => ['input' => 1.0, 'output' => 1.0, 'cache_read' => 1.0, 'cache_write' => 1.0]]]);
 $f = call('/conversations/usage')->get_data();
 ok($f['currency'] === 'EUR' && abs($f['totals']['cost'] - 1.0) < 1e-9 && $f['rates']['effective'] === '2030-01-01', 'a replaced rate schedule changes the estimate and is labelled');
+add_filter('taipb_usage_rates', fn($r) => ['currency' => 'USD', 'source' => 't', 'effective' => '2030-01-01', 'models' => ['claude-sonnet-5-5' => ['input' => 1.0, 'output' => 1.0]]]);
+$g = call('/conversations/usage')->get_data();
+ok($g['totals']['cost_complete'] === false, 'a rate schedule missing a category is not treated as free');
 remove_all_filters('taipb_usage_rates');
+// Expired rows are not counted even before the daily prune removes them.
+$wpdb->query("UPDATE {$wpdb->prefix}taipb_conversations SET updated_at = 1000");
+ok(call('/conversations/usage', ['days' => 365])->get_data()['totals']['turns'] === 0, 'expired or out-of-window rows are not counted');
 
 wp_set_current_user($sub);
 ok(call('/conversations/usage')->get_status() === 403, 'a subscriber is refused');

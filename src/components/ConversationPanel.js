@@ -195,6 +195,13 @@ export default function ConversationPanel({ postId, postType }) {
         } else {
             insertBlocks(blocks);
         }
+        // The editor refuses a block that cannot be placed where it is (parent/ancestor rules) without raising an error: confirm it took effect.
+        const editor = dataSelect('core/block-editor');
+        const landed = blocks.every((b) => !!editor.getBlock(b.clientId)) && ids.every((id) => !editor.getBlock(id));
+        if (!landed) {
+            setError('The editor did not accept these blocks in this position, so nothing was changed. Select a larger area, or ask again.');
+            return;
+        }
         setAppliedDigest(proposal.digest);
         setNotice('Applied to the editor. Use Undo to take it back, and save the page when you are happy with it.');
     };

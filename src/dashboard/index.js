@@ -395,6 +395,7 @@ function Usage() {
     useEffect(() => {
         const mine = ++latest.current;
         setData(null);
+        setError('');
         apiFetch({ path: BASE + '/usage?days=' + days })
             .then((d) => {
                 if (mine === latest.current) {
