@@ -1,4 +1,4 @@
-import { createRoot, useCallback, useEffect, useState } from '@wordpress/element';
+import { createRoot, useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
 import './dashboard.css';
 
@@ -55,6 +55,7 @@ function Proposal({ view, onApply, applying, applyError, reviewed, setReviewed }
                     >
                         {applying ? 'Creating draft…' : 'Create draft'}
                     </button>
+                    <span className="screen-reader-text" role="status" aria-live="polite">{applying ? 'Creating draft' : ''}</span>
                     {applyError && <p className="taipb-bad" role="alert">{applyError}</p>}
                 </div>
             )}
@@ -71,16 +72,30 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     const [applyError, setApplyError] = useState('');
     const [reviewed, setReviewed] = useState(false);
     const [requestId, setRequestId] = useState(null);
+    const headingRef = useRef(null);
 
     const load = useCallback(async () => {
         setError('');
         try {
-            setView(await apiFetch({ path: BASE + '/' + uuid }));
+            const next = await apiFetch({ path: BASE + '/' + uuid });
+            setView((prev) => {
+                // A proposal the person has not seen can never inherit an earlier "reviewed" tick.
+                if (!prev || !prev.proposal || !next.proposal || prev.proposal.digest !== next.proposal.digest) {
+                    setReviewed(false);
+                }
+                return next;
+            });
         } catch (e) {
             setView(null);
             setError(errorText(e));
         }
     }, [uuid]);
+
+    useEffect(() => {
+        if (view && headingRef.current && !view.messages.length) {
+            headingRef.current.focus(); // a new conversation starts with focus on its heading
+        }
+    }, [view === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         setView(null);
@@ -118,11 +133,11 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     };
 
     const apply = async () => {
-        if (!view || !view.proposal) {
+        if (!view || !view.proposal || applying) {
             return;
         }
-        // The same id is reused for retries of this proposal, so a retry can never create a second draft.
-        const id = requestId || newRequestId();
+        // A claim left by an unfinished attempt is retried with ITS id; otherwise the id is kept for retries of this proposal.
+        const id = (view.applying && view.applying.request_id) || requestId || newRequestId();
         setRequestId(id);
         setApplying(true);
         setApplyError('');
@@ -136,9 +151,13 @@ function Conversation({ uuid, onChanged, onDeleted }) {
             onChanged();
         } catch (e) {
             setApplyError(errorText(e));
-            if (e && e.code !== 'taipb_apply_uncertain') {
-                // Anything but an uncertain result is a definite answer: the next attempt is a new operation.
+            if (!(e && e.code === 'taipb_apply_uncertain')) {
+                // A definite answer: the next attempt is a new operation.
                 setRequestId(null);
+            }
+            if (e && e.code) {
+                // Pick up the server's current revision, digest and claim instead of retrying on stale state.
+                await load();
             }
         } finally {
             setApplying(false);
@@ -163,10 +182,10 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     }
     const done = view.applied;
     return (
-        <div className="taipb-pane">
+        <div className="taipb-pane" aria-busy={busy || applying}>
             <header className="taipb-pane-head">
-                <h2>{view.title || 'New conversation'}</h2>
-                <button type="button" className="button-link-delete" onClick={remove}>Delete</button>
+                <h2 ref={headingRef} tabIndex={-1}>{view.title || 'New conversation'}</h2>
+                <button type="button" className="button-link-delete" onClick={remove} disabled={busy || applying}>Delete</button>
             </header>
             <ol className="taipb-messages" aria-label="Messages">
                 {view.messages.map((m, i) => (
@@ -186,12 +205,7 @@ function Conversation({ uuid, onChanged, onDeleted }) {
             )}
             <Proposal
                 view={view}
-                onApply={() => {
-                    if (view.applying && !requestId) {
-                        setRequestId(view.applying.request_id);
-                    }
-                    apply();
-                }}
+                onApply={apply}
                 applying={applying}
                 applyError={applyError}
                 reviewed={reviewed}
@@ -211,6 +225,7 @@ function Conversation({ uuid, onChanged, onDeleted }) {
                     <button type="button" className="button button-primary" onClick={send} disabled={busy || !text.trim()}>
                         {busy ? 'Waiting for a proposal…' : 'Send'}
                     </button>
+                    <span className="screen-reader-text" role="status" aria-live="polite">{busy ? 'Waiting for a proposal' : ''}</span>
                 </div>
             )}
             {error && <p className="taipb-bad" role="alert">{error}</p>}
@@ -225,13 +240,21 @@ function App() {
     const [active, setActive] = useState(null);
     const [error, setError] = useState('');
 
+    const latest = useRef(0);
     const refresh = useCallback(async (p = page) => {
+        const mine = ++latest.current;
         try {
             const data = await apiFetch({ path: BASE + '?page=' + p });
+            if (mine !== latest.current) {
+                return; // a newer request is in flight
+            }
             setItems(data.conversations);
             setMore(data.has_more);
             setError('');
         } catch (e) {
+            if (mine !== latest.current) {
+                return;
+            }
             setItems([]);
             setError(errorText(e));
         }
@@ -245,8 +268,11 @@ function App() {
         try {
             const c = await apiFetch({ path: BASE, method: 'POST', data: {} });
             setActive(c.uuid);
-            setPage(1);
-            refresh(1);
+            if (page === 1) {
+                refresh(1);
+            } else {
+                setPage(1); // the page effect refreshes
+            }
         } catch (e) {
             setError(errorText(e));
         }
@@ -265,6 +291,7 @@ function App() {
                             <button
                                 type="button"
                                 className={'taipb-item' + (c.uuid === active ? ' is-active' : '')}
+                                aria-current={c.uuid === active ? 'true' : undefined}
                                 onClick={() => setActive(c.uuid)}
                             >
                                 <span>{c.title || 'New conversation'}</span>
@@ -278,7 +305,7 @@ function App() {
                     <button type="button" className="button" disabled={!more} onClick={() => setPage(page + 1)}>Older</button>
                 </div>
             </aside>
-            <main className="taipb-main">
+            <div className="taipb-main">
                 {active ? (
                     <Conversation
                         key={active}
@@ -292,7 +319,7 @@ function App() {
                 ) : (
                     <p>Select a conversation or start a new one. Nothing is saved to your site until you review a proposal and create a draft.</p>
                 )}
-            </main>
+            </div>
         </div>
     );
 }

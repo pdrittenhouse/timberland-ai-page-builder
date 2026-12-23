@@ -26,7 +26,11 @@ final class ConversationDashboard
         }
         $hook = add_submenu_page('edit.php?post_type=page', 'AI Conversations', 'AI Conversations', 'edit_pages', self::SLUG, [self::class, 'render']);
         if (is_string($hook)) {
-            add_action('admin_print_scripts-' . $hook, [self::class, 'enqueue']);
+            add_action('admin_enqueue_scripts', static function (string $suffix) use ($hook): void {
+                if ($suffix === $hook) {
+                    self::enqueue();
+                }
+            });
         }
     }
 

@@ -124,8 +124,15 @@ final class ConversationRestController
         return $row === null ? $this->missing() : $this->respond($this->view($uuid, $row['revision'], $row['payload']));
     }
 
-    public function handle_delete(\WP_REST_Request $request): \WP_REST_Response
+    private const CLAIM_GRACE = 600; // seconds a claim blocks deletion; an older one is treated as abandoned
+
+    public function handle_delete(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
+        $row = ConversationStore::load(strtolower((string) $request->get_param('uuid')));
+        $claim = is_array($row['payload']['applying'] ?? null) ? $row['payload']['applying'] : null;
+        if ($claim !== null && (int) ($claim['at'] ?? 0) > time() - self::CLAIM_GRACE) {
+            return new \WP_Error('taipb_conversation_applying', 'A draft is being created from this conversation. Delete it once that finishes.', ['status' => 409]);
+        }
         ConversationStore::delete((string) $request->get_param('uuid'));
         return $this->respond(['deleted' => true]);
     }

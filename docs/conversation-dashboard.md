@@ -7,3 +7,6 @@ What it does: list your conversations (paged), start one, send messages, show th
 Safety properties: model output and your own messages are rendered as React text (never as HTML); Create draft is disabled until the box is ticked and while validation fails; the server, not the browser, decides validity, claims the conversation and checks the digest.
 
 Build: `npm install` then `npm run build`. `build/` is committed, like the editor bundle.
+
+While conversations are switched off the menu item is hidden, so there is no screen for deleting history. People remove their own history with WordPress's Tools > Erase Personal Data, which includes conversations, and the REST delete route still works.
+Delete is refused (409) while a draft is being created from a conversation (a claim younger than 10 minutes); an abandoned claim older than that can be deleted.

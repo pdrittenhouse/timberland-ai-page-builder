@@ -211,6 +211,15 @@ $dr2 = call('POST', "/conversations/$d1u/apply", ['request_id' => $ridk, 'digest
 ok($dr2->get_status() === 409 && $dr2->get_data()['code'] === 'taipb_request_reused' && !isset(Store::load($d1u)['payload']['applying']), 'row with another digest is reported as reused and released');
 function Taipb_Draft_Table(): string { return Store::draftTable(); }
 $wpdb->delete(Store::draftTable(), ['request_key' => hash('sha256', get_current_user_id() . ':' . $ridk)]);
+// Delete is refused while a recent claim is open, allowed once it is old (abandoned).
+$dc = call('POST', '/conversations')->get_data()['uuid'];
+$dcd = call('POST', "/conversations/$dc/turn", ['message' => 'Del', 'revision' => 1])->get_data();
+$row = Store::load($dc);
+$row['payload']['applying'] = ['request_id' => wp_generate_uuid4(), 'digest' => $dcd['proposal']['digest'], 'at' => time()];
+Store::save($dc, $row['revision'], $row['payload']);
+ok(call('DELETE', "/conversations/$dc")->get_status() === 409 && Store::load($dc) !== null, 'delete refused during a recent claim');
+$row = Store::load($dc); $row['payload']['applying']['at'] = time() - 3600; Store::save($dc, $row['revision'], $row['payload']);
+ok(call('DELETE', "/conversations/$dc")->get_status() === 200 && Store::load($dc) === null, 'delete allowed once the claim is abandoned');
 // Clean up what this script created.
 wp_delete_user($other); wp_delete_user($sub);
 echo "ALL OK\n";
