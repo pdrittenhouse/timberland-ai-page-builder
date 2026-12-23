@@ -54,6 +54,17 @@ final class McpRestController
             'page_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0], 'fingerprint' => ['type' => 'string', 'default' => '', 'maxLength' => 64]]]);
         register_rest_route(self::NAMESPACE, '/mcp/drafts/apply', ['methods' => 'POST', 'callback' => [$this, 'handle_apply'], 'permission_callback' => $gate, 'args' => [
             'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64]]]);
+        $str = static fn(int $max): array => ['type' => 'string', 'maxLength' => $max];
+        register_rest_route(self::NAMESPACE, '/mcp/patterns/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_prepare'], 'permission_callback' => $gate, 'args' => [
+            'kind' => ['type' => 'string', 'required' => true, 'enum' => ['create', 'duplicate', 'edit', 'restore', 'available']],
+            'title' => $str(PatternWriter::TITLE_MAX), 'markup' => $str(PatternWriter::MARKUP_MAX), 'sync' => ['type' => 'string', 'enum' => ['synced', 'unsynced']], 'usage_notes' => $str(PatternWriter::NOTES_MAX),
+            'categories' => ['type' => 'array', 'maxItems' => PatternWriter::CATEGORIES_MAX, 'items' => $str(100)], 'pattern_id' => ['type' => 'integer', 'minimum' => 1], 'revision_id' => ['type' => 'integer', 'minimum' => 1],
+            'fingerprint' => $str(64), 'source' => ['type' => 'string', 'enum' => PatternLibrary::SOURCES], 'id' => $str(200), 'source_page_id' => ['type' => 'integer', 'minimum' => 1],
+            'block_indexes' => ['type' => 'array', 'maxItems' => PatternWriter::SECTION_BLOCKS_MAX, 'items' => ['type' => 'integer', 'minimum' => 0]]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/patterns/apply', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_apply'], 'permission_callback' => $gate, 'args' => [
+            'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'impact_digest' => ['type' => 'string', 'default' => '', 'maxLength' => 64]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/patterns/detach', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_detach'], 'permission_callback' => $gate, 'args' => [
+            'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1], 'fingerprint' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'pattern_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/validate', ['methods' => 'POST', 'callback' => [$this, 'handle_validate'], 'permission_callback' => $gate, 'args' => [
             'markup' => ['type' => 'string', 'required' => true, 'maxLength' => self::MAX_VALIDATE], 'partial' => ['type' => 'boolean', 'default' => false]]]);
     }
@@ -95,8 +106,9 @@ final class McpRestController
         $add('application passwords', wp_is_application_passwords_available_for_user(get_current_user_id()), 'your connection is an application password; this says whether WordPress offers them for your account');
         return $this->respond([
             'site' => (string) get_bloginfo('name'), 'plugin' => defined('TAIPB_VERSION') ? (string) constant('TAIPB_VERSION') : '', 'user' => (int) get_current_user_id(),
-            'tools' => ['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info'],
-            'writes' => 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed',
+            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : []),
+            'writes' => 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed'
+                . (McpRuntime::patternWritesEnabled() ? '. Saved patterns: prepare_pattern then apply_pattern create (as drafts), change, restore or make available a saved pattern; a change to a synced pattern is shared by every page that uses it' : ''),
             'checks_run' => $checks,
             'not_run' => [
                 'rendered or visual comparison of a draft: no production-capable preview exists, so it is not offered',
@@ -241,8 +253,24 @@ final class McpRestController
 
     public function handle_pattern(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
-        $item = PatternLibrary::get((string) $request->get_param('source'), (string) $request->get_param('id'));
-        return $item === null ? new \WP_Error('taipb_pattern_missing', 'Pattern not found.', ['status' => 404]) : $this->respond(['note' => self::DATA_NOTE] + $item);
+        $item = PatternLibrary::get((string) $request->get_param('source'), (string) $request->get_param('id'), McpRuntime::patternWritesEnabled()); // a draft pattern you may edit is readable once writes are on
+        if ($item === null) {
+            return new \WP_Error('taipb_pattern_missing', 'Pattern not found.', ['status' => 404]);
+        }
+        $post = in_array($item['source'] ?? '', ['synced', 'unsynced'], true) ? get_post((int) $request->get_param('id')) : null;
+        if ($post && McpRuntime::patternWritesEnabled() && current_user_can('edit_post', $post->ID)) {
+            // What a client needs to propose a change: the fingerprint to quote and the revisions it could restore from (autosaves are not offered).
+            $revisions = [];
+            foreach (wp_get_post_revisions($post->ID, ['numberposts' => 15, 'order' => 'DESC']) as $rev) {
+                if (!wp_is_post_autosave($rev)) {
+                    $revisions[] = ['id' => (int) $rev->ID, 'modified_gmt' => (string) $rev->post_modified_gmt, 'title' => (string) $rev->post_title];
+                }
+            }
+            $item['status'] = (string) $post->post_status;
+            $item['fingerprint'] = PatternWriter::fingerprint($post);
+            $item['revisions'] = $revisions;
+        }
+        return $this->respond(['note' => self::DATA_NOTE] + $item);
     }
 
     /** Media you could use on a page. Descriptions only: no file bytes, and no interpretation of the image. */
@@ -323,6 +351,59 @@ final class McpRestController
     {
         $out = McpDrafts::apply((string) $request->get_param('prepared_id'), (string) $request->get_param('token'));
         return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    public function handle_pattern_prepare(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $in = [];
+        foreach (['title', 'markup', 'sync', 'usage_notes', 'categories', 'pattern_id', 'revision_id', 'fingerprint', 'source', 'id', 'source_page_id', 'block_indexes'] as $key) {
+            if ($request->has_param($key)) {
+                $in[$key] = $request->get_param($key);
+            }
+        }
+        $out = match ((string) $request->get_param('kind')) {
+            'create' => PatternWriter::prepareCreate($in),
+            'duplicate' => PatternWriter::prepareDuplicate($in),
+            'edit' => PatternWriter::prepareEdit($in),
+            'restore' => PatternWriter::prepareRestore($in),
+            default => PatternWriter::prepareAvailable($in),
+        };
+        return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    public function handle_pattern_apply(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = PatternWriter::apply((string) $request->get_param('prepared_id'), (string) $request->get_param('token'), (string) $request->get_param('impact_digest'));
+        return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    /** Replaces a synced pattern's references in a DRAFT page with its own blocks; goes through the same prepare step as any page-draft change. */
+    public function handle_pattern_detach(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        if (!McpRuntime::patternWritesEnabled()) {
+            return new \WP_Error('taipb_mcp_pattern_writes_off', 'Pattern writes over MCP are switched off on this site.', ['status' => 403]);
+        }
+        $id = (int) $request->get_param('page_id');
+        $page = get_post($id);
+        if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $id)) {
+            return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
+        }
+        if ($page->post_status !== 'draft') {
+            return new \WP_Error('taipb_mcp_not_draft', 'This version only changes pages that are drafts.', ['status' => 422]);
+        }
+        if (!hash_equals(self::fingerprint($page), (string) $request->get_param('fingerprint'))) {
+            return new \WP_Error('taipb_mcp_stale', 'The page changed since you read it. Read it again first.', ['status' => 409, 'current_fingerprint' => self::fingerprint($page)]);
+        }
+        $detached = PatternWriter::detach((string) $page->post_content, (int) $request->get_param('pattern_id'));
+        if (is_wp_error($detached)) {
+            return $detached;
+        }
+        $out = McpDrafts::prepare(['title' => (string) $page->post_title, 'markup' => (string) $detached['markup'], 'page_id' => $id, 'fingerprint' => (string) $request->get_param('fingerprint')]);
+        if (is_wp_error($out)) {
+            return $out;
+        }
+        $out['detached_references'] = (int) $detached['replaced'];
+        return $this->respond($out);
     }
 
     /** Checks block markup against the site's rules without saving anything. */

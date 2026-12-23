@@ -43,8 +43,8 @@ ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'started through a symlink
 const { c, t } = await connect();
 const tools = (await c.listTools()).tools.map((x) => x.name).sort();
 const listed = (await c.listTools()).tools;
-ok(tools.length === 13 && !tools.some((x) => /publish|delete|trash/.test(x)), 'thirteen tools, none that publishes or deletes: ' + tools.join(','));
-ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,prepare_draft', 'only the two draft tools are not marked read only');
+ok(tools.length === 16 && !tools.some((x) => /publish|delete|trash/.test(x)), 'sixteen tools, none that publishes or deletes: ' + tools.join(','));
+ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,apply_pattern,detach_pattern_in_draft,prepare_draft,prepare_pattern', 'only the write tools are not marked read only');
 ok(listed.find((x) => x.name === 'apply_draft').annotations.destructiveHint === true, 'apply_draft is marked as one that overwrites');
 const info = JSON.parse(text(await c.callTool({ name: 'site_info', arguments: {} })));
 ok(/drafts only/.test(info.writes) && info.not_run.length > 0, 'site_info is honest about what did not run');
@@ -78,6 +78,25 @@ const back = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { 
 ok(back.content.includes('Written through the bridge') && back.status === 'draft', 'the draft reads back');
 const bad2 = await c.callTool({ name: 'prepare_draft', arguments: { title: 'Bad', markup: '<!-- wp:nope/none /-->' } });
 ok(bad2.isError === true && /validation/.test(text(bad2)) && /validation_errors/.test(text(bad2)), 'invalid markup is refused by prepare_draft, with the reasons');
+// Saved patterns: create as a draft, make available, read back, change a synced pattern with its impact digest, detach it in a draft page.
+ok(listed.find((x) => x.name === 'apply_pattern').annotations.destructiveHint === true, 'apply_pattern is marked as one that overwrites');
+const pp = JSON.parse(text(await c.callTool({ name: 'prepare_pattern', arguments: { kind: 'create', title: 'SDK pattern', sync: 'synced', markup: para('Shared by SDK') } })));
+ok(pp.prepared_id && pp.token, 'prepare_pattern returns an id and token');
+const pnone = JSON.parse(text(await c.callTool({ name: 'list_patterns', arguments: { search: 'SDK pattern' } })));
+ok(pnone.patterns.length === 0, 'nothing is listed after prepare_pattern');
+const pmade = JSON.parse(text(await c.callTool({ name: 'apply_pattern', arguments: { prepared_id: pp.prepared_id, token: pp.token } })));
+ok(pmade.pattern_id > 0, 'apply_pattern saves the pattern');
+const pr = JSON.parse(text(await c.callTool({ name: 'read_pattern', arguments: { source: 'synced', id: String(pmade.pattern_id) } })));
+ok(pr.status === 'draft' && pr.fingerprint && Array.isArray(pr.revisions), 'a new pattern is a draft and reads back with its fingerprint');
+const av = JSON.parse(text(await c.callTool({ name: 'prepare_pattern', arguments: { kind: 'available', pattern_id: pmade.pattern_id, fingerprint: pr.fingerprint } })));
+const avd = JSON.parse(text(await c.callTool({ name: 'apply_pattern', arguments: { prepared_id: av.prepared_id, token: av.token, impact_digest: av.impact_digest } })));
+ok(avd.available === true, 'make-available is its own step');
+const pr2 = JSON.parse(text(await c.callTool({ name: 'read_pattern', arguments: { source: 'synced', id: String(pmade.pattern_id) } })));
+const ed = JSON.parse(text(await c.callTool({ name: 'prepare_pattern', arguments: { kind: 'edit', pattern_id: pmade.pattern_id, fingerprint: pr2.fingerprint, markup: para('Edited by SDK') } })));
+const noAck = await c.callTool({ name: 'apply_pattern', arguments: { prepared_id: ed.prepared_id, token: ed.token } });
+ok(noAck.isError === true && /impact/i.test(text(noAck)), 'changing a synced pattern is refused without its impact digest');
+const edd = JSON.parse(text(await c.callTool({ name: 'apply_pattern', arguments: { prepared_id: ed.prepared_id, token: ed.token, impact_digest: ed.impact_digest } })));
+ok(edd.restore_revision_id > 0, 'the change names the revision that undoes it');
 await c.close();
 ok(true, 'closed cleanly');
 console.log('ALL OK (' + n + ')');

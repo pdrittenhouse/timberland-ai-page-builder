@@ -64,14 +64,14 @@ final class McpAdmin
         $subject = absint(self::post('subject'));
         $me = get_current_user_id();
         $nonce = self::post('_taipb_nonce');
-        $verbs = ['switch', 'notify', 'decide', 'revoke', 'remove_connection', 'retry_notify', 'request', 'withdraw', 'connect'];
+        $verbs = ['switch', 'notify', 'decide', 'revoke', 'remove_connection', 'retry_notify', 'request', 'withdraw', 'connect', 'pattern_switch'];
         if ($me <= 0 || !in_array($verb, $verbs, true) || !wp_verify_nonce($nonce, 'taipb_mcp_' . $verb . '_' . $subject)
             || absint(self::post('taipb_blog')) !== get_current_blog_id()) {
             wp_die(esc_html__('This form has expired or is not for this site. Go back, reload and try again.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
         }
         $admin = current_user_can('manage_options');
         $own = $subject === $me;
-        $adminOnly = ['switch', 'notify', 'decide', 'retry_notify'];
+        $adminOnly = ['switch', 'pattern_switch', 'notify', 'decide', 'retry_notify'];
         $ownOnly = ['request', 'withdraw', 'connect'];
         if ((in_array($verb, $adminOnly, true) && !$admin) || (in_array($verb, $ownOnly, true) && !$own) || (in_array($verb, ['revoke', 'remove_connection'], true) && !$admin && !$own)) {
             wp_die(esc_html__('You are not allowed to do that.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
@@ -86,6 +86,14 @@ final class McpAdmin
                     $done = $want ? 'MCP is on. Nobody has access until you approve them.' : 'MCP is off. Every MCP request is now refused. Existing credentials were not changed.';
                 } else {
                     $result = new \WP_Error('x', 'The TAIPB_MCP setting in wp-config.php decides this switch.');
+                }
+                break;
+            case 'pattern_switch':
+                $want = '1' === self::post('enabled');
+                if (McpRuntime::setPatternWrites($want, $me)) {
+                    $done = $want ? 'Pattern writes are on. Approved people can prepare changes to saved patterns; each one still needs an explicit apply.' : 'Pattern writes are off. Saved patterns cannot be changed over MCP.';
+                } else {
+                    $result = new \WP_Error('x', 'The TAIPB_MCP_PATTERN_WRITES setting in wp-config.php decides this switch.');
                 }
                 break;
             case 'notify':
@@ -239,6 +247,13 @@ final class McpAdmin
             if (McpRuntime::configured() && !$on) {
                 $o .= '<p class="notice notice-warning inline"><span>MCP is switched on but this site is missing something it needs: ' . esc_html(implode(', ', ConversationRuntime::missing())) . '.</span></p>';
             }
+        }
+        if (McpRuntime::patternWritesControlledByConstant()) {
+            $o .= '<p>The <code>TAIPB_MCP_PATTERN_WRITES</code> setting in <code>wp-config.php</code> controls pattern writes: they are <strong>' . (McpRuntime::patternWritesEnabled() ? 'on' : 'off') . '</strong>.</p>';
+        } else {
+            $o .= self::form('pattern_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRuntime::patternWritesConfigured() ? ' checked' : '') . '> Allow pattern writes over MCP</label></p>'
+                . '<p class="description">Off by default. Lets approved people prepare, then apply, changes to saved patterns using what WordPress already lets them edit. New patterns start as drafts. Changing a synced pattern changes every page that uses it; the previous version is kept as a revision.</p>'
+                . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }
         if (!$on) {
             // While off nothing new can start, but ending access never waits for the switch.

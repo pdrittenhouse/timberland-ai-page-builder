@@ -69,7 +69,7 @@ final class PatternLibrary
      *
      * @return array<string,mixed>|null null when it does not exist or the user may not read it
      */
-    public static function get(string $source, string $id): ?array
+    public static function get(string $source, string $id, bool $ownDrafts = false): ?array
     {
         if ($source === 'registered') {
             foreach (self::registry() as $pattern) {
@@ -84,7 +84,7 @@ final class PatternLibrary
             return null;
         }
         $post = get_post((int) $id);
-        if (!$post || $post->post_type !== 'wp_block' || !in_array($post->post_status, self::SAVED_STATUS, true) || !current_user_can('read_post', $post->ID)) {
+        if (!$post || $post->post_type !== 'wp_block' || !(in_array($post->post_status, self::SAVED_STATUS, true) || ($ownDrafts && $post->post_status === 'draft' && current_user_can('edit_post', $post->ID))) || !current_user_can('read_post', $post->ID)) {
             return null;
         }
         $row = self::savedRow($post);

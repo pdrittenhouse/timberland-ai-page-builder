@@ -83,3 +83,14 @@ A connection made by the plugin (application password with this plugin's app id)
 - On a network, connections can only be made when the plugin is network-activated (an application password works across the whole network, the restriction only where the plugin runs).
 - A login that a REST route performs itself with this password (for example a token endpoint) is refused: it is accepted only as a request's own authentication.
 - This is the plugin's own check; core has no scoped application passwords. Tests: `tests/integration/mcp-scope.php` and a real-HTTP run kept outside the repository.
+
+## Saved-pattern writes (Phase 6)
+
+Behind the separate switch `taipb_mcp_pattern_writes` (constant `TAIPB_MCP_PATTERN_WRITES` decides alone; MCP must also be on). Routes, all through `McpGate::authorize` and refused with `taipb_mcp_pattern_writes_off` while off:
+
+- `POST /mcp/patterns/prepare` with `kind` = `create|duplicate|edit|restore|available` and the fields of `PatternWriter::prepare*`.
+- `POST /mcp/patterns/apply` (`prepared_id`, `token`, `impact_digest` for a synced pattern).
+- `POST /mcp/patterns/detach` (`page_id`, `fingerprint`, `pattern_id`): runs `PatternWriter::detach` then the page-draft prepare; the result is applied with `apply_draft`.
+- `GET /mcp/patterns/item` additionally returns `status`, `fingerprint` and `revisions` for a pattern the person may edit (and serves such a pattern while it is still a draft).
+
+Tests: `tests/integration/mcp-pattern.php` (service), `tests/integration/mcp-pattern-routes.php` (routes and switch), and the SDK client test.

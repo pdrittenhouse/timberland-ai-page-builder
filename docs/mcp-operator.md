@@ -45,6 +45,15 @@ Other clients take the same three environment variables and the command `node /f
 
 Ask the client to look at a page, check markup, or draft a change. A draft is two steps: `prepare_draft` shows a summary and a diff and saves nothing; `apply_draft` saves a **draft** after the person agrees. Open the preview link from the answer (signed in to WordPress) to look at it before anything is published.
 
+## Saved patterns (optional, off by default)
+
+An administrator can turn on **Allow pattern writes over MCP** on the MCP Access screen (or set `TAIPB_MCP_PATTERN_WRITES` in `wp-config.php`, which then decides alone). MCP itself must also be on. It adds three tools:
+
+- `prepare_pattern` / `apply_pattern`: create (as a **draft**; the person must choose synced or unsynced), duplicate, edit, restore an earlier revision, or make a draft pattern available. Nothing is saved until `apply_pattern`.
+- `detach_pattern_in_draft`: prepares a DRAFT page so it holds its own copy of a synced pattern. It goes through the normal draft steps.
+
+Who may do what is WordPress's own rule for saved patterns: the account must be able to edit that pattern (and to create patterns, to create one). A synced pattern is shared: changing it changes every page that uses it, so the prepare step lists where it is used (bounded, and it says what it did not scan) and apply needs the `impact_digest` back. Each change keeps the previous version as a revision first; the result names `restore_revision_id`. If the site keeps fewer than two revisions (`WP_POST_REVISIONS`), edits are refused. Applying twice is safe. Pattern text is never written to the audit log, only ids.
+
 ## Stopping it
 
 - A person can give up their connection on **MCP Access**. An administrator can remove anyone's access, or switch MCP off for everyone.
@@ -58,6 +67,7 @@ The tool `site_info` lists what the connection can do, which checks ran, and whi
 ## Not covered yet
 
 - A real model-backed client has not yet been tried end to end against a real model; tests use the MCP SDK's own client.
+- Pattern writes have been tested through the REST routes and the MCP SDK's client, not yet with a model-backed client.
 - Multisite behaviour is written but has not been run on a network.
 - Real email delivery is not verified (only that WordPress accepted the message).
 - Production-site visual comparison is not offered.

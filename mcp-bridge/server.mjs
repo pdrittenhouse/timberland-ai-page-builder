@@ -133,6 +133,15 @@ export function buildServer(cfg, api) {
     { title: z.string().min(1).max(200), markup: z.string().min(1).max(120000), page_id: z.number().int().min(1).optional(), fingerprint: z.string().max(64).optional() }, '/mcp/drafts/prepare', 'POST', rw);
   tool('apply_draft', 'Step 2 of 2. Save what prepare_draft prepared, as a DRAFT only. Call this only after the person agrees to the summary. Repeating it with the same prepared_id returns the same draft.',
     { prepared_id: z.string().uuid(), token: z.string().min(1).max(64) }, '/mcp/drafts/apply', 'POST', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+  const idn = z.number().int().min(1);
+  tool('prepare_pattern', 'Step 1 of 2 for SAVED PATTERNS (only when the site allows pattern writes). kind: create (new pattern, saved as a DRAFT; needs sync synced|unsynced, chosen by the person), duplicate (copy a pattern from list_patterns: source, id, sync), edit (pattern_id, fingerprint from read_pattern; title, markup, categories, usage_notes), restore (pattern_id, revision_id, fingerprint), available (make a draft pattern usable; pattern_id, fingerprint). Saves nothing. A synced pattern is shared: the result lists the pages that use it and an impact_digest.',
+    { kind: z.enum(['create', 'duplicate', 'edit', 'restore', 'available']), title: z.string().max(200).optional(), markup: z.string().max(120000).optional(), sync: z.enum(['synced', 'unsynced']).optional(), usage_notes: z.string().max(500).optional(),
+      categories: z.array(z.string().max(100)).max(10).optional(), pattern_id: idn.optional(), revision_id: idn.optional(), fingerprint: z.string().max(64).optional(), source: z.enum(['synced', 'unsynced', 'registered']).optional(),
+      id: z.string().max(200).optional(), source_page_id: idn.optional(), block_indexes: z.array(z.number().int().min(0)).max(50).optional() }, '/mcp/patterns/prepare', 'POST', rw);
+  tool('apply_pattern', 'Step 2 of 2 for saved patterns. Call only after the person agrees to the summary. For a synced pattern, pass the impact_digest from prepare_pattern. The result names a restore_revision_id that can undo the change.',
+    { prepared_id: z.string().uuid(), token: z.string().min(1).max(64), impact_digest: z.string().max(64).optional() }, '/mcp/patterns/apply', 'POST', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+  tool('detach_pattern_in_draft', 'Prepare a DRAFT page so it holds its own copy of a synced pattern instead of the shared reference. Returns a prepare_draft-style result; confirm it with apply_draft.',
+    { page_id: idn, fingerprint: z.string().min(1).max(64), pattern_id: idn }, '/mcp/patterns/detach', 'POST', rw);
   return server;
 }
 
