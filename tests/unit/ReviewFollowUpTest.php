@@ -326,6 +326,15 @@ final class ReviewFollowUpTest extends TestCase
     }
 
     /** @runInSeparateProcess @preserveGlobalState disabled */
+    public function test_a_non_boolean_constant_locks_the_feature_off(): void
+    {
+        define('TAIPB_CONVERSATIONS', 1);
+        Functions\when('get_option')->justReturn(['conversations_enabled' => true]);
+        self::assertFalse(ConversationRuntime::configured(), 'only an exact true enables');
+        self::assertTrue(ConversationRuntime::controlled_by_constant());
+    }
+
+    /** @runInSeparateProcess @preserveGlobalState disabled */
     public function test_a_true_constant_enables_without_the_setting(): void
     {
         define('TAIPB_CONVERSATIONS', true);

@@ -375,13 +375,13 @@ $stats = $manifest_store->get_stats();
                 <label for="taipb-conversations">
                     <input id="taipb-conversations" type="checkbox" name="taipb_settings[conversations_enabled]" value="1"
                            aria-describedby="taipb-conversations-help"
-                           <?php checked(!empty($settings['conversations_enabled'])); ?> />
+                           <?php checked(true === ($settings['conversations_enabled'] ?? false)); ?> />
                     Enable page conversations
                 </label>
                 <p class="description" id="taipb-conversations-help">
                     Off by default. Turning it on creates this plugin's conversation tables on the next page load, lets the server keep private
                     conversation history and apply reviewed draft changes. There is no chat screen yet: this only switches on the server-side
-                    foundation. Back up the database first. Turning it off stops new conversations and draft writes and keeps existing data.
+                    foundation. Back up the database first. Turning it off stops new conversations and draft writes; existing data is kept until it reaches the retention period below.
                 </p>
             <?php endif; ?>
             <?php if (!TimberlandAIPageBuilder\ConversationRuntime::configured()) : ?>

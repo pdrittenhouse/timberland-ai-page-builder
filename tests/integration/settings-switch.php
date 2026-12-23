@@ -90,7 +90,7 @@ try {
     okSwitch(true, 'drafting is refused again once disabled');
 }
 
-// A user without manage_options cannot reach the settings save (options.php checks the capability); the form value alone is not trusted.
+// Precondition only: options.php (WordPress) enforces manage_options and the nonce on the save; this does not exercise that path.
 $editor = wp_insert_user(['user_login' => 'switch-editor-' . bin2hex(random_bytes(3)), 'user_pass' => wp_generate_password(), 'role' => 'editor']);
 $admin = get_current_user_id();
 wp_set_current_user($editor);
