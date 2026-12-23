@@ -57,6 +57,8 @@ ok(strlen($r) <= ConversationValidator::MAX_TOOL_RESULT_BYTES - 512, 'twelve slu
 $tight = new BlockContextTool($manifest, new PromptBudget(['post_type' => 'page'], 1000000), $pb, 3000);
 $one = $tight->dispatch(BlockContextTool::NAME, ['slugs' => ['acf/section']]);
 ok(str_contains($one, 'TOO LARGE') && str_contains($one, '`fields`') && $tight->served() === [], 'a block larger than the limit is told to be requested in pieces, and is not marked served');
+$mixed = (new BlockContextTool($manifest, new PromptBudget(['post_type' => 'page'], 1000000), $pb, 3000))->dispatch(BlockContextTool::NAME, ['slugs' => ['acf/nope', 'acf/section']]);
+ok(str_contains($mixed, 'TOO LARGE'), 'a too-large block is recognised even after an earlier unknown slug');
 // An existing block in URL mode keeps its mode even if a stale attachment id is also present.
 $card = '<!-- wp:acf/card {"name":"acf/card","data":{"include_image":"1","image_image_type":"url","image_image_url":"https://example.com/a.jpg","image_image":42},"mode":"preview"} /-->';
 $gen = new TimberlandAIPageBuilder\MarkupGenerator(Plugin::get_manifest_store(), new TimberlandAIPageBuilder\RateLimiter());

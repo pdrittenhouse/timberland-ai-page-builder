@@ -155,7 +155,7 @@ class BlockContextTool
             $used = strlen(implode("\n\n", $sections));
             $reserve = (count($slugs) - $index - 1) * self::NOTE_BYTES;
             if ($this->max_bytes !== null && $used + strlen($section) + 2 + $reserve > $this->max_bytes) {
-                $alone = $sections === [] && strlen($section) + self::NOTE_BYTES > $this->max_bytes;
+                $alone = strlen($section) > $this->max_bytes; // by its own size only: earlier notes or later slugs do not make a block too large to return alone
                 $sections[] = $alone
                     ? "### `{$block_name}` — TOO LARGE to return whole. Nothing was charged. Request it in pieces: pass `fields` (the field names you need), or `categories`, or `limit` and `offset`."
                     : "### `{$block_name}` — NOT SERVED in this call: the reply size limit would be exceeded. Nothing was charged. "
