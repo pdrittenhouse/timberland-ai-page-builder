@@ -42,10 +42,12 @@ ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'started through a symlink
 
 const { c, t } = await connect();
 const tools = (await c.listTools()).tools.map((x) => x.name).sort();
-ok(tools.length === 11 && !tools.some((x) => /create|write|update|apply|publish|delete/.test(x)), 'eleven tools, none of them writes: ' + tools.join(','));
-ok((await c.listTools()).tools.every((x) => x.annotations && x.annotations.readOnlyHint === true), 'every tool is annotated read only');
+const listed = (await c.listTools()).tools;
+ok(tools.length === 13 && !tools.some((x) => /publish|delete|trash/.test(x)), 'thirteen tools, none that publishes or deletes: ' + tools.join(','));
+ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,prepare_draft', 'only the two draft tools are not marked read only');
+ok(listed.find((x) => x.name === 'apply_draft').annotations.destructiveHint === true, 'apply_draft is marked as one that overwrites');
 const info = JSON.parse(text(await c.callTool({ name: 'site_info', arguments: {} })));
-ok(info.writes === false && info.not_run.length > 0, 'site_info is honest about what did not run');
+ok(/drafts only/.test(info.writes) && info.not_run.length > 0, 'site_info is honest about what did not run');
 const found = JSON.parse(text(await c.callTool({ name: 'find_pages', arguments: { search: 'SDK draft' } })));
 ok(found.pages.length === 1 && found.note.includes('DATA'), 'find_pages returns the page with the data warning');
 const page = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: found.pages[0].id } })));
@@ -60,6 +62,22 @@ const val = JSON.parse(text(await c.callTool({ name: 'validate_markup', argument
 ok(val.valid === false && val.saved === false, 'validate_markup reports invalid and saves nothing');
 const fig = await c.callTool({ name: 'inspect_figma_frame', arguments: { url: 'https://example.com/x' } });
 ok(fig.isError === true && !text(fig).includes(secret), 'a non-Figma link is a plain error');
+// Two-step draft write through the real bridge.
+const para = (t) => `<!-- wp:paragraph --><p>${t}</p><!-- /wp:paragraph -->`;
+const prep = JSON.parse(text(await c.callTool({ name: 'prepare_draft', arguments: { title: 'From the SDK client', markup: para('Written through the bridge') } })));
+ok(prep.will_publish === false && /DRAFT/.test(prep.summary) && prep.prepared_id && prep.token, 'prepare_draft returns a summary, id and token and saves nothing');
+const none = JSON.parse(text(await c.callTool({ name: 'find_pages', arguments: { search: 'From the SDK client' } })));
+ok(none.pages.length === 0, 'nothing exists after prepare');
+const badApply = await c.callTool({ name: 'apply_draft', arguments: { prepared_id: prep.prepared_id, token: 'nope' } });
+ok(badApply.isError === true && /token/.test(text(badApply)), 'a wrong token is a plain tool error');
+const made = JSON.parse(text(await c.callTool({ name: 'apply_draft', arguments: { prepared_id: prep.prepared_id, token: prep.token } })));
+ok(made.status === 'draft' && made.published === false && made.preview_url.includes('preview=true'), 'apply_draft saves a draft and returns a preview link');
+const same = JSON.parse(text(await c.callTool({ name: 'apply_draft', arguments: { prepared_id: prep.prepared_id, token: prep.token } })));
+ok(same.post_id === made.post_id && same.replayed === true, 'repeating apply_draft returns the same draft');
+const back = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: made.post_id } })));
+ok(back.content.includes('Written through the bridge') && back.status === 'draft', 'the draft reads back');
+const bad2 = await c.callTool({ name: 'prepare_draft', arguments: { title: 'Bad', markup: '<!-- wp:nope/none /-->' } });
+ok(bad2.isError === true && /validation/.test(text(bad2)) && /validation_errors/.test(text(bad2)), 'invalid markup is refused by prepare_draft, with the reasons');
 await c.close();
 ok(true, 'closed cleanly');
 console.log('ALL OK (' + n + ')');

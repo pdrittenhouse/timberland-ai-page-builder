@@ -16,7 +16,7 @@ final class DraftService
     public static function apply(DraftProposal $proposal, string $confirmation, string $requestId): array
     {
         global $wpdb;
-        if (!ConversationRuntime::enabled() || !ConversationStore::ready()
+        if (!ConversationRuntime::draftsAllowed() || !ConversationStore::ready()
             || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate() || $proposal->site !== get_current_blog_id()
             || $proposal->user !== get_current_user_id() || !$proposal->inspection['validation']['valid']
             || !wp_is_uuid($requestId, 4) || !$proposal->confirmed($requestId, $confirmation)) {

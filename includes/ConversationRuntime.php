@@ -72,6 +72,15 @@ final class ConversationRuntime
         return self::configured() && did_action('init') && !self::missing();
     }
 
+    /**
+     * Whether the trusted draft writer may run: the conversations feature, or the MCP draft workflow. MCP being on never turns conversations on
+     * (their screens, routes and provider calls stay off); it only lets approved, connected people use the same reviewed draft writer.
+     */
+    public static function draftsAllowed(): bool
+    {
+        return self::enabled() || McpRuntime::enabled();
+    }
+
     public static function boot(): void
     {
         if (self::enabled()) {

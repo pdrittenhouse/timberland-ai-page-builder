@@ -33,7 +33,7 @@ final class DraftProposal
     /** Run before any model call, then repeat under the write lock. */
     public static function context(int $target): array
     {
-        if (!ConversationRuntime::enabled() || $target < 0 || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate()) {
+        if (!ConversationRuntime::draftsAllowed() || $target < 0 || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate()) {
             throw new \RuntimeException('Page conversations are unavailable or unauthorized.');
         }
         $base = '';

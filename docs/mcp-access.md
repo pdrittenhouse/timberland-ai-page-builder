@@ -32,7 +32,7 @@ As in WordPress itself, ending access (removing a person, removing their connect
 
 ## Read-only tools (Phase 5, slice 2)
 
-Once a person is approved and connected, the routes under `taipb/v1/mcp/*` let an MCP client read the site. Every route goes through the same gate as `ping`. Nothing here writes, and nothing calls a model: the client's own model does the thinking.
+Once a person is approved and connected, the routes under `taipb/v1/mcp/*` let an MCP client read the site and make or update drafts. Every route goes through the same gate as `ping`. Nothing calls a model: the client's own model does the thinking.
 
 | Tool (bridge) | Route | Notes |
 | --- | --- | --- |
@@ -59,3 +59,16 @@ TAIPB_APP_PASSWORD_FILE=/path/to/file-holding-the-application-password   # or TA
 `https` is required, except for local development hosts (localhost, 127.x, `.local`, `.test`, `.localhost`). The bridge checks the connection at start-up and exits with a plain message if the site refuses it (MCP off, not approved, wrong or replaced credential).
 
 Tests: `tests/integration/mcp-read.php` covers the routes, and `mcp-bridge/test/client.mjs` drives the real bridge over stdio with the SDK's own client against a running disposable site (`SITE_URL`, `SDK_SECRET_FILE`, user `sdk_ed`; the harness that prepares that site is kept outside the repository). Neither uses a model. Not yet tested: a real model-backed client.
+
+## Draft writes (Phase 5, slice 3)
+
+The only write is a **draft page**, through the same reviewed writer the conversations use (a transaction, a request key, a receipt, a re-check under lock). Published pages are never changed, and nothing is published or deleted.
+
+1. `prepare_draft` (`POST /mcp/drafts/prepare`): title and block markup; for an existing draft also `page_id` and the `fingerprint` from `read_page`. The markup is validated by the same rules as the dashboard. Nothing is saved. The answer holds a plain-language `summary`, a structured `diff` (added / changed / removed / kept top-level blocks, built from the validated markup only), a `prepared_id` and a `token`. Invalid markup gets reasons and no token. A fingerprint that no longer matches is refused (409) and the current one is returned.
+2. `apply_draft` (`POST /mcp/drafts/apply`): only `prepared_id` and `token`. The server uses what it stored at prepare time, never new input, and checks again that the page is unchanged. The `prepared_id` is the request key, so repeating the call returns the same draft (`replayed: true`) and creates nothing twice. The answer has the draft's edit and preview links (they open for signed-in people with access).
+
+Rules: a person can hold 10 prepared changes for 30 minutes; 30 drafts an hour (filter `taipb_mcp_draft_hourly_limit`); prepare and create are audited (ids and a short digest, never page text). Turning MCP on installs the writer's tables but does **not** turn conversations on.
+
+Consent: the token proves the client received the summary; it is not a human click. The bridge describes `apply_draft` as a tool that overwrites, so clients that ask before running such tools will ask the person. What a client does is up to the client. Every draft is only a draft and can be reviewed in WordPress before anything is published.
+
+Tests: `tests/integration/mcp-draft.php` (run with conversations off) and the two-step run in `mcp-bridge/test/client.mjs`.

@@ -21,7 +21,7 @@ final class ConversationStore
             return;
         }
         // Both first install and schema upgrades require opt-in.
-        if (!ConversationRuntime::enabled()) {
+        if (!ConversationRuntime::draftsAllowed()) {
             return;
         }
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';

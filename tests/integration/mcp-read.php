@@ -30,13 +30,13 @@ add_filter('application_password_is_api_request', '__return_true');
 wp_authenticate_application_password(null, 'mcpr_editor', $made['secret']);
 wp_set_current_user($ed);
 
-$routes = [['GET', '/mcp/site'], ['GET', '/mcp/pages'], ['GET', '/mcp/pages/1'], ['GET', '/mcp/blocks'], ['GET', '/mcp/blocks/item'], ['GET', '/mcp/blocks/fields'], ['GET', '/mcp/patterns'], ['GET', '/mcp/patterns/item'], ['GET', '/mcp/media'], ['POST', '/mcp/figma/inspect'], ['POST', '/mcp/validate']];
+$routes = [['GET', '/mcp/site'], ['GET', '/mcp/pages'], ['GET', '/mcp/pages/1'], ['GET', '/mcp/blocks'], ['GET', '/mcp/blocks/item'], ['GET', '/mcp/blocks/fields'], ['GET', '/mcp/patterns'], ['GET', '/mcp/patterns/item'], ['GET', '/mcp/media'], ['POST', '/mcp/figma/inspect'], ['POST', '/mcp/validate'], ['POST', '/mcp/drafts/prepare'], ['POST', '/mcp/drafts/apply']];
 
 // Every route sits behind the gate.
 foreach ([[$admin, 'administrator not approved'], [0, 'signed out']] as [$who, $label]) {
     wp_set_current_user($who); McpGate::forgetCredential();
     foreach ($routes as [$m, $r]) {
-        $s = call($m, $r, ['markup' => 'x', 'url' => 'x', 'name' => 'x', 'block' => 'x', 'source' => 'synced', 'id' => '1'])->get_status();
+        $s = call($m, $r, ['markup' => 'x', 'title' => 'x', 'prepared_id' => wp_generate_uuid4(), 'token' => 'x', 'url' => 'x', 'name' => 'x', 'block' => 'x', 'source' => 'synced', 'id' => '1'])->get_status();
         ok(in_array($s, [401, 403], true), "$r refused for $label ($s)");
     }
 }
@@ -44,7 +44,7 @@ wp_set_current_user($ed); McpGate::forgetCredential();
 add_filter('application_password_is_api_request', '__return_true');
 $redo = function () use ($made, $ed) { McpGate::forgetCredential(); wp_set_current_user(0); wp_authenticate_application_password(null, 'mcpr_editor', $made['secret']); wp_set_current_user($ed); };
 $redo();
-$r = call('GET', '/mcp/site'); ok($r->get_status() === 200 && $r->get_data()['writes'] === false, 'site info says writes are off');
+$r = call('GET', '/mcp/site'); ok($r->get_status() === 200 && is_string($r->get_data()['writes']) && str_contains($r->get_data()['writes'], 'drafts only'), 'site info says writes are drafts only');
 ok(str_contains(json_encode($r->get_data()), 'not_run') && !empty($r->get_data()['not_run']), 'site info lists what did not run');
 ok(str_contains(strtolower((string) $r->get_headers()['Cache-Control']), 'no-store'), 'responses are no-store');
 ok(!str_contains(json_encode($r->get_data()), defined('TAIPB_FIGMA_TOKEN') ? (string) TAIPB_FIGMA_TOKEN : 'figd_'), 'site info carries no token');

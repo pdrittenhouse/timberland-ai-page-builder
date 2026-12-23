@@ -92,6 +92,7 @@ final class McpRuntime
     {
         if (self::configured() && ConversationRuntime::missing() === []) {
             self::install();
+            ConversationStore::install(); // the reviewed draft writer keeps its request keys and receipts there
         }
     }
 
@@ -156,6 +157,7 @@ final class McpRuntime
         update_option(self::ENABLED_OPTION, $on ? '1' : '0', false);
         if ($on) {
             self::install();
+            ConversationStore::install();
         }
         McpAccess::audit($on ? 'mcp_enabled' : 'mcp_disabled', 0, $actor, '');
         return true;

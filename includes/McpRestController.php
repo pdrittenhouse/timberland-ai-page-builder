@@ -49,6 +49,11 @@ final class McpRestController
         $get('/mcp/media', 'handle_media', $paging + ['search' => $text(), 'type' => ['type' => 'string', 'default' => '', 'enum' => ['', 'image', 'video', 'audio', 'application']]]);
         register_rest_route(self::NAMESPACE, '/mcp/figma/inspect', ['methods' => 'POST', 'callback' => [$this, 'handle_figma'], 'permission_callback' => $gate, 'args' => [
             'url' => ['type' => 'string', 'required' => true, 'maxLength' => 500], 'frame' => ['type' => 'string', 'default' => '', 'maxLength' => 60]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/drafts/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_prepare'], 'permission_callback' => $gate, 'args' => [
+            'title' => ['type' => 'string', 'required' => true, 'maxLength' => McpDrafts::MAX_TITLE], 'markup' => ['type' => 'string', 'required' => true, 'maxLength' => McpDrafts::MAX_MARKUP],
+            'page_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0], 'fingerprint' => ['type' => 'string', 'default' => '', 'maxLength' => 64]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/drafts/apply', ['methods' => 'POST', 'callback' => [$this, 'handle_apply'], 'permission_callback' => $gate, 'args' => [
+            'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64]]]);
         register_rest_route(self::NAMESPACE, '/mcp/validate', ['methods' => 'POST', 'callback' => [$this, 'handle_validate'], 'permission_callback' => $gate, 'args' => [
             'markup' => ['type' => 'string', 'required' => true, 'maxLength' => self::MAX_VALIDATE], 'partial' => ['type' => 'boolean', 'default' => false]]]);
     }
@@ -90,13 +95,13 @@ final class McpRestController
         $add('application passwords', wp_is_application_passwords_available_for_user(get_current_user_id()), 'your connection is an application password; this says whether WordPress offers them for your account');
         return $this->respond([
             'site' => (string) get_bloginfo('name'), 'plugin' => defined('TAIPB_VERSION') ? (string) constant('TAIPB_VERSION') : '', 'user' => (int) get_current_user_id(),
-            'tools' => ['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'site_info'],
-            'writes' => false,
+            'tools' => ['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info'],
+            'writes' => 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed',
             'checks_run' => $checks,
             'not_run' => [
                 'rendered or visual comparison of a draft: no production-capable preview exists, so it is not offered',
                 'interpreting an image: needs a model call, which this connection never makes; use the client\'s own model on the image (find_media gives its address)',
-                'any write: this version of the connection is read only',
+                'publishing, deleting or changing a published page: not offered',
             ],
         ]);
     }
@@ -301,6 +306,22 @@ final class McpRestController
         $added = (array) $result['added'];
         return $this->respond(['note' => self::DATA_NOTE, 'frame' => (string) ($added['figma']['node'] ?? ''), 'label' => (string) ($added['label'] ?? ''), 'sections' => (int) ($added['sections'] ?? 0),
             'summary' => (string) ($added['summary'] ?? ''), 'from_cache' => !empty($added['figma']['from_cache']), 'fetched_at' => (int) ($added['figma']['fetched_at'] ?? 0)]);
+    }
+
+    public function handle_prepare(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $target = (int) $request->get_param('page_id');
+        if ($target > 0 && (string) $request->get_param('fingerprint') === '') {
+            return new \WP_Error('taipb_mcp_input', 'Changing an existing draft needs the fingerprint from read_page.', ['status' => 400]);
+        }
+        $out = McpDrafts::prepare(['title' => (string) $request->get_param('title'), 'markup' => (string) $request->get_param('markup'), 'page_id' => $target, 'fingerprint' => (string) $request->get_param('fingerprint')]);
+        return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    public function handle_apply(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpDrafts::apply((string) $request->get_param('prepared_id'), (string) $request->get_param('token'));
+        return is_wp_error($out) ? $out : $this->respond($out);
     }
 
     /** Checks block markup against the site's rules without saving anything. */
