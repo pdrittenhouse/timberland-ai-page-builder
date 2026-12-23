@@ -125,7 +125,7 @@ final class ConversationTurn
     /** The reply as markup, finished the way generate() finishes its own (field-key companions are the server's job, not the model's). */
     private static function finish(string $reply, array $history): string
     {
-        $markup = self::markupFromReply($reply);
+        $markup = self::normaliseAmpersands(self::markupFromReply($reply));
         if (!str_contains($markup, '<!-- wp:acf/')) {
             return $markup;
         }
@@ -136,6 +136,27 @@ final class ConversationTurn
             // E.g. an alignment the block does not support: leave the reply as written so validation reports it, instead of failing a paid turn.
             return $markup;
         }
+    }
+
+    /**
+     * A model copying "Sleep & Rest" from a design writes a bare ampersand. WordPress's HTML filter rewrites it, so the proposal would be refused as
+     * "requiring unsafe HTML filtering" although nothing unsafe was written. Put it in the form the filter expects, with the same meaning:
+     * `&amp;` in HTML (text and attributes), and `\u0026` inside a block comment's JSON. Anything that is already an entity or already escaped is left alone.
+     */
+    public static function normaliseAmpersands(string $markup): string
+    {
+        $parts = preg_split('/(<!--.*?-->)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (!is_array($parts)) {
+            return $markup;
+        }
+        foreach ($parts as $i => $part) {
+            if (str_starts_with($part, '<!--')) {
+                $parts[$i] = str_replace('&', '\\u0026', $part); // a block comment: its attributes are JSON, whose escape for & is \u0026
+            } else {
+                $parts[$i] = preg_replace('/&(?!(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);)/', '&amp;', $part) ?? $part;
+            }
+        }
+        return implode('', $parts);
     }
 
     /** Same rules as MarkupGenerator: drop code fences and any prose around the block comments. A reply with no block comment is left for inspect() to reject. */

@@ -32,6 +32,32 @@ $v = $turn['analysis']['validation'];
 ok($v['valid'] === true && str_contains($turn['analysis']['markup'], '"_col_width"'), 'the server adds the companion keys, so the same reply validates: ' . implode(' | ', $v['errors']));
 wp_delete_post($page, true);
 
+// A bare ampersand copied from a design ("Sleep & Rest") is written the way WordPress's filter expects, so the proposal is not refused as unsafe.
+$amp = '<!-- wp:acf/section {"name":"acf/section","data":[],"mode":"preview"} -->'
+    . '<!-- wp:acf/row {"name":"acf/row","data":[],"mode":"preview"} -->'
+    . '<!-- wp:acf/column {"name":"acf/column","data":{"col_width":1,"col_width_0_breakpoint":"lg","col_width_0_width":"12"},"mode":"preview"} -->'
+    . '<!-- wp:paragraph --><p>Sleep & Rest &amp; Calm &#8217;s <a href="https://example.com/?a=1&b=2">Tea & Co</a></p><!-- /wp:paragraph -->'
+    . '<!-- /wp:acf/column --><!-- /wp:acf/row --><!-- /wp:acf/section -->';
+$before = DraftProposal::analyze($amp)['validation'];
+ok(in_array('Markup requires unsafe HTML filtering.', $before['errors'], true), 'a reply with bare ampersands is refused as "unsafe HTML" as it stands (the failure seen live)');
+$client = new class($amp) implements ConversationClient {
+    public function __construct(private string $reply) {}
+    public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
+        return ['content' => $this->reply, 'model' => 'fixture', 'calls' => [], 'stop_reason' => 'end_turn', 'tool_turns' => 0];
+    }
+};
+$page = wp_insert_post(['post_type' => 'page', 'post_title' => 'Amp test', 'post_status' => 'draft']);
+$turn = ConversationTurn::proposeForEditor($client, $page, 'page', '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->', [['role' => 'user', 'content' => 'Tea & Co page']]);
+$mk = $turn['analysis']['markup'];
+ok($turn['analysis']['validation']['valid'] === true, 'the same reply validates after the turn: ' . implode(' | ', $turn['analysis']['validation']['errors']));
+ok(str_contains($mk, 'Sleep &amp; Rest') && str_contains($mk, 'Rest &amp; Calm') && !str_contains($mk, '&amp;amp;') && str_contains($mk, '&#8217;s') && str_contains($mk, 'a=1&amp;b=2'), 'text and attributes get &amp;, existing entities are left alone');
+wp_delete_post($page, true);
+// Inside a block comment the JSON escape is used, with the same meaning.
+$n = ConversationTurn::normaliseAmpersands('<!-- wp:acf/card {"name":"acf/card","data":{"title":"Sleep & Rest","body":"a \u0026 b"}} --><p>x & y</p><!-- /wp:acf/card -->');
+$json = json_decode(substr($n, strlen('<!-- wp:acf/card '), strpos($n, ' -->') - strlen('<!-- wp:acf/card ')), true);
+ok($json['data']['title'] === 'Sleep & Rest' && $json['data']['body'] === 'a & b' && str_contains($n, '<p>x &amp; y</p>') && substr_count($n, '\u0026') === 2, 'a block comment keeps its JSON valid and its meaning');
+ok(ConversationTurn::normaliseAmpersands('<!-- wp:paragraph --><p>Rock &amp; roll &copy; 5 &lt; 6</p><!-- /wp:paragraph -->') === '<!-- wp:paragraph --><p>Rock &amp; roll &copy; 5 &lt; 6</p><!-- /wp:paragraph -->', 'markup that is already correct is unchanged');
+
 // A tool result the validator would discard must not be charged to the budget or recorded as served.
 use TimberlandAIPageBuilder\{BlockContextTool, PromptBudget, PromptBuilder, Plugin, ConversationValidator};
 $manifest = Plugin::get_manifest_store()->get();
