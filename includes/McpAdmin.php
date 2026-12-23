@@ -1,0 +1,354 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TimberlandAIPageBuilder;
+
+defined('ABSPATH') || exit;
+
+/**
+ * The "MCP Access" screen. Administrators: the site switch, notification settings, waiting requests, approved people, history.
+ * Everyone who could ask: their own status, request/withdraw, and their own connection. Plain server-rendered forms: every action is a POST with
+ * a nonce that names the action and the person it is about, a site check, a capability check and a state check (McpAccess compare-and-sets).
+ * Nothing here shows a stored credential. A new connection's secret is shown once, in the response to the request that made it.
+ */
+final class McpAdmin
+{
+    public const SLUG = 'taipb-mcp';
+
+    /** The secret of a connection made during this request; rendered once and never kept. */
+    private static string $secret = '';
+
+    public static function register(): void
+    {
+        add_action('admin_init', [self::class, 'handle']);
+    }
+
+    /** "3" style bubble for the menu: only administrators, only while MCP is on, only when something waits. */
+    public static function bubble(): string
+    {
+        if (!current_user_can('manage_options') || !McpRuntime::enabled()) {
+            return '';
+        }
+        $n = McpAccess::pendingCount();
+        return $n > 0 ? sprintf(' <span class="awaiting-mod count-%1$d"><span class="pending-count" aria-hidden="true">%1$d</span><span class="screen-reader-text">%2$s</span></span>',
+            $n, esc_html(sprintf(_n('%d MCP access request waiting', '%d MCP access requests waiting', $n, 'timberland-ai-page-builder'), $n))) : '';
+    }
+
+    /** One value from the posted form, unslashed and sanitised. Callers have verified the nonce (handle()) before reading anything. */
+    private static function post(string $key): string
+    {
+        return isset($_POST[$key]) && is_scalar($_POST[$key]) ? sanitize_text_field(wp_unslash((string) $_POST[$key])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified in handle() before any value is used.
+    }
+
+    /** @return list<int> */
+    private static function postIds(string $key): array
+    {
+        $raw = isset($_POST[$key]) && is_array($_POST[$key]) ? array_map('absint', wp_unslash($_POST[$key])) : []; // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- verified in handle(); absint above.
+        return array_values(array_filter($raw));
+    }
+
+    private static function notify(bool $ok, string $message): void
+    {
+        set_transient('taipb_mcp_notice_' . get_current_user_id(), ['ok' => $ok, 'msg' => $message], 120);
+    }
+
+    public static function handle(): void
+    {
+        $page = isset($_GET['page']) ? sanitize_key(wp_unslash((string) $_GET['page'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only selects this screen; the POST is verified below.
+        $method = isset($_SERVER['REQUEST_METHOD']) ? sanitize_text_field(wp_unslash((string) $_SERVER['REQUEST_METHOD'])) : '';
+        if (!is_admin() || $page !== self::SLUG || $method !== 'POST' || !isset($_POST['taipb_mcp'])) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified below, per action.
+            return;
+        }
+        $verb = sanitize_key(self::post('taipb_mcp'));
+        $subject = absint(self::post('subject'));
+        $me = get_current_user_id();
+        $nonce = self::post('_taipb_nonce');
+        $verbs = ['switch', 'notify', 'decide', 'revoke', 'remove_connection', 'retry_notify', 'request', 'withdraw', 'connect'];
+        if ($me <= 0 || !in_array($verb, $verbs, true) || !wp_verify_nonce($nonce, 'taipb_mcp_' . $verb . '_' . $subject)
+            || absint(self::post('taipb_blog')) !== get_current_blog_id()) {
+            wp_die(esc_html__('This form has expired or is not for this site. Go back, reload and try again.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
+        }
+        $admin = current_user_can('manage_options');
+        $own = $subject === $me;
+        $adminOnly = ['switch', 'notify', 'decide', 'retry_notify'];
+        $ownOnly = ['request', 'withdraw', 'connect'];
+        if ((in_array($verb, $adminOnly, true) && !$admin) || (in_array($verb, $ownOnly, true) && !$own) || (in_array($verb, ['revoke', 'remove_connection'], true) && !$admin && !$own)) {
+            wp_die(esc_html__('You are not allowed to do that.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
+        }
+        nocache_headers();
+        $result = null;
+        $done = '';
+        switch ($verb) {
+            case 'switch':
+                $want = '1' === self::post('enabled');
+                if (McpRuntime::setEnabled($want, $me)) {
+                    $done = $want ? 'MCP is on. Nobody has access until you approve them.' : 'MCP is off. Every MCP request is now refused. Existing credentials were not changed.';
+                } else {
+                    $result = new \WP_Error('x', 'The TAIPB_MCP setting in wp-config.php decides this switch.');
+                }
+                break;
+            case 'notify':
+                $ids = array_values(array_filter(self::postIds('recipients'), static fn(int $id): bool => user_can($id, 'manage_options')));
+                McpRuntime::save([
+                    'notify_enabled' => '1' === self::post('notify_enabled') && $ids !== [],
+                    'recipients' => $ids,
+                    'notify_requester' => '1' === self::post('notify_requester'),
+                ]);
+                McpAccess::audit('notify_settings', 0, $me, McpRuntime::settings()['notify_enabled'] ? count($ids) . ' recipient(s)' : 'off');
+                $done = McpRuntime::settings()['notify_enabled'] ? 'Notifications are on for the people you chose.' : 'Notifications are off (they need at least one recipient).';
+                break;
+            case 'decide':
+                $approve = 'approve' === self::post('choice');
+                $result = McpAccess::decide($subject, $approve, self::post('reason'), $me);
+                $done = $approve ? 'Approved. The person can now make their own connection.' : 'Denied.';
+                break;
+            case 'retry_notify':
+                $row = McpAccess::get($subject);
+                if ($row !== null && $row['status'] === McpAccess::REQUESTED) {
+                    $done = McpNotifier::notifyAdministrators($subject) ? 'The notification was accepted for sending. Delivery is not confirmed.' : '';
+                    if ($done === '') {
+                        $result = new \WP_Error('x', 'The notification could not be sent. See the history below.');
+                    }
+                } else {
+                    $result = new \WP_Error('x', 'That request is no longer waiting.');
+                }
+                break;
+            case 'revoke':
+                $result = McpAccess::revoke($subject, $me, '1' === self::post('delete_credential'), self::post('reason'));
+                $done = 'MCP access removed. Requests from this person are refused now.';
+                break;
+            case 'remove_connection':
+                $result = McpAccess::removeConnection($subject, $me);
+                $done = 'The connection and its application password were removed.';
+                break;
+            case 'request':
+                $result = McpAccess::request($me);
+                $done = 'Your request was sent. An administrator decides.';
+                break;
+            case 'withdraw':
+                $result = McpAccess::withdraw($me);
+                $done = 'Your request was withdrawn.';
+                break;
+            case 'connect':
+                $result = McpAccess::createConnection($me);
+                if (!is_wp_error($result)) {
+                    self::$secret = (string) $result['secret'];
+                    return; // no redirect: the page is rendered once with the secret
+                }
+                break;
+        }
+        if (is_wp_error($result)) {
+            self::notify(false, $result->get_error_message());
+        } else {
+            self::notify(true, $done);
+        }
+        wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG));
+        exit;
+    }
+
+    private static function form(string $verb, int $subject, string $inner): string
+    {
+        return '<form method="post" action="' . esc_url(admin_url('admin.php?page=' . self::SLUG)) . '">'
+            . '<input type="hidden" name="_taipb_nonce" value="' . esc_attr(wp_create_nonce('taipb_mcp_' . $verb . '_' . $subject)) . '">'
+            . '<input type="hidden" name="taipb_blog" value="' . esc_attr((string) get_current_blog_id()) . '">'
+            . '<input type="hidden" name="taipb_mcp" value="' . esc_attr($verb) . '"><input type="hidden" name="subject" value="' . esc_attr((string) $subject) . '">'
+            . $inner . '</form>';
+    }
+
+    private static function name(int $id): string
+    {
+        $u = get_userdata($id);
+        return $u ? $u->display_name . ' (' . $u->user_login . ')' : '#' . $id;
+    }
+
+    private static function when(int $t): string
+    {
+        return $t > 0 ? wp_date('Y-m-d H:i', $t) : '-';
+    }
+
+    private const EVENTS = [
+        'mcp_enabled' => 'MCP turned on', 'mcp_disabled' => 'MCP turned off', 'requested' => 'Access requested', 'withdrawn' => 'Request withdrawn',
+        'approved' => 'Access approved', 'denied' => 'Access denied', 'revoked' => 'Access removed', 'connection_created' => 'Connection created',
+        'credential_deleted' => 'Application password deleted', 'credential_missing' => 'Application password was already gone', 'user_deleted' => 'Account deleted',
+        'notify_sent' => 'Notification accepted for sending', 'notify_failed' => 'Notification failed', 'notify_requester_sent' => 'Requester notification accepted for sending',
+        'notify_requester_failed' => 'Requester notification failed', 'notify_settings' => 'Notification settings changed',
+    ];
+
+    public static function render(): void
+    {
+        $me = get_current_user_id();
+        $admin = current_user_can('manage_options');
+        if (!$admin && !McpRuntime::eligible($me)) {
+            wp_die(esc_html__('You are not allowed to see this page.', 'timberland-ai-page-builder'), '', ['response' => 403]);
+        }
+        $notice = get_transient('taipb_mcp_notice_' . $me);
+        if ($notice) {
+            delete_transient('taipb_mcp_notice_' . $me);
+        }
+        $on = McpRuntime::enabled();
+        $o = '<div class="wrap taipb-mcp"><h1>MCP Access</h1>';
+        if (is_array($notice)) {
+            $o .= '<div class="notice notice-' . ($notice['ok'] ? 'success' : 'error') . '" role="' . ($notice['ok'] ? 'status' : 'alert') . '"><p>' . esc_html((string) $notice['msg']) . '</p></div>';
+        }
+        if (self::$secret !== '') {
+            $o .= '<div class="notice notice-warning" role="alert"><h2>Your new connection</h2><p><strong>Copy this password now. It is shown once and cannot be shown again.</strong> If you lose it, remove the connection and make a new one.</p>'
+                . '<p><label for="taipb-mcp-secret">Application password for <code>' . esc_html(wp_get_current_user()->user_login) . '</code></label><br>'
+                . '<input id="taipb-mcp-secret" type="text" readonly class="large-text code" value="' . esc_attr(self::$secret) . '"></p></div>';
+            self::$secret = '';
+        }
+        $o .= '<p>MCP lets an outside AI tool you run yourself read this site and prepare drafts, as you, through a connection only you can create. '
+            . 'It is optional and off until an administrator turns it on. Turning it on gives nobody access.</p>';
+        if ($admin) {
+            $o .= self::renderAdmin($on);
+        }
+        $o .= self::renderOwn($me, $on);
+        if ($admin) {
+            $o .= self::renderHistory();
+        }
+        // Everything above is built from escaped parts; this keeps it to the markup the screen needs.
+        echo wp_kses($o . '</div>', self::allowedHtml());
+    }
+
+    /** @return array<string,array<string,bool>> */
+    private static function allowedHtml(): array
+    {
+        $g = ['class' => true, 'id' => true, 'role' => true];
+        return [
+            'div' => $g, 'h1' => $g, 'h2' => $g, 'p' => $g, 'strong' => [], 'em' => [], 'code' => [], 'br' => [], 'span' => $g,
+            'form' => ['method' => true, 'action' => true], 'fieldset' => [], 'legend' => ['class' => true],
+            'label' => ['for' => true, 'class' => true],
+            'input' => ['type' => true, 'name' => true, 'value' => true, 'id' => true, 'class' => true, 'checked' => true, 'disabled' => true, 'readonly' => true, 'maxlength' => true, 'placeholder' => true],
+            'button' => ['type' => true, 'name' => true, 'value' => true, 'class' => true, 'disabled' => true],
+            'table' => ['class' => true], 'caption' => ['class' => true], 'thead' => [], 'tbody' => [], 'tr' => [], 'th' => ['scope' => true], 'td' => [],
+        ];
+    }
+
+    private static function renderAdmin(bool $on): string
+    {
+        $o = '';
+        $o .= '<h2>Site setting</h2>';
+        if (McpRuntime::controlled_by_constant()) {
+            $o .= '<p>The <code>TAIPB_MCP</code> setting in <code>wp-config.php</code> controls this: MCP is <strong>' . ($on ? 'on' : 'off') . '</strong>. Remove it to use this screen.</p>';
+        } else {
+            $checked = McpRuntime::configured() ? ' checked' : '';
+            $o .= self::form('switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . $checked . '> Allow approved people to connect an MCP tool to this site</label></p>'
+                . '<p class="description">Off stops every MCP request at once. It does not delete anyone\'s credentials; an application password is a general WordPress credential, so revoke it too if you want it gone everywhere.</p>'
+                . '<p><button type="submit" class="button button-primary">Save</button></p>');
+            if (McpRuntime::configured() && !$on) {
+                $o .= '<p class="notice notice-warning inline"><span>MCP is switched on but this site is missing something it needs: ' . esc_html(implode(', ', ConversationRuntime::missing())) . '.</span></p>';
+            }
+        }
+        if (!$on) {
+            $o .= '<p><strong>MCP is off.</strong> Requests and connections are paused until it is turned on.</p>';
+            return $o;
+        }
+
+        $s = McpRuntime::settings();
+        $admins = get_users(['role' => 'administrator', 'orderby' => 'display_name', 'fields' => ['ID', 'display_name', 'user_email']]);
+        $inner = '<p><label><input type="checkbox" name="notify_enabled" value="1"' . checked($s['notify_enabled'], true, false) . '> Email these administrators when someone asks for access</label></p><fieldset><legend>Send to</legend>';
+        foreach ($admins as $a) {
+            $inner .= '<p><label><input type="checkbox" name="recipients[]" value="' . esc_attr((string) $a->ID) . '"' . checked(in_array((int) $a->ID, $s['recipients'], true), true, false) . '> ' . esc_html($a->display_name) . ' &lt;' . esc_html($a->user_email) . '&gt;</label></p>';
+        }
+        $inner .= '</fieldset><p><label><input type="checkbox" name="notify_requester" value="1"' . checked($s['notify_requester'], true, false) . '> Tell the person when their request is decided</label></p>'
+            . '<p class="description">Mails never contain a credential, page content or a sign-in link. A mail "accepted for sending" is not proof it arrived.</p><p><button type="submit" class="button">Save notification settings</button></p>';
+        $o .= '<h2>Notifications</h2>' . self::form('notify', 0, $inner);
+
+        $waiting = McpAccess::byStatus(McpAccess::REQUESTED);
+        $o .= '<h2>Waiting for a decision (' . count($waiting) . ')</h2>';
+        if ($waiting === []) {
+            $o .= '<p>No requests are waiting.</p>';
+        } else {
+            $o .= '<table class="widefat striped"><caption class="screen-reader-text">Waiting MCP access requests</caption><thead><tr><th scope="col">Person</th><th scope="col">Asked</th><th scope="col">Decision</th></tr></thead><tbody>';
+            foreach ($waiting as $r) {
+                $uid = (int) $r['user_id'];
+                $eligible = McpRuntime::eligible($uid);
+                $inner = '<label class="screen-reader-text" for="taipb-reason-' . $uid . '">Reason (optional)</label><input type="text" id="taipb-reason-' . $uid . '" name="reason" maxlength="' . McpAccess::REASON_MAX . '" placeholder="Reason (optional)"> '
+                    . '<button type="submit" name="choice" value="approve" class="button button-primary"' . ($eligible ? '' : ' disabled') . '>Approve</button> <button type="submit" name="choice" value="deny" class="button">Deny</button>';
+                $o .= '<tr><td>' . esc_html(self::name($uid)) . ($eligible ? '' : ' <em>(can no longer use the plugin)</em>') . '</td><td>' . esc_html(self::when((int) $r['requested_at'])) . '</td><td>' . self::form('decide', $uid, $inner)
+                    . self::form('retry_notify', $uid, '<button type="submit" class="button-link">Send the notification again</button>') . '</td></tr>';
+            }
+            $o .= '</tbody></table>';
+        }
+
+        $approved = McpAccess::byStatus(McpAccess::APPROVED);
+        $o .= '<h2>People with access (' . count($approved) . ')</h2>';
+        if ($approved === []) {
+            $o .= '<p>Nobody has access yet.</p>';
+        } else {
+            $o .= '<table class="widefat striped"><caption class="screen-reader-text">People with MCP access</caption><thead><tr><th scope="col">Person</th><th scope="col">Approved</th><th scope="col">Connection</th><th scope="col">Actions</th></tr></thead><tbody>';
+            foreach ($approved as $r) {
+                $uid = (int) $r['user_id'];
+                $st = McpGate::status($uid);
+                $c = $st['connection'];
+                $conn = $c === null ? 'None yet' : (!empty($c['missing']) ? 'Its application password is gone' : esc_html($c['name']) . ', made ' . esc_html(self::when((int) $c['created'])) . ', last used ' . esc_html($c['last_used'] ? self::when((int) $c['last_used']) : 'never'));
+                $inner = '<label class="screen-reader-text" for="taipb-rev-' . $uid . '">Reason (optional)</label><input type="text" id="taipb-rev-' . $uid . '" name="reason" maxlength="' . McpAccess::REASON_MAX . '" placeholder="Reason (optional)"> '
+                    . '<label><input type="checkbox" name="delete_credential" value="1"> also delete the application password</label> <button type="submit" class="button">Remove access</button>';
+                $o .= '<tr><td>' . esc_html(self::name($uid)) . '</td><td>' . esc_html(self::when((int) $r['decided_at'])) . ' by ' . esc_html(self::name((int) $r['decided_by'])) . '</td><td>' . ($c === null ? $conn : $conn) . '</td><td>'
+                    . self::form('revoke', $uid, $inner) . ($c !== null ? self::form('remove_connection', $uid, '<button type="submit" class="button-link-delete">Delete only the connection</button>') : '') . '</td></tr>';
+            }
+            $o .= '</tbody></table>';
+        }
+        return $o;
+    }
+
+    private static function renderOwn(int $me, bool $on): string
+    {
+        $o = '';
+        $o .= '<h2>My MCP access</h2>';
+        $st = McpGate::status($me);
+        if (!$st['eligible']) {
+            $o .= '<p>Your account cannot use MCP on this site.</p>';
+            return $o;
+        }
+        if (!$on) {
+            $o .= '<p><strong>MCP is off on this site.</strong> You can ask for access once an administrator turns it on.</p>';
+            return $o;
+        }
+        switch ($st['status']) {
+            case McpAccess::REQUESTED:
+                $o .= '<p>Your request is waiting for an administrator.</p>' . self::form('withdraw', $me, '<button type="submit" class="button">Withdraw my request</button>');
+                break;
+            case McpAccess::APPROVED:
+                $o .= '<p>An administrator approved your access.</p>';
+                $c = $st['connection'];
+                if ($c === null) {
+                    $o .= '<p>Make your connection. It is an application password only you will see, once. Use it in your MCP tool; revoke it here any time.</p>'
+                        . self::form('connect', $me, '<button type="submit" class="button button-primary">Make my connection</button>');
+                } else {
+                    $o .= '<p>Connection: ' . (!empty($c['missing']) ? 'its application password was deleted; remove this and make a new one.' : esc_html($c['name']) . ', made ' . esc_html(self::when((int) $c['created'])) . ', last used ' . esc_html($c['last_used'] ? self::when((int) $c['last_used']) : 'never') . '.') . '</p>'
+                        . self::form('remove_connection', $me, '<button type="submit" class="button">Remove my connection</button>');
+                }
+                $o .= self::form('revoke', $me, '<p><label><input type="checkbox" name="delete_credential" value="1" checked> also delete my application password</label></p><button type="submit" class="button">Give up my MCP access</button>');
+                break;
+            default:
+                if ($st['status'] === McpAccess::DENIED || $st['status'] === McpAccess::REVOKED) {
+                    $o .= '<p>Your access was ' . ($st['status'] === McpAccess::DENIED ? 'denied' : 'removed') . ($st['reason'] !== '' ? ': ' . esc_html((string) $st['reason']) : '.') . '</p>';
+                }
+                $wait = (int) $st['ask_again_after'] > time();
+                if ($wait) {
+                    $o .= '<p>You can ask again after ' . esc_html(self::when((int) $st['ask_again_after'])) . '.</p>';
+                }
+                $o .= self::form('request', $me, '<button type="submit" class="button button-primary"' . ($wait ? ' disabled' : '') . '>Ask for MCP access</button>');
+        }
+        return $o;
+    }
+
+    private static function renderHistory(): string
+    {
+        $o = '';
+        $rows = McpAccess::history(50);
+        $o .= '<h2>Recent history</h2>';
+        if ($rows === []) {
+            $o .= '<p>Nothing yet.</p>';
+            return $o;
+        }
+        $o .= '<table class="widefat striped"><caption class="screen-reader-text">Recent MCP access events</caption><thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Person</th><th scope="col">By</th><th scope="col">Detail</th></tr></thead><tbody>';
+        foreach ($rows as $r) {
+            $o .= '<tr><td>' . esc_html(self::when((int) $r['at'])) . '</td><td>' . esc_html(self::EVENTS[$r['event']] ?? $r['event']) . '</td><td>' . ((int) $r['subject_id'] > 0 ? esc_html(self::name((int) $r['subject_id'])) : '-')
+                . '</td><td>' . ((int) $r['actor_id'] > 0 ? esc_html(self::name((int) $r['actor_id'])) : '-') . '</td><td>' . esc_html((string) $r['detail']) . '</td></tr>';
+        }
+        $o .= '</tbody></table>';
+        return $o;
+    }
+}

@@ -30,6 +30,17 @@ class Plugin
         register_deactivation_hook(TAIPB_PLUGIN_FILE, [$this, 'deactivate']);
 
         add_action('init', [ConversationRuntime::class, 'boot'], 99);
+        // MCP (Milestone 5): optional, off by default, its own switch and gate. Nothing here runs a model or changes the dashboard and editor APIs.
+        add_action('init', [McpRuntime::class, 'boot'], 99);
+        McpGate::register();
+        McpAdmin::register();
+        add_action('deleted_user', static function ($id): void {
+            if (!is_multisite() || false === get_userdata((int) $id)) {
+                McpAccess::onUserDeleted((int) $id);
+            }
+        });
+        add_filter('wp_privacy_personal_data_exporters', [McpAccess::class, 'exporters']);
+        add_filter('wp_privacy_personal_data_erasers', [McpAccess::class, 'erasers']);
         add_action(ConversationRuntime::CRON, [ConversationStore::class, 'prune']);
 
         add_action('deleted_user', static function ($id): void {
@@ -132,16 +143,18 @@ class Plugin
     {
         $conversations = ConversationDashboard::available();
         $admin = current_user_can('manage_options');
-        if (!$conversations && !$admin) {
+        // Anyone who could ask for MCP access gets the section too, for their own status (it says plainly when MCP is off).
+        $mcp = $admin || McpRuntime::eligible(get_current_user_id());
+        if (!$conversations && !$admin && !$mcp) {
             return;
         }
-        $home = $conversations ? ConversationDashboard::SLUG : 'taipb-settings';
+        $home = $conversations ? ConversationDashboard::SLUG : ($admin ? 'taipb-settings' : McpAdmin::SLUG);
         add_menu_page(
             'AI Page Builder',
-            'AI Page Builder',
-            $conversations ? 'edit_pages' : 'manage_options',
+            'AI Page Builder' . McpAdmin::bubble(),
+            $conversations || !$admin ? 'edit_pages' : 'manage_options',
             $home,
-            $conversations ? [ConversationDashboard::class, 'render'] : [$this, 'render_settings_page'],
+            $conversations ? [ConversationDashboard::class, 'render'] : ($admin ? [$this, 'render_settings_page'] : [McpAdmin::class, 'render']),
             'dashicons-layout',
             82
         );
@@ -154,6 +167,9 @@ class Plugin
             // UC3's own screen. Separate from the settings page because ~48 blocks x 3 fields would bury every other setting,
             // and `manage_options` because this changes what the model is told site-wide -- it is configuration, not content.
             add_submenu_page($home, 'AI Block Curation', 'Block Curation', 'manage_options', 'taipb-curated', [$this, 'render_curated_page']);
+        }
+        if ($mcp) {
+            add_submenu_page($home, 'MCP Access', 'MCP Access' . McpAdmin::bubble(), 'edit_pages', McpAdmin::SLUG, [McpAdmin::class, 'render']);
         }
     }
 
@@ -244,6 +260,7 @@ class Plugin
         (new ConversationRestController())->register_routes();
         (new PatternRestController())->register_routes();
         (new BlockLibraryRestController())->register_routes();
+        (new McpRestController())->register_routes();
     }
 
     public function enqueue_editor_assets(): void
