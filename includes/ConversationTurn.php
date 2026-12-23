@@ -9,6 +9,9 @@ defined('ABSPATH') || exit;
 /** Text turn for trusted callers. No model-controlled tool can save a page. */
 final class ConversationTurn
 {
+    /** Extra prompt-token allowance for block detail in a conversation turn, on top of the configured ceiling. */
+    private const CONTEXT_HEADROOM = 8000;
+
     /** @return array{proposal:DraftProposal,model:string,calls:array} */
     public static function propose(
         ConversationClient $client,
@@ -21,7 +24,7 @@ final class ConversationTurn
         $context = DraftProposal::context($target);
         $answer = self::run($client, $context['user'], $history, '', $cancel);
         return [
-            'proposal' => DraftProposal::inspect($context, $title, self::markupFromReply($answer['content']), $references),
+            'proposal' => DraftProposal::inspect($context, $title, self::finish($answer['content'], $history), $references),
             'model' => $answer['model'],
             'calls' => $answer['calls'],
         ];
@@ -58,7 +61,7 @@ final class ConversationTurn
             . "Answer with ONLY block markup that replaces exactly that scope: complete and valid, nothing else. Keep everything they did not ask to change identical.\n";
         $answer = self::run($client, get_current_user_id(), $history, $extra, $cancel);
         return [
-            'analysis' => DraftProposal::analyze(self::markupFromReply($answer['content']), $scope === 'selection'),
+            'analysis' => DraftProposal::analyze(self::finish($answer['content'], $history), $scope === 'selection'),
             'model' => $answer['model'],
             'calls' => $answer['calls'],
         ];
@@ -74,9 +77,15 @@ final class ConversationTurn
         }
         $manifest = Plugin::get_manifest_store()->get();
         $prompt = new PromptBuilder($manifest, Plugin::get_schema_oracle());
-        $system = $prompt->build_for_tools('page', (new CuratedContext())->selection_index()) . $extraSystem;
-        $budget = new PromptBudget(['post_type' => 'page', 'prompt' => end($history)['content']]);
-        $budget->charge('system prompt', $system);
+        $base = $prompt->build_for_tools('page', (new CuratedContext())->selection_index());
+        $system = $base . $extraSystem;
+        // A conversation reads more block detail than a one-shot generation (a whole page of sections, rows, cards and buttons did not fit the
+        // 8,000-token default and the model gave up). The fixed headroom is added to whatever ceiling is configured; 0 stays "unlimited".
+        $context = ['post_type' => 'page', 'prompt' => end($history)['content']];
+        $ceiling = PromptBudget::resolve_ceiling($context);
+        $budget = new PromptBudget($context, $ceiling > 0 ? $ceiling + self::CONTEXT_HEADROOM : 0);
+        // The page content in $extraSystem is the person's own data, not catalogue spend, so only the base prompt is charged.
+        $budget->charge('system prompt', $base);
         $tool = new BlockContextTool($manifest, $budget, $prompt);
         ConversationValidator::assert_not_cancelled($cancel);
         $limiter->record($user);
@@ -87,6 +96,17 @@ final class ConversationTurn
             throw new \RuntimeException('Incomplete response. No proposal was prepared.');
         }
         return $answer;
+    }
+
+    /** The reply as markup, finished the way generate() finishes its own (field-key companions are the server's job, not the model's). */
+    private static function finish(string $reply, array $history): string
+    {
+        $markup = self::markupFromReply($reply);
+        if (!str_contains($markup, '<!-- wp:acf/')) {
+            return $markup;
+        }
+        $generator = new MarkupGenerator(Plugin::get_manifest_store(), new RateLimiter());
+        return $generator->finalize_markup($markup, (string) (end($history)['content'] ?? ''));
     }
 
     /** Same rules as MarkupGenerator: drop code fences and any prose around the block comments. A reply with no block comment is left for inspect() to reject. */

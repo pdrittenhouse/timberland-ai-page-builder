@@ -430,6 +430,15 @@ class MarkupGenerator
     }
 
     /**
+     * The server-side finishing the prompt promises the model ("the server adds every companion key"): for markup that came from a
+     * conversation instead of generate(). Same function, same result.
+     */
+    public function finalize_markup(string $markup, string $user_prompt): string
+    {
+        return $this->post_process_markup($this->strip_markdown_fences($markup), $this->manifest_store->get(), [], $user_prompt);
+    }
+
+    /**
      * Post-process generated markup:
      * 1. UNCONDITIONALLY overwrite all _companion keys from the manifest field_key_map
      * 2. Fix image field data (URL/file detection, type switching, integer casting)
