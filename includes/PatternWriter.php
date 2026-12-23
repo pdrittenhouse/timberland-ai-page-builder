@@ -89,9 +89,21 @@ final class PatternWriter
             return new \WP_Error('taipb_mcp_pattern_too_long', 'That pattern is too long to duplicate here.', ['status' => 422]);
         }
         $title = trim((string) ($in['title'] ?? '')) !== '' ? (string) $in['title'] : (string) $source['title'] . ' (copy)';
-        $in['categories'] = $in['categories'] ?? (array) ($source['category_slugs'] ?? []);
+        // Categories of a code-registered pattern are registered category names, which are often not saved-pattern categories: copy only those that exist, and say which were left out.
+        $dropped = [];
+        if (!array_key_exists('categories', $in)) {
+            $keep = [];
+            foreach ((array) ($source['category_slugs'] ?? []) as $slug) {
+                term_exists((string) $slug, self::TAXONOMY) ? $keep[] = (string) $slug : $dropped[] = (string) $slug;
+            }
+            $in['categories'] = $keep;
+        }
         $in['usage_notes'] = $in['usage_notes'] ?? (string) ($source['usage_notes'] ?? '');
-        return self::prepareNew('duplicate', $title, $sync, (string) $source['content'], $in, ($source['source'] === 'registered' ? 'code-registered pattern ' : 'saved pattern ') . $source['id']);
+        $out = self::prepareNew('duplicate', $title, $sync, (string) $source['content'], $in, ($source['source'] === 'registered' ? 'code-registered pattern ' : 'saved pattern ') . $source['id']);
+        if (is_array($out) && $dropped !== []) {
+            $out['warnings'][] = 'These categories were not copied because they are not saved-pattern categories on this site: ' . implode(', ', array_slice($dropped, 0, 10)) . '.';
+        }
+        return $out;
     }
 
     /**
@@ -141,7 +153,7 @@ final class PatternWriter
         }
         [$post, $uid] = $ready;
         $revision = get_post((int) ($in['revision_id'] ?? 0));
-        if (!$revision || $revision->post_type !== 'revision' || (int) $revision->post_parent !== $post->ID) {
+        if (!$revision || $revision->post_type !== 'revision' || (int) $revision->post_parent !== $post->ID || wp_is_post_autosave($revision)) {
             return new \WP_Error('taipb_mcp_revision_missing', 'That revision does not belong to this pattern.', ['status' => 404]);
         }
         $checked = self::checkMarkup((string) $revision->post_content, $post->ID);
@@ -222,8 +234,11 @@ final class PatternWriter
             if (!hash_equals(self::fingerprint($post), (string) $rec['fingerprint'])) {
                 return new \WP_Error('taipb_mcp_stale', 'The pattern changed since this change was prepared. Read it again and prepare a new one.', ['status' => 409]);
             }
+            if ($kind === 'available' && !current_user_can((string) get_post_type_object('wp_block')->cap->create_posts)) {
+                return new \WP_Error('taipb_mcp_pattern_forbidden', 'Your account cannot publish saved patterns.', ['status' => 403]);
+            }
             if ($kind !== 'available' && !self::revisionsAvailable($post)) {
-                return new \WP_Error('taipb_mcp_pattern_no_revisions', 'Revisions are not available for saved patterns on this site, so the pattern cannot be changed here.', ['status' => 422]);
+                return new \WP_Error('taipb_mcp_pattern_no_revisions', 'Saved patterns do not keep enough revisions on this site (at least 2 are needed), so the pattern cannot be changed here.', ['status' => 422]);
             }
             if ((string) $rec['impact_digest'] !== '') {
                 $now = self::impact($post);
@@ -428,7 +443,12 @@ final class PatternWriter
 
     private static function revisionsAvailable(\WP_Post $post): bool
     {
-        return post_type_supports('wp_block', 'revisions') && wp_revisions_to_keep($post) !== 0;
+        if (!post_type_supports('wp_block', 'revisions')) {
+            return false;
+        }
+        $keep = (int) wp_revisions_to_keep($post);
+        // 0 = off. With a limit of 1, WordPress's own revision of the new content would prune the snapshot of the old state in the same write.
+        return $keep < 0 || $keep >= 2;
     }
 
     /**
@@ -452,7 +472,7 @@ final class PatternWriter
             return new \WP_Error('taipb_mcp_stale', 'The pattern changed since you read it. Read it again and prepare the change from the new version.', ['status' => 409, 'current_fingerprint' => $current]);
         }
         if (!$revisionsNotNeeded && !self::revisionsAvailable($post)) {
-            return new \WP_Error('taipb_mcp_pattern_no_revisions', 'Revisions are not available for saved patterns on this site, so the pattern cannot be changed here: a change could not be undone.', ['status' => 422]);
+            return new \WP_Error('taipb_mcp_pattern_no_revisions', 'Saved patterns do not keep enough revisions on this site (at least 2 are needed), so the pattern cannot be changed here: a change could not be undone.', ['status' => 422]);
         }
         if (McpPrepared::full(get_current_user_id())) {
             return new \WP_Error('taipb_mcp_too_many', 'You have ' . McpPrepared::MAX_PENDING . ' prepared changes waiting. Applying one frees its place; the rest expire after ' . (int) (McpPrepared::TTL / 60) . ' minutes.', ['status' => 429]);
@@ -600,8 +620,8 @@ final class PatternWriter
     private static function finish(string $kind, int $uid, \WP_Post $post, array $fields, array $warnings): array
     {
         $fields['sync'] = self::syncOf($post);
-        $impact = $kind === 'available' ? null : self::impact($post);
-        return self::store($kind, $uid, $post->ID, self::fingerprint($post), $impact !== null && $impact['shared'] ? (string) $impact['digest'] : '', $fields, $warnings, $post, '', $impact);
+        $impact = self::impact($post);
+        return self::store($kind, $uid, $post->ID, self::fingerprint($post), $impact['shared'] ? (string) $impact['digest'] : '', $fields, $warnings, $post, '', $impact);
     }
 
     /**
@@ -671,7 +691,8 @@ final class PatternWriter
         }
         $name = $post ? '"' . $post->post_title . '"' : 'the pattern';
         if ($kind === 'available') {
-            return 'Makes the ' . $kindText . ' saved pattern ' . $name . ' available: it will appear in the inserter for everyone who can edit pages' . ($f['sync'] === 'synced' ? ', and pages that already reference it will start showing it' : '') . '.';
+            $uses = $impact !== null && $impact['shared'] ? (int) $impact['view']['known_uses'] : 0;
+            return 'Makes the ' . $kindText . ' saved pattern ' . $name . ' available: it will appear in the inserter for everyone who can edit pages' . ($f['sync'] === 'synced' ? ', and the ' . $uses . ' known place' . ($uses === 1 ? '' : 's') . ' that already reference it (at least; some places cannot be scanned) will start showing it' : '') . '.';
         }
         $parts = [];
         foreach (['added' => 'adds', 'changed' => 'changes', 'removed' => 'removes'] as $k => $verb) {
@@ -689,7 +710,7 @@ final class PatternWriter
         } else {
             $text .= ' Pages that already inserted it keep their own copy.';
         }
-        return $text . ' The previous version is kept as a revision you can restore.';
+        return $text . ' The previous title and blocks are kept as a revision you can restore (categories and usage notes are not kept in revisions).';
     }
 
     // ------------------------------------------------------------------ write
@@ -746,6 +767,13 @@ final class PatternWriter
                 throw new \RuntimeException('Incomplete earlier request requires inspection.');
             }
             $revision = 0;
+            if ($kind !== 'available') {
+                // The same checks as at prepare, again under the transaction: what a block refers to, or the registry, may have changed since.
+                $again = self::checkMarkup((string) $rec['markup'], $postId);
+                if (is_wp_error($again) || $again['markup'] !== (string) $rec['markup']) {
+                    throw new \RuntimeException('Markup changed. Prepare it again.');
+                }
+            }
             if ($kind === 'create' || $kind === 'duplicate') {
                 $postId = self::insert($rec);
             } else {
@@ -755,6 +783,12 @@ final class PatternWriter
                 $post = get_post($postId);
                 if (!$post || $post->post_type !== 'wp_block' || !hash_equals(self::fingerprint($post), (string) $rec['fingerprint'])) {
                     throw new \RuntimeException('Pattern changed. Prepare it again.');
+                }
+                // The rows behind categories and notes, locked like the post, and the impact measured again under the lock.
+                $wpdb->get_var($wpdb->prepare("SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d FOR UPDATE", $postId)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- core table name
+                $wpdb->get_var($wpdb->prepare("SELECT object_id FROM {$wpdb->term_relationships} WHERE object_id = %d FOR UPDATE", $postId)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- core table name
+                if ((string) $rec['impact_digest'] !== '' && !hash_equals((string) $rec['impact_digest'], (string) self::impact($post)['digest'])) {
+                    throw new \RuntimeException('Impact changed. Prepare it again.');
                 }
                 if ($kind === 'available') {
                     $saved = wp_update_post(['ID' => $postId, 'post_status' => 'publish'], true);
@@ -773,6 +807,11 @@ final class PatternWriter
                         throw new \RuntimeException('WordPress refused the pattern.');
                     }
                     self::applyTermsAndMeta($postId, (array) $rec['categories'], (string) $rec['notes']);
+                    // The kept revision must still exist (WordPress may prune) and hold exactly what was replaced (a content filter may have altered it).
+                    $kept = get_post($revision);
+                    if (!$kept || $kept->post_type !== 'revision' || (int) $kept->post_parent !== $postId || (string) $kept->post_content !== (string) $post->post_content || (string) $kept->post_title !== (string) $post->post_title) {
+                        throw new \RuntimeException('Could not keep a revision of the current pattern.');
+                    }
                 }
             }
             clean_post_cache($postId);
@@ -781,6 +820,9 @@ final class PatternWriter
             if (!$after || $after->post_type !== 'wp_block' || $after->post_status !== $expectStatus
                 || ($kind !== 'available' && ((string) $after->post_content !== (string) $rec['markup'] || (string) $after->post_title !== (string) $rec['title']))) {
                 throw new \RuntimeException('The stored pattern did not match the approved change.');
+            }
+            if ($kind !== 'available' && ((string) get_post_meta($postId, self::NOTES_META, true) !== (string) $rec['notes'] || self::currentCategories($postId) !== (array) $rec['categories'])) {
+                throw new \RuntimeException('The stored categories or notes did not match the approved change.');
             }
             if ($connection !== $wpdb->dbh || 1 !== $wpdb->update($table, ['post_id' => $postId, 'receipt' => $revision > 0 ? 'rev:' . $revision : ''], ['request_key' => $key])) {
                 throw new \RuntimeException('Lost the transaction before recording the result.');
@@ -806,6 +848,12 @@ final class PatternWriter
             $done = self::outcome($uid, $id);
             if ($done['post_id'] > 0) { // it did commit after all
                 return ['post_id' => (int) $done['post_id'], 'revision' => (int) $done['revision']];
+            }
+            if (str_starts_with($text, 'Impact changed')) {
+                return new \WP_Error('taipb_mcp_impact_changed', 'Where this shared pattern is used changed while this was being applied. Prepare it again.', ['status' => 409]);
+            }
+            if (str_starts_with($text, 'Markup changed')) {
+                return new \WP_Error('taipb_mcp_stale', 'The blocks this pattern refers to changed since it was prepared. Prepare it again.', ['status' => 409]);
             }
             if (str_starts_with($text, 'Pattern changed')) {
                 return new \WP_Error('taipb_mcp_stale', 'The pattern changed while this was being applied. Prepare it again.', ['status' => 409]);
@@ -851,7 +899,7 @@ final class PatternWriter
         if ($notes === '') {
             delete_post_meta($postId, self::NOTES_META);
         } else {
-            update_post_meta($postId, self::NOTES_META, $notes);
+            update_post_meta($postId, self::NOTES_META, wp_slash($notes));
         }
     }
 

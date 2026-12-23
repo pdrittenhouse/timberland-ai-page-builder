@@ -68,7 +68,8 @@ $fp = W::fingerprint(get_post($a['pattern_id']));
 ok(code(W::prepareAvailable(['pattern_id' => $a['pattern_id'], 'fingerprint' => 'beef'])) === 'taipb_mcp_stale', 'making available needs the current fingerprint');
 $av = W::prepareAvailable(['pattern_id' => $a['pattern_id'], 'fingerprint' => $fp]);
 ok(!is_wp_error($av) && str_contains($av['summary'], 'appear in the inserter'), 'making a pattern available says what that means');
-$ava = W::apply($av['prepared_id'], $av['token']);
+ok($av['shared_change'] === true && !empty($av['impact_digest']) && code(W::apply($av['prepared_id'], $av['token'])) === 'taipb_mcp_impact_ack', 'making a SYNCED pattern available is a shared change too: it needs the impact digest');
+$ava = W::apply($av['prepared_id'], $av['token'], $av['impact_digest']);
 ok(!is_wp_error($ava) && get_post($a['pattern_id'])->post_status === 'publish' && $ava['available'] === true, 'apply makes it available (published)');
 ok(code(W::prepareAvailable(['pattern_id' => $a['pattern_id'], 'fingerprint' => W::fingerprint(get_post($a['pattern_id']))])) === 'taipb_mcp_pattern_state', 'a published pattern cannot be "made available" again');
 $ub = W::prepareAvailable(['pattern_id' => $ua['pattern_id'], 'fingerprint' => $ua['fingerprint']]); W::apply($ub['prepared_id'], $ub['token']);
@@ -131,10 +132,39 @@ add_filter('wp_revisions_to_keep', '__return_zero');
 ok(code(W::prepareEdit(['pattern_id' => $sid, 'fingerprint' => $fp, 'markup' => $para('x2')])) === 'taipb_mcp_pattern_no_revisions', 'with revisions off a definition edit is refused (it could not be undone)');
 remove_filter('wp_revisions_to_keep', '__return_zero');
 
+// 9b. Limits, kept revision, notes, autosaves, publish right at apply, referenced patterns changing under a prepared change.
+add_filter('wp_revisions_to_keep', fn() => 1);
+ok(code(W::prepareEdit(['pattern_id' => $sid, 'fingerprint' => $fp, 'markup' => $para('x3')])) === 'taipb_mcp_pattern_no_revisions', 'a revision limit of 1 is refused: WordPress would prune the kept state in the same write');
+remove_all_filters('wp_revisions_to_keep');
+$bs = W::prepareEdit(['pattern_id' => $uid2, 'fingerprint' => W::fingerprint(get_post($uid2)), 'usage_notes' => 'Use C:\\path and "quotes"']);
+$bsa = W::apply($bs['prepared_id'], $bs['token']);
+ok(!is_wp_error($bsa) && get_post_meta($uid2, 'taipb_usage_notes', true) === 'Use C:\\path and "quotes"', 'usage notes keep their backslashes');
+ok(str_contains($bs['summary'], 'categories and usage notes are not kept'), 'the summary is honest that revisions do not hold categories or notes');
+$auto = wp_insert_post(['post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => $uid2, 'post_name' => $uid2 . '-autosave-v1', 'post_title' => 'x', 'post_content' => $para('someone\'s unsaved work')]);
+ok(code(W::prepareRestore(['pattern_id' => $uid2, 'revision_id' => $auto, 'fingerprint' => W::fingerprint(get_post($uid2))])) === 'taipb_mcp_revision_missing', 'an autosave is never restored');
+$x = wp_insert_post(['post_type' => 'wp_block', 'post_status' => 'publish', 'post_title' => 'Loop X', 'post_content' => $para('x'), 'post_author' => $admin]);
+$y = wp_insert_post(['post_type' => 'wp_block', 'post_status' => 'publish', 'post_title' => 'Loop Y', 'post_content' => $para('y'), 'post_author' => $admin]);
+$px = W::prepareEdit(['pattern_id' => $x, 'fingerprint' => W::fingerprint(get_post($x)), 'markup' => '<!-- wp:block {"ref":' . $y . '} /-->']);
+$py = W::prepareEdit(['pattern_id' => $y, 'fingerprint' => W::fingerprint(get_post($y)), 'markup' => '<!-- wp:block {"ref":' . $x . '} /-->']);
+$okx = W::apply($px['prepared_id'], $px['token'], (string) ($px['impact_digest'] ?? ''));
+$oky = W::apply($py['prepared_id'], $py['token'], (string) ($py['impact_digest'] ?? ''));
+ok(!is_wp_error($okx) && in_array(code($oky), ['taipb_mcp_stale', 'taipb_mcp_impact_changed'], true) && !str_contains(get_post($y)->post_content, 'wp:block'), 'two patterns prepared to contain each other cannot both be applied');
+// The markup check itself runs again under the transaction: a referenced pattern unpublished after prepare is caught.
+$z = wp_insert_post(['post_type' => 'wp_block', 'post_status' => 'publish', 'post_title' => 'Ref target', 'post_content' => $para('z'), 'post_author' => $admin]);
+$w = wp_insert_post(['post_type' => 'wp_block', 'post_status' => 'publish', 'post_title' => 'Uses target', 'post_content' => $para('w'), 'post_author' => $admin, 'meta_input' => ['wp_pattern_sync_status' => 'unsynced']]);
+$pw = W::prepareEdit(['pattern_id' => $w, 'fingerprint' => W::fingerprint(get_post($w)), 'markup' => '<!-- wp:block {"ref":' . $z . '} /-->']);
+wp_update_post(['ID' => $z, 'post_status' => 'draft']);
+ok(code(W::apply($pw['prepared_id'], $pw['token'])) === 'taipb_mcp_stale' && get_post($w)->post_content === $para('w'), 'a pattern it refers to unpublished after prepare is caught at apply, and nothing is written');
+$dr = W::prepareCreate(['title' => 'To publish', 'sync' => 'unsynced', 'markup' => $para('pub')]); $dra = W::apply($dr['prepared_id'], $dr['token']); $a2 = (int) $dra['pattern_id'];
+$pa = W::prepareAvailable(['pattern_id' => $a2, 'fingerprint' => W::fingerprint(get_post($a2))]);
+add_filter('user_has_cap', function ($caps) { $caps['publish_posts'] = false; return $caps; });
+ok(code(W::apply($pa['prepared_id'], $pa['token'], (string) ($pa['impact_digest'] ?? ''))) === 'taipb_mcp_pattern_forbidden' && get_post($a2)->post_status === 'draft', 'a publish right removed after prepare is honoured at apply');
+remove_all_filters('user_has_cap');
+
 // 10. Duplicate (saved and code-registered).
-register_block_pattern('mcpp/registered', ['title' => 'Registered one', 'content' => $para('From code'), 'categories' => []]);
+register_block_pattern('mcpp/registered', ['title' => 'Registered one', 'content' => $para('From code'), 'categories' => ['featured']]);
 $d = W::prepareDuplicate(['source' => 'registered', 'id' => 'mcpp/registered', 'sync' => 'unsynced']);
-ok(!is_wp_error($d) && str_contains($d['summary'], 'code-registered pattern mcpp/registered') && $d['title'] === 'Registered one (copy)', 'a code-registered pattern can be duplicated into a saved one');
+ok(!is_wp_error($d) && str_contains($d['summary'], 'code-registered pattern mcpp/registered') && $d['title'] === 'Registered one (copy)' && str_contains(implode(' ', $d['warnings']), 'featured') && $d['categories'] === [], 'a code-registered pattern can be duplicated into a saved one; registered categories that are not saved-pattern categories are left out, and the answer says so');
 $da = W::apply($d['prepared_id'], $d['token']);
 ok(get_post($da['pattern_id'])->post_content === $para('From code') && get_post($da['pattern_id'])->post_status === 'draft' && get_post_meta($da['pattern_id'], 'wp_pattern_sync_status', true) === 'unsynced', 'the copy is an independent saved draft');
 ok(code(W::prepareEdit(['pattern_id' => 0, 'fingerprint' => 'x', 'markup' => $para('z')])) === 'taipb_mcp_pattern_missing', 'a code-registered pattern has no saved definition to edit');
