@@ -54,6 +54,9 @@ final class ConversationDashboard
             return;
         }
         $asset = require $asset_file;
+        if (current_user_can('upload_files')) {
+            wp_enqueue_media(); // the media library picker for image references; only people who may browse the library get it
+        }
         wp_enqueue_script('taipb-dashboard', TAIPB_PLUGIN_URL . 'build/dashboard.js', $asset['dependencies'], $asset['version'], true);
         if (file_exists(TAIPB_PLUGIN_DIR . 'build/dashboard.css')) {
             wp_enqueue_style('taipb-dashboard', TAIPB_PLUGIN_URL . 'build/dashboard.css', [], $asset['version']);

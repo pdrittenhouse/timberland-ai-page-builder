@@ -27,8 +27,15 @@ final class ConversationRestController
     /** @var callable(?string): ConversationClient */
     private $client_factory;
 
-    public function __construct(?callable $client_factory = null)
+    /** @var (callable(): LLMClientInterface)|null reads an image; null uses the configured provider */
+    private $vision_factory;
+
+    private ?\Timberland\Framework\FigmaClient $figma_client;
+
+    public function __construct(?callable $client_factory = null, ?callable $vision_factory = null, ?\Timberland\Framework\FigmaClient $figma_client = null)
     {
+        $this->vision_factory = $vision_factory;
+        $this->figma_client = $figma_client;
         $this->client_factory = $client_factory ?? static function (?string $model): ConversationClient {
             // A stored or requested model that is no longer offered (retired, or from another provider's list) falls back to the first one offered.
             $offered = array_column(Plugin::get_available_models(), 'value');
@@ -76,6 +83,23 @@ final class ConversationRestController
                 // Editor conversations only: what the person is working on, as block markup, and how much of the page it is.
                 'scope' => ['type' => 'string', 'enum' => ['page', 'selection']],
                 'content' => ['type' => 'string'],
+            ],
+        ]);
+        // Design references (a Figma frame or an image) kept with the conversation. Adding one may read Figma or the provider once.
+        register_rest_route(self::NAMESPACE, '/conversations/' . $uuid . '/references', [
+            'methods' => 'POST', 'callback' => [$this, 'handle_references'], 'permission_callback' => [$this, 'can_converse'],
+            'args' => [
+                'revision' => ['required' => true, 'type' => 'integer', 'minimum' => 1],
+                'action' => ['required' => true, 'type' => 'string', 'enum' => ['add', 'replace', 'remove']],
+                'id' => ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field'],
+                'kind' => ['type' => 'string', 'enum' => ['figma', 'image']],
+                'scope' => ['type' => 'string', 'enum' => ['page', 'section', 'asset']],
+                'label' => ['type' => 'string'],
+                'url' => ['type' => 'string', 'sanitize_callback' => static fn($v): string => trim((string) $v)],
+                'page' => ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field'],
+                'section' => ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field'],
+                'refresh' => ['type' => 'boolean', 'default' => false],
+                'attachment_id' => ['type' => 'integer', 'minimum' => 1],
             ],
         ]);
         register_rest_route(self::NAMESPACE, '/conversations/' . $uuid . '/apply', [
@@ -204,6 +228,11 @@ final class ConversationRestController
             || strlen((string) wp_json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) > 90000)) {
             $messages = array_slice($messages, 2);
         }
+        $designRefs = array_values(array_filter((array) ($payload['design_refs'] ?? []), 'is_array'));
+        $brief = (string) ($payload['brief'] ?? '');
+        if ($brief === '') {
+            $brief = mb_substr($message, 0, ConversationReferences::MAX_BRIEF_CHARS); // the person's first message, kept unchanged even after old turns are trimmed
+        }
         $target = (int) ($payload['target'] ?? 0);
         $title = $this->title((string) ($payload['title'] ?? '')) ?: ($this->title($message) ?: 'Conversation');
 
@@ -247,11 +276,11 @@ final class ConversationRestController
             $model = (string) $request->get_param('model');
             $client = ($this->client_factory)($model !== '' ? $model : null);
             if ($postId > 0) {
-                $turn = ConversationTurn::proposeForEditor($client, $postId, $scope, $content, $messages);
+                $turn = ConversationTurn::proposeForEditor($client, $postId, $scope, $content, $messages, null, $designRefs, $brief);
                 $markup = $turn['analysis']['markup'];
                 $stored = ['mode' => 'editor', 'scope' => $scope, 'post_id' => $postId, 'markup' => $markup, 'base_hash' => hash('sha256', $content)];
             } else {
-                $turn = ConversationTurn::propose($client, $target, $title, $messages);
+                $turn = ConversationTurn::propose($client, $target, $title, $messages, [], null, $designRefs, $brief);
                 $proposal = $turn['proposal'];
                 $markup = $proposal->markup;
                 $stored = ['target' => $proposal->target, 'title' => $proposal->title, 'markup' => $markup,
@@ -269,6 +298,13 @@ final class ConversationRestController
         $usage = is_array($payload['usage'] ?? null) ? $payload['usage'] : [];
         $entry = ['at' => time(), 'model' => $turn['model'], 'calls' => $turn['calls']];
         $usage[] = $entry;
+        foreach ($designRefs as $i => $ref) {
+            if (is_array($ref['sent'] ?? null) && ($ref['sent']['what'] ?? '') === 'figma-derived-text') {
+                $designRefs[$i]['sent']['messages'] = (int) ($ref['sent']['messages'] ?? 0) + 1;
+            }
+        }
+        $payload['design_refs'] = $designRefs;
+        $payload['brief'] = $brief;
         $payload['title'] = $title;
         $payload['usage'] = array_slice($usage, -self::MAX_USAGE_ENTRIES);
         $payload['proposal'] = $stored;
@@ -285,6 +321,66 @@ final class ConversationRestController
         if ($revision === 0) {
             $this->keepUsage($uuid, $entry);
             return new \WP_Error('taipb_conversation_stale', 'The conversation changed while the reply was prepared. Reload it. The reply was not kept.', ['status' => 409]);
+        }
+        return $this->respond($this->view($uuid, $revision, $payload));
+    }
+
+    public function handle_references(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        if ($off = $this->off()) {
+            return $off;
+        }
+        $uuid = strtolower((string) $request->get_param('uuid'));
+        $row = ConversationStore::load($uuid);
+        if ($row === null) {
+            return $this->missing();
+        }
+        if ($row['revision'] !== (int) $request->get_param('revision')) {
+            return $this->stale();
+        }
+        $payload = $row['payload'];
+        if (is_array($payload['applied'] ?? null) || is_array($payload['applying'] ?? null)) {
+            return new \WP_Error('taipb_conversation_applied', 'This conversation already created, or is creating, a draft. Start a new one.', ['status' => 409]);
+        }
+        $refs = array_values(array_filter((array) ($payload['design_refs'] ?? []), 'is_array'));
+        $action = (string) $request->get_param('action');
+        $id = (string) $request->get_param('id');
+        if ($action === 'remove') {
+            $refs = ConversationReferences::remove($refs, $id);
+        } else {
+            if ($action === 'replace' && $id === '') {
+                return new \WP_Error('taipb_reference_input', 'Say which reference to replace.', ['status' => 400]);
+            }
+            $reading = $request->get_param('kind') === 'image' && $request->get_param('scope') !== 'asset';
+            $limiter = new RateLimiter();
+            if ($reading && !$limiter->check(get_current_user_id())['allowed']) {
+                return new \WP_Error('taipb_rate_limited', 'Conversation rate limit reached.', ['status' => 429]);
+            }
+            try {
+                $client = $reading && $this->vision_factory !== null ? ($this->vision_factory)() : null;
+                $result = ConversationReferences::add($refs, array_filter([
+                    'kind' => $request->get_param('kind'), 'scope' => $request->get_param('scope'), 'label' => $request->get_param('label'),
+                    'url' => $request->get_param('url'), 'page' => $request->get_param('page'), 'section' => $request->get_param('section'),
+                    'refresh' => $request->get_param('refresh'), 'attachment_id' => $request->get_param('attachment_id'),
+                ], static fn($v): bool => $v !== null), $action === 'replace' ? $id : '', $this->figma_client, $client);
+            } catch (\Throwable $e) {
+                return $this->failure($e);
+            }
+            if ($reading && !is_wp_error($result)) {
+                $limiter->record(get_current_user_id());
+            }
+            $refs = is_wp_error($result) ? $result : $result['references'];
+        }
+        if ($refs instanceof \WP_Error) {
+            return $refs;
+        }
+        $payload['design_refs'] = $refs;
+        if (!$this->fits($payload)) {
+            return new \WP_Error('taipb_conversation_too_large', 'These references are too large to keep with the conversation.', ['status' => 413]);
+        }
+        $revision = ConversationStore::save($uuid, $row['revision'], $payload);
+        if ($revision === 0) {
+            return $this->stale();
         }
         return $this->respond($this->view($uuid, $revision, $payload));
     }
@@ -457,6 +553,7 @@ final class ConversationRestController
             'post_id' => $postId,
             'edit_url' => $postId > 0 ? get_edit_post_link($postId, 'raw') : null,
             'messages' => array_values((array) ($payload['messages'] ?? [])),
+            'references' => ConversationReferences::view(array_values(array_filter((array) ($payload['design_refs'] ?? []), 'is_array'))),
             'proposal' => $proposal,
             'applied' => is_array($payload['applied'] ?? null) ? $payload['applied'] : null,
             'applying' => is_array($payload['applying'] ?? null) ? ['request_id' => (string) ($payload['applying']['request_id'] ?? '')] : null,

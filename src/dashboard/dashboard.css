@@ -29,3 +29,11 @@
 .taipb-library-list { list-style: none; margin: 8px 0; padding: 0; }
 .taipb-library-detail { background: #fff; border: 1px solid #c3c4c7; padding: 8px 16px 16px; }
 @media (max-width: 782px) { .taipb-library { grid-template-columns: 1fr; } }
+
+.taipb-refs { margin: 12px 0; padding: 8px 12px; border: 1px solid #c3c4c7; background: #fff; }
+.taipb-refs ul { margin: 0; padding: 0; list-style: none; }
+.taipb-ref { padding: 6px 0; border-top: 1px solid #f0f0f1; }
+.taipb-ref p { margin: 2px 0; }
+.taipb-refs fieldset { border: 0; padding: 0; margin: 8px 0 0; }
+.taipb-refs input[type="url"] { width: min(100%, 36em); }
+.taipb-muted { color: #50575e; }
