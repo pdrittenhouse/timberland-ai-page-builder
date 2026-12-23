@@ -202,6 +202,13 @@ final class McpReview
         return $out;
     }
 
+    /** One cheap query: is anything open at all? (Lets the menu badge skip the per-row checks on most page loads.) */
+    public static function hasOpen(): bool
+    {
+        global $wpdb;
+        return McpRuntime::tablesExist() && (int) $wpdb->get_var($wpdb->prepare("SELECT 1 FROM %i WHERE status IN ('pending','uncertain') LIMIT 1", McpRuntime::reviewTable())) === 1;
+    }
+
     /** Open requests the viewer could approve (for a badge). */
     public static function pendingFor(int $viewer): int
     {

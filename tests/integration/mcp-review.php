@@ -56,7 +56,7 @@ ok(is_array($r) && $r['status'] === 'pending' && $r['operation'] === 'create-dra
 $rid = $r['request_id'];
 $again = McpReview::submit('draft', $d['prepared_id'], $d['token']);
 ok($again['request_id'] === $rid, 'filing the same prepared change again returns the same request');
-ok($pageCount() === $before && call('POST', '/mcp/drafts/apply', ['prepared_id' => $d['prepared_id'], 'token' => $d['token']])->get_status() === 404 && $pageCount() === $before, 'nothing was written, and the direct apply no longer has the prepared change');
+ok($pageCount() === $before && code(TimberlandAIPageBuilder\McpDrafts::apply($d['prepared_id'], $d['token'])) === 'taipb_mcp_prepared_missing' && $pageCount() === $before, 'nothing was written, and a direct apply (the service, not the route) no longer has the prepared change');
 ok(code(McpReview::submit('draft', wp_generate_uuid4(), 'x')) === 'taipb_mcp_prepared_missing', 'an unknown prepared id is refused');
 ok(code(McpReview::submit('pattern', $d['prepared_id'], $d['token'])) === 'taipb_mcp_pattern_writes_off', 'pattern requests are refused while pattern writes are off');
 

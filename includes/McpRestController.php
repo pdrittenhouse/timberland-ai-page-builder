@@ -65,6 +65,8 @@ final class McpRestController
             'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'impact_digest' => ['type' => 'string', 'default' => '', 'maxLength' => 64]]]);
         register_rest_route(self::NAMESPACE, '/mcp/patterns/detach', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_detach'], 'permission_callback' => $gate, 'args' => [
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1], 'fingerprint' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'pattern_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
+        $get('/mcp/reviews', 'handle_reviews');
+        $get('/mcp/reviews/(?P<id>[0-9a-fA-F-]{36})', 'handle_review');
         register_rest_route(self::NAMESPACE, '/mcp/validate', ['methods' => 'POST', 'callback' => [$this, 'handle_validate'], 'permission_callback' => $gate, 'args' => [
             'markup' => ['type' => 'string', 'required' => true, 'maxLength' => self::MAX_VALIDATE], 'partial' => ['type' => 'boolean', 'default' => false]]]);
     }
@@ -106,9 +108,10 @@ final class McpRestController
         $add('application passwords', wp_is_application_passwords_available_for_user(get_current_user_id()), 'your connection is an application password; this says whether WordPress offers them for your account');
         return $this->respond([
             'site' => (string) get_bloginfo('name'), 'plugin' => defined('TAIPB_VERSION') ? (string) constant('TAIPB_VERSION') : '', 'user' => (int) get_current_user_id(),
-            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : []),
-            'writes' => 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed'
+            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : []),
+            'writes' => (McpReview::required() ? 'REVIEW IS REQUIRED: apply_draft and apply_pattern save nothing; they file a request that a person approves on the site (use check_review). ' : '') . 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed'
                 . (McpRuntime::patternWritesEnabled() ? '. Saved patterns: prepare_pattern then apply_pattern create (as drafts), change, restore or make available a saved pattern; a change to a synced pattern is shared by every page that uses it' : ''),
+            'review_required' => McpReview::required(),
             'checks_run' => $checks,
             'not_run' => [
                 'rendered or visual comparison of a draft: no production-capable preview exists, so it is not offered',
@@ -349,6 +352,9 @@ final class McpRestController
 
     public function handle_apply(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
+        if (McpReview::required()) {
+            return $this->fileForReview('draft', $request);
+        }
         $out = McpDrafts::apply((string) $request->get_param('prepared_id'), (string) $request->get_param('token'));
         return is_wp_error($out) ? $out : $this->respond($out);
     }
@@ -373,7 +379,39 @@ final class McpRestController
 
     public function handle_pattern_apply(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
+        if (McpReview::required()) {
+            return $this->fileForReview('pattern', $request);
+        }
         $out = PatternWriter::apply((string) $request->get_param('prepared_id'), (string) $request->get_param('token'), (string) $request->get_param('impact_digest'));
+        return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    /** With review required an apply writes nothing: it files the prepared change for a person to approve on the site. */
+    private function fileForReview(string $kind, \WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpReview::submit($kind, (string) $request->get_param('prepared_id'), (string) $request->get_param('token'), (string) $request->get_param('impact_digest'));
+        if (is_wp_error($out)) {
+            return $out;
+        }
+        $waiting = in_array($out['status'], ['pending', 'uncertain'], true);
+        $out['pending_review'] = $waiting;
+        $out['next'] = $waiting
+            ? 'Nothing has been saved. A person must approve this request on the site (AI Page Builder > MCP Access). Tell the person it is waiting, and use check_review to see the outcome. You cannot approve it.'
+            : ($out['status'] === 'approved' ? 'Approved and applied; see result.' : 'This request is ' . $out['status'] . '; see result and reviewer_note.');
+        $response = $this->respond($out);
+        $response->set_status($waiting ? 202 : 200);
+        return $response;
+    }
+
+    public function handle_reviews(\WP_REST_Request $request): \WP_REST_Response
+    {
+        return $this->respond(['note' => self::DATA_NOTE, 'review_required' => McpReview::required(), 'requests' => McpReview::listFor(get_current_user_id(), 50),
+            'scope' => 'your own requests, and requests from others that your account could approve on the site']);
+    }
+
+    public function handle_review(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpReview::get((string) $request->get_param('id'), get_current_user_id());
         return is_wp_error($out) ? $out : $this->respond($out);
     }
 

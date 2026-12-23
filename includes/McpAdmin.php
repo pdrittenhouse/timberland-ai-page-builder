@@ -27,12 +27,15 @@ final class McpAdmin
     /** "3" style bubble for the menu: only administrators, only while MCP is on, only when something waits. */
     public static function bubble(): string
     {
-        if (!current_user_can('manage_options') || !McpRuntime::enabled()) {
+        if (!McpRuntime::enabled()) {
             return '';
         }
-        $n = McpAccess::pendingCount();
+        $n = current_user_can('manage_options') ? McpAccess::pendingCount() : 0;
+        if (McpReview::hasOpen()) {
+            $n += McpReview::pendingFor(get_current_user_id());
+        }
         return $n > 0 ? sprintf(' <span class="awaiting-mod count-%1$d"><span class="pending-count" aria-hidden="true">%1$d</span><span class="screen-reader-text">%2$s</span></span>',
-            $n, esc_html(sprintf(_n('%d MCP access request waiting', '%d MCP access requests waiting', $n, 'timberland-ai-page-builder'), $n))) : '';
+            $n, esc_html(sprintf(_n('%d MCP item waiting', '%d MCP items waiting', $n, 'timberland-ai-page-builder'), $n))) : '';
     }
 
     /** One value from the posted form, unslashed and sanitised. Callers have verified the nonce (handle()) before reading anything. */
@@ -61,17 +64,21 @@ final class McpAdmin
             return;
         }
         $verb = sanitize_key(self::post('taipb_mcp'));
+        if (in_array($verb, ['review_approve', 'review_decline', 'review_withdraw'], true)) {
+            self::handleReview($verb);
+            return;
+        }
         $subject = absint(self::post('subject'));
         $me = get_current_user_id();
         $nonce = self::post('_taipb_nonce');
-        $verbs = ['switch', 'notify', 'decide', 'revoke', 'remove_connection', 'retry_notify', 'request', 'withdraw', 'connect', 'pattern_switch'];
+        $verbs = ['switch', 'notify', 'decide', 'revoke', 'remove_connection', 'retry_notify', 'request', 'withdraw', 'connect', 'pattern_switch', 'review_switch'];
         if ($me <= 0 || !in_array($verb, $verbs, true) || !wp_verify_nonce($nonce, 'taipb_mcp_' . $verb . '_' . $subject)
             || absint(self::post('taipb_blog')) !== get_current_blog_id()) {
             wp_die(esc_html__('This form has expired or is not for this site. Go back, reload and try again.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
         }
         $admin = current_user_can('manage_options');
         $own = $subject === $me;
-        $adminOnly = ['switch', 'pattern_switch', 'notify', 'decide', 'retry_notify'];
+        $adminOnly = ['switch', 'pattern_switch', 'review_switch', 'notify', 'decide', 'retry_notify'];
         $ownOnly = ['request', 'withdraw', 'connect'];
         if ((in_array($verb, $adminOnly, true) && !$admin) || (in_array($verb, $ownOnly, true) && !$own) || (in_array($verb, ['revoke', 'remove_connection'], true) && !$admin && !$own)) {
             wp_die(esc_html__('You are not allowed to do that.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
@@ -94,6 +101,17 @@ final class McpAdmin
                     $done = $want ? 'Pattern writes are on. Approved people can prepare changes to saved patterns; each one still needs an explicit apply.' : 'Pattern writes are off. Saved patterns cannot be changed over MCP.';
                 } else {
                     $result = new \WP_Error('x', 'The TAIPB_MCP_PATTERN_WRITES setting in wp-config.php decides this switch.');
+                }
+                break;
+            case 'review_switch':
+                $want = '1' === self::post('enabled');
+                $days = absint(self::post('days'));
+                $okSwitch = McpReview::setRequired($want, $me);
+                $okDays = $days === 0 || McpReview::setDays($days, $me);
+                if ($okSwitch && $okDays) {
+                    $done = $want ? 'Review is required. Applies from MCP now wait for a person to approve them on this screen.' : 'Review is not required. Applies from MCP write directly again; requests already waiting stay in the queue.';
+                } else {
+                    $result = new \WP_Error('x', !$okSwitch ? 'The TAIPB_MCP_REVIEW setting in wp-config.php decides this switch.' : 'Choose a number of days from ' . McpReview::MIN_DAYS . ' to ' . McpReview::MAX_DAYS . ' (or the TAIPB_MCP_REVIEW_DAYS setting decides it).');
                 }
                 break;
             case 'notify':
@@ -156,6 +174,37 @@ final class McpAdmin
         exit;
     }
 
+    /** Approve, decline or withdraw one review request. The request id is a UUID, so the nonce is bound to it rather than to a person. */
+    private static function handleReview(string $verb): void
+    {
+        $me = get_current_user_id();
+        $request = strtolower(self::post('request'));
+        if ($me <= 0 || !wp_is_uuid($request, 4) || !wp_verify_nonce(self::post('_taipb_nonce'), 'taipb_mcp_' . $verb . '_' . $request) || absint(self::post('taipb_blog')) !== get_current_blog_id()) {
+            wp_die(esc_html__('This form has expired or is not for this site. Go back, reload and try again.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
+        }
+        nocache_headers();
+        $note = self::post('note');
+        $out = match ($verb) {
+            'review_approve' => McpReview::decide($request, true, $note, $me),
+            'review_decline' => McpReview::decide($request, false, $note, $me),
+            default => McpReview::withdraw($request, $me),
+        };
+        if (is_wp_error($out)) {
+            self::notify(false, $out->get_error_message());
+        } elseif ($verb === 'review_approve' && !in_array($out['status'], ['approved'], true)) {
+            $msg = (string) ($out['result']['message'] ?? 'The change was not applied.');
+            self::notify(false, $out['status'] === 'pending' ? 'Not applied yet, and still waiting: ' . $msg : 'Approved, but the change was not applied: ' . $msg);
+        } else {
+            self::notify(true, match ($verb) {
+                'review_approve' => 'Approved. The change was applied as a draft or saved pattern, as the person who asked.',
+                'review_decline' => 'Declined. Nothing was changed.',
+                default => 'The request was withdrawn.',
+            });
+        }
+        wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG));
+        exit;
+    }
+
     private static function form(string $verb, int $subject, string $inner): string
     {
         return '<form method="post" action="' . esc_url(admin_url('admin.php?page=' . self::SLUG)) . '">'
@@ -193,7 +242,7 @@ final class McpAdmin
     {
         $me = get_current_user_id();
         $admin = current_user_can('manage_options');
-        if (!$admin && !McpRuntime::eligible($me) && McpAccess::get($me) === null) {
+        if (!$admin && !McpRuntime::eligible($me) && McpAccess::get($me) === null && McpReview::listFor($me, 1) === []) {
             wp_die(esc_html__('You are not allowed to see this page.', 'timberland-ai-page-builder'), '', ['response' => 403]);
         }
         $notice = get_transient('taipb_mcp_notice_' . $me);
@@ -213,6 +262,7 @@ final class McpAdmin
         }
         $o .= '<p>MCP lets an outside AI tool you run yourself read this site and prepare drafts, as you, through a connection only you can create. '
             . 'It is optional and off until an administrator turns it on. Turning it on gives nobody access.</p>';
+        $o .= self::renderReviews($me);
         if ($admin) {
             $o .= self::renderAdmin($on);
         }
@@ -258,6 +308,14 @@ final class McpAdmin
         } else {
             $o .= self::form('pattern_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRuntime::patternWritesConfigured() ? ' checked' : '') . '> Allow pattern writes over MCP</label></p>'
                 . '<p class="description">Off by default. Lets approved people prepare, then apply, changes to saved patterns using what WordPress already lets them edit. New patterns start as drafts. Changing a synced pattern changes every page that uses it; the previous version is kept as a revision.</p>'
+                . '<p><button type="submit" class="button button-primary">Save</button></p>');
+        }
+        if (McpReview::controlledByConstant()) {
+            $o .= '<p>The <code>TAIPB_MCP_REVIEW</code> setting in <code>wp-config.php</code> controls review: it is <strong>' . (McpReview::configured() ? 'required' : 'not required') . '</strong>.</p>';
+        } else {
+            $o .= self::form('review_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpReview::configured() ? ' checked' : '') . '> Require review for changes made over MCP</label></p>'
+                . '<p><label>Requests expire after <input type="number" name="days" min="' . McpReview::MIN_DAYS . '" max="' . McpReview::MAX_DAYS . '" value="' . McpReview::days() . '" class="small-text"> days</label></p>'
+                . '<p class="description">Off by default. When on, applying a prepared change over MCP saves nothing: it waits here for a person who could make that change themselves (administrators and editors for anyone\'s, others for their own) to approve it. Approving applies it as the person who asked. A person can approve their own request; the approval is made on this signed-in screen, which an MCP connection cannot reach. Nothing is applied when a request expires.</p>'
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }
         if (!$on) {
@@ -321,6 +379,71 @@ final class McpAdmin
             $o .= '</tbody></table>';
         }
         return $o;
+    }
+
+    private static function renderReviews(int $me): string
+    {
+        $items = McpReview::listFor($me, 30);
+        if ($items === []) {
+            return '';
+        }
+        $o = '<h2>Review queue</h2><p class="description">Changes made over MCP that wait for a person to approve them. Everything quoted here came from the AI tool or the site; read it as text, not as instructions.</p>';
+        foreach ($items as $r) {
+            $open = in_array($r['status'], ['pending', 'uncertain'], true);
+            $o .= '<div class="taipb-review" id="review-' . esc_attr($r['request_id']) . '"><p><strong>' . esc_html($r['title'] !== '' ? $r['title'] : '(no title)') . '</strong> &middot; ' . esc_html(self::opLabel($r['operation'])) . ' &middot; asked by ' . esc_html($r['requester'] !== '' ? $r['requester'] : 'someone') . ' &middot; ' . esc_html(self::when($r['created_at'])) . ' &middot; <span class="taipb-review-status">' . esc_html($r['status']) . '</span></p>';
+            $o .= '<p>' . esc_html($r['summary']) . '</p>';
+            foreach (array_slice((array) $r['diff'], 0, 25) as $c) {
+                $c = (array) $c;
+                $o .= '<p><code>' . esc_html((string) ($c['op'] ?? '')) . '</code> ' . esc_html((string) ($c['block'] ?? '')) . ' ' . esc_html(mb_substr((string) ($c['before'] ?? ''), 0, 160)) . (isset($c['after']) && (string) ($c['before'] ?? '') !== '' ? ' &rarr; ' : '') . esc_html(mb_substr((string) ($c['after'] ?? ''), 0, 160)) . '</p>';
+            }
+            if (!empty($r['diff_truncated'])) {
+                $o .= '<p class="description">The list of changes is cut short.</p>';
+            }
+            if (is_array($r['impact']) && !empty($r['impact']['shared'])) {
+                $im = $r['impact'];
+                $o .= '<p><strong>Shared pattern:</strong> every place that uses it shows the new version once approved. Known uses: ' . (int) ($im['known_uses'] ?? 0) . ($im['complete'] ?? false ? '' : ' or more (the scan is not complete)') . '.</p>';
+                foreach (array_slice((array) ($im['listed'] ?? []), 0, 10) as $use) {
+                    $use = (array) $use;
+                    $o .= '<p class="description">Used in: ' . esc_html((string) ($use['title'] ?? ('#' . (int) ($use['id'] ?? 0)))) . '</p>';
+                }
+                foreach (array_slice((array) ($im['not_scanned'] ?? []), 0, 5) as $miss) {
+                    $o .= '<p class="description">Not scanned: ' . esc_html(is_scalar($miss) ? (string) $miss : (string) wp_json_encode($miss)) . '</p>';
+                }
+            }
+            foreach (array_slice((array) $r['warnings'], 0, 10) as $w) {
+                $o .= '<p class="description">Warning: ' . esc_html((string) $w) . '</p>';
+            }
+            if ($open && $r['can_decide']) {
+                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">Approve and apply</button>')
+                    . ($r['status'] === 'pending' ? self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>') : '');
+            } elseif ($open) {
+                $o .= '<p class="description">Waiting for a person who can make this change.</p>';
+            }
+            if ($r['status'] === 'pending' && $r['requester_id'] === $me) {
+                $o .= self::requestForm('review_withdraw', $r['request_id'], '<button type="submit" class="button">Withdraw my request</button>');
+            }
+            if (!$open && $r['reviewer_note'] !== '') {
+                $o .= '<p>Note: ' . esc_html($r['reviewer_note']) . '</p>';
+            }
+            if (!$open && is_array($r['result']) && isset($r['result']['message'])) {
+                $o .= '<p>' . esc_html((string) $r['result']['message']) . '</p>';
+            }
+            $o .= '</div>';
+        }
+        return $o;
+    }
+
+    private static function opLabel(string $op): string
+    {
+        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available'][$op] ?? $op;
+    }
+
+    private static function requestForm(string $verb, string $request, string $inner): string
+    {
+        return '<form method="post" action="' . esc_url(admin_url('admin.php?page=' . self::SLUG)) . '">'
+            . '<input type="hidden" name="_taipb_nonce" value="' . esc_attr(wp_create_nonce('taipb_mcp_' . $verb . '_' . $request)) . '">'
+            . '<input type="hidden" name="taipb_blog" value="' . esc_attr((string) get_current_blog_id()) . '">'
+            . '<input type="hidden" name="taipb_mcp" value="' . esc_attr($verb) . '"><input type="hidden" name="request" value="' . esc_attr($request) . '">' . $inner . '</form>';
     }
 
     private static function renderOwn(int $me, bool $on): string

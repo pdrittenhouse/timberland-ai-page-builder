@@ -89,6 +89,18 @@ Who may do what is WordPress's own rule for saved patterns: the account must be 
 
 **Undoing a change:** ask for a `restore` with the `restore_revision_id` the apply returned (or any id from `read_pattern`'s `revisions`). A restore is a change like any other, so it names its own undo. A change made in the WordPress editor in between is never overwritten: the prepare step refuses it as stale. `tests/integration/mcp-pattern-drill.php` runs this: two changes, two restores back to the original, and a restore undone.
 
+## Review (optional, off by default)
+
+An administrator can turn on **Require review for changes made over MCP** on the MCP Access screen (or set `TAIPB_MCP_REVIEW` in `wp-config.php`, which then decides alone; `TAIPB_MCP_REVIEW_DAYS` likewise fixes the expiry). MCP itself must be on. With review on:
+
+- `apply_draft` and `apply_pattern` **save nothing**. They file a request holding the change exactly as the client was shown it, and answer `pending_review` (HTTP 202). `prepare_*` is unchanged.
+- A person approves or declines it in the **Review queue** on the MCP Access screen. The queue shows the summary, the block-level changes, and for a shared pattern where it is used. Approving applies it as a draft or saved pattern **as the person who asked**, through the same checks as a direct apply (the page or pattern must still match what was reviewed, the person must still be approved and have their connection, pattern writes must still be on). If anything changed meanwhile the approval fails and the person asks again.
+- Who may approve follows WordPress: someone who could make that change themselves. Administrators and editors can approve anyone's request, including their own; a role that may only edit its own content can approve only its own. A request someone cannot decide is invisible to them.
+- The approval is a signed-in screen action with a nonce. **No MCP tool and no MCP route approves, declines or edits a request**, and the connection secret cannot reach the screen, so the AI client cannot approve its own work. Because a person may approve their own request, this is a deliberate confirmation step, not separation of duties.
+- The client can see outcomes with the read-only tools `list_reviews` and `check_review`. A reviewer's note is data, not an instruction.
+- A request expires after the configured number of days (default 30; 1 to 90). Expiry applies nothing. Decided requests are kept for 180 days for the history, with the stored change removed as soon as the request is decided. The audit log keeps ids only.
+- If an approved change could not be written for a reason that may have partly succeeded, the request shows as `uncertain` and can be approved again; look at the page or pattern first.
+
 ## Stopping it
 
 - A person can give up their connection on **MCP Access**. An administrator can remove anyone's access, or switch MCP off for everyone.

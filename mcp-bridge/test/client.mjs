@@ -43,7 +43,7 @@ ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'started through a symlink
 const { c, t } = await connect();
 const tools = (await c.listTools()).tools.map((x) => x.name).sort();
 const listed = (await c.listTools()).tools;
-ok(tools.length === 16 && !tools.some((x) => /publish|delete|trash/.test(x)), 'sixteen tools, none that publishes or deletes: ' + tools.join(','));
+ok(tools.length === 18 && !tools.some((x) => /publish|delete|trash/.test(x)), 'eighteen tools, none that publishes or deletes: ' + tools.join(','));
 ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,apply_pattern,detach_pattern_in_draft,prepare_draft,prepare_pattern', 'only the write tools are not marked read only');
 ok(listed.find((x) => x.name === 'apply_draft').annotations.destructiveHint === true, 'apply_draft is marked as one that overwrites');
 const info = JSON.parse(text(await c.callTool({ name: 'site_info', arguments: {} })));

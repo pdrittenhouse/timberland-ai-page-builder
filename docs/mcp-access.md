@@ -94,3 +94,7 @@ Behind the separate switch `taipb_mcp_pattern_writes` (constant `TAIPB_MCP_PATTE
 - `GET /mcp/patterns/item` additionally returns `status`, `fingerprint` and `revisions` for a pattern the person may edit (and serves such a pattern while it is still a draft).
 
 Tests: `tests/integration/mcp-pattern.php` (service), `tests/integration/mcp-pattern-routes.php` (routes and switch), and the SDK client test.
+
+## Review of MCP writes (Phase 6a)
+
+`McpReview` (table `taipb_mcp_review`, switch `taipb_mcp_review` / `TAIPB_MCP_REVIEW`, expiry `taipb_mcp_review_days` / `TAIPB_MCP_REVIEW_DAYS`, default 30, 1 to 90). With review required, `POST /mcp/drafts/apply` and `POST /mcp/patterns/apply` call `McpReview::submit` instead of writing and answer 202 with the request. Read-only routes: `GET /mcp/reviews` (own requests, and others' that the account could approve) and `GET /mcp/reviews/{id}`. There is deliberately no route that decides a request. The admin screen calls `McpReview::decide` behind a nonce bound to the request id; approval runs `McpDrafts::apply` / `PatternWriter::apply` as the requester inside `McpGate::whileReviewing` (their approval and a live application password are still required). Tests: `tests/integration/mcp-review.php` (service), `mcp-review-routes.php` (routes, form refusals, screen), `mcp-bridge/test/client-review.mjs` (SDK client, approval out of band) and the browser run.
