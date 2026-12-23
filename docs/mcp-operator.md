@@ -54,6 +54,8 @@ An administrator can turn on **Allow pattern writes over MCP** on the MCP Access
 
 Who may do what is WordPress's own rule for saved patterns: the account must be able to edit that pattern (and to create patterns, to create one). A synced pattern is shared: changing it changes every page that uses it, so the prepare step lists where it is used (bounded, and it says what it did not scan) and apply needs the `impact_digest` back. Each change keeps the previous version as a revision first; the result names `restore_revision_id`. If the site keeps fewer than two revisions (`WP_POST_REVISIONS`), edits are refused. Applying twice is safe. Pattern text is never written to the audit log, only ids.
 
+**Undoing a change:** ask for a `restore` with the `restore_revision_id` the apply returned (or any id from `read_pattern`'s `revisions`). A restore is a change like any other, so it names its own undo. A change made in the WordPress editor in between is never overwritten: the prepare step refuses it as stale. `tests/integration/mcp-pattern-drill.php` runs this: two changes, two restores back to the original, and a restore undone.
+
 ## Stopping it
 
 - A person can give up their connection on **MCP Access**. An administrator can remove anyone's access, or switch MCP off for everyone.
