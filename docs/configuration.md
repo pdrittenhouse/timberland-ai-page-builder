@@ -4,7 +4,7 @@ title: Configuration
 
 # Configuration
 
-Configuration comes from three places: constants defined in `wp-config.php` (or the environment's own bootstrap), the settings screen at **Settings > AI Page Builder**, and a small number of filters. Constants override stored settings, so an environment can supply credentials without them reaching the database.
+The plugin has one top-level admin section, **AI Page Builder**, with **Conversations** (anyone who can edit pages and holds an allowed role, while conversations are on), **Settings** and **Block Curation** (administrators). Configuration comes from three places: constants defined in `wp-config.php` (or the environment's own bootstrap), the settings screen at **AI Page Builder > Settings**, and a small number of filters. Constants override stored settings, so an environment can supply credentials without them reaching the database.
 
 All names below are read from the plugin source (`includes/`).
 
@@ -65,7 +65,7 @@ A ceiling of `0` or less means unlimited, and the report says the budget was not
 
 ## Curation
 
-**Settings > AI Block Curation** (`manage_options`) lists every registered block, its shipped guidance and this site's overrides, stored in `taipb_curated_overrides`. It changes what the model is told site-wide, so treat it as configuration.
+**AI Page Builder > Block Curation** (`manage_options`) lists every registered block, its shipped guidance and this site's overrides, stored in `taipb_curated_overrides`. It changes what the model is told site-wide, so treat it as configuration.
 
 ## Manifest
 
@@ -93,7 +93,7 @@ Do not define these on a real site. See [Operator testing](OPERATOR-TESTING.md).
 
 ## Conversation history
 
-Under **Settings → AI Page Builder → Settings → Conversation history**, enter the number of months to keep an author's conversations and save changes. The default is **12 months**. Enter a whole number from 1 to 120. Missing or invalid submissions preserve the previous valid setting. This site-level setting applies to existing and future conversations, separately on each site.
+Under **AI Page Builder → Settings → Conversation history**, enter the number of months to keep an author's conversations and save changes. The default is **12 months**. Enter a whole number from 1 to 120. Missing or invalid submissions preserve the previous valid setting. This site-level setting applies to existing and future conversations, separately on each site.
 
 The clock starts at the last successful save in UTC. Reading a conversation does not extend its life. Expired conversations are excluded from reads and exports immediately. Shortening the period can hide older conversations as soon as you save. Increasing it can make unpurged history visible again. After cleanup, the plugin cannot restore a conversation.
 
@@ -105,6 +105,6 @@ Draft retry records are stored separately. They contain a request fingerprint, p
 
 ### Phase 1 switch
 
-Conversation services are **off by default**. The retention setting is available before enablement. Changing it does not enable chat. Turn it on with the **Enable page conversations** checkbox under Settings → AI Page Builder → Conversation history (administrators only, `manage_options`), or by `define('TAIPB_CONVERSATIONS', true);` in `wp-config.php` before WordPress loads. When the constant is defined it decides alone, true or false, and the checkbox is shown locked, so a host can force the feature on or off. Back up the database first: enabling creates the plugin's tables on the next page load. Switch the checkbox (or the constant) off to disable new conversations and draft writes; stored data is kept. Existing one-shot controls remain available. Even with the switch off, a few things stay present: the conversation entries in Tools → Export/Erase Personal Data (they return nothing on a site that never enabled it), the retention field, the user-deletion cleanup hooks (on a network they visit each site), and, on a site that was enabled once, one-shot generation receipts still go to the `taipb_receipts` table. Nothing else is written and no object-cache swap happens. The editor panel, dashboard, MCP and publishing workflows belong to later phases.
+Conversation services are **off by default**. The retention setting is available before enablement. Changing it does not enable chat. Turn it on with the **Enable page conversations** checkbox under AI Page Builder → Settings → Conversation history (administrators only, `manage_options`), or by `define('TAIPB_CONVERSATIONS', true);` in `wp-config.php` before WordPress loads. When the constant is defined it decides alone, true or false, and the checkbox is shown locked, so a host can force the feature on or off. Back up the database first: enabling creates the plugin's tables on the next page load. Switch the checkbox (or the constant) off to disable new conversations and draft writes; stored data is kept. Existing one-shot controls remain available. Even with the switch off, a few things stay present: the conversation entries in Tools → Export/Erase Personal Data (they return nothing on a site that never enabled it), the retention field, the user-deletion cleanup hooks (on a network they visit each site), and, on a site that was enabled once, one-shot generation receipts still go to the `taipb_receipts` table. Nothing else is written and no object-cache swap happens. The editor panel, dashboard, MCP and publishing workflows belong to later phases.
 
 See [the foundation and verification guide](conversation-foundation.md) before enabling the switch.

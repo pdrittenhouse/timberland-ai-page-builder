@@ -12,7 +12,7 @@ When you generate, plan, structure or assemble a layout, the plugin sends a requ
 
 - **Your text.** The description you type, clarification answers, and (for section or component work) the plan or structure derived from them.
 - **Site vocabulary.** A system prompt made of fixed rules, the catalogue of available blocks (names, titles, field definitions), nesting rules, the selected post type's context, layouts, patterns, and any pattern markup you selected. Block field detail can be fetched on demand (`tools` context mode) or placed inline (`inline` mode).
-- **Your instructions.** The **Custom System Prompt** and any curated block guidance from **AI Block Curation**.
+- **Your instructions.** The **Custom System Prompt** and any curated block guidance from **AI Page Builder > Block Curation**.
 - **Design input.** For **Build from an image**, the image bytes (PNG, JPEG, GIF or WebP, 5 MB maximum) are sent to the provider as a base64 image. For a Figma link, the site's server reads the frame from the Figma API using the Figma token, and a bounded summary of the frame (structure, text, styles) is used in prompts. The full raw Figma tree is not placed wholesale into model context.
 
 The opt-in conversation service also sends the supplied user and assistant turns to the selected provider. History stored locally is not automatically submitted. Treat text and references as potentially sensitive.

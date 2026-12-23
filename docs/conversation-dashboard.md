@@ -1,4 +1,4 @@
-# Conversations dashboard (Pages > AI Conversations)
+# Conversations dashboard (AI Page Builder > Conversations)
 
 Shown only while conversations are switched on, to users who can edit pages and hold an allowed generation role. It is a React app (`src/dashboard`, built to `build/dashboard.js` with `npm run build`; `webpack.config.js` builds it next to the editor bundle) over the REST API in `conversation-rest-api.md`.
 

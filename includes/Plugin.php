@@ -50,6 +50,9 @@ class Plugin
 
         // Admin hooks
         add_action('admin_menu', [$this, 'register_admin_menu']);
+        // WordPress refuses an unregistered page before admin_init (404 on newer versions, 403 on older ones), so the redirect hooks those.
+        add_action('wp_admin_page_not_found', [$this, 'redirect_old_settings_urls']);
+        add_action('admin_page_access_denied', [$this, 'redirect_old_settings_urls']);
         ConversationDashboard::register();
         add_action('admin_init', [$this, 'register_settings']);
         add_action('admin_init', [$this, 'handle_admin_actions']);
@@ -105,27 +108,50 @@ class Plugin
         delete_transient('taipb_manifest_cache');
     }
 
+    /** The settings and curation screens used to live under Settings; keep bookmarks and old links working. */
+    public function redirect_old_settings_urls(): void
+    {
+        global $pagenow;
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only reads which admin page was asked for, then redirects to the same page's new address.
+        $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+        if ('options-general.php' === $pagenow && in_array($page, ['taipb-settings', 'taipb-curated'], true) && current_user_can('manage_options')) {
+            wp_safe_redirect(admin_url('admin.php?page=' . $page));
+            exit;
+        }
+    }
+
+    /**
+     * One top-level "AI Page Builder" section (like Timberland Extended's), holding conversations, settings and block curation.
+     * Conversations are for anyone who may use them (edit_pages); settings and curation stay administrator-only. The section's
+     * own page is conversations while they are available to this user, otherwise settings.
+     */
     public function register_admin_menu(): void
     {
-        add_options_page(
-            'Timberland AI Page Builder',
+        $conversations = ConversationDashboard::available();
+        $admin = current_user_can('manage_options');
+        if (!$conversations && !$admin) {
+            return;
+        }
+        $home = $conversations ? ConversationDashboard::SLUG : 'taipb-settings';
+        add_menu_page(
             'AI Page Builder',
-            'manage_options',
-            'taipb-settings',
-            [$this, 'render_settings_page']
+            'AI Page Builder',
+            $conversations ? 'edit_pages' : 'manage_options',
+            $home,
+            $conversations ? [ConversationDashboard::class, 'render'] : [$this, 'render_settings_page'],
+            'dashicons-layout',
+            82
         );
-
-        // UC3's own screen. Separate from the settings page because ~48 blocks x 3 fields would
-        // bury every other setting, and `manage_options` because this changes what the model is
-        // told site-wide -- it is configuration, not content.
-        add_submenu_page(
-            'options-general.php',
-            'AI Block Curation',
-            'AI Block Curation',
-            'manage_options',
-            'taipb-curated',
-            [$this, 'render_curated_page']
-        );
+        if ($conversations) {
+            // Same slug as the section: renames the automatic first entry.
+            add_submenu_page($home, 'AI Conversations', 'Conversations', 'edit_pages', ConversationDashboard::SLUG, [ConversationDashboard::class, 'render']);
+        }
+        if ($admin) {
+            add_submenu_page($home, 'AI Page Builder settings', 'Settings', 'manage_options', 'taipb-settings', [$this, 'render_settings_page']);
+            // UC3's own screen. Separate from the settings page because ~48 blocks x 3 fields would bury every other setting,
+            // and `manage_options` because this changes what the model is told site-wide -- it is configuration, not content.
+            add_submenu_page($home, 'AI Block Curation', 'Block Curation', 'manage_options', 'taipb-curated', [$this, 'render_curated_page']);
+        }
     }
 
     /**

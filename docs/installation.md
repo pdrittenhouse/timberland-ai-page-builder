@@ -28,7 +28,7 @@ Then activate the plugin in **Plugins**. Activation creates the history table (`
 
 ## After installing
 
-1. Open **Settings > AI Page Builder** and add credentials ([Configuration](configuration.md)).
+1. Open **AI Page Builder > Settings** and add credentials ([Configuration](configuration.md)).
 2. Check the **Manifest** and **Environment** sections on that screen. Use the regenerate button if the manifest is stale.
 3. Open a page in the block editor and look for the **Generate Layout** panel in the sidebar.
 

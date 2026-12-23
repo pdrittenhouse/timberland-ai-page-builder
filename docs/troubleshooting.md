@@ -7,7 +7,7 @@ title: Troubleshooting
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | No **Generate Layout** panel in the editor | The editor script is not built, or you cannot edit posts | Run `npm run build` in the plugin directory. The script is only enqueued when `build/index.asset.php` exists and the user has `edit_posts`. |
-| Model selector is empty, or generation says a key is not configured | No provider key | Add `TAIPB_API_KEY` or `TAIPB_OPENAI_API_KEY`, or set a key on **Settings > AI Page Builder**. The **Environment** section shows which keys are detected. |
+| Model selector is empty, or generation says a key is not configured | No provider key | Add `TAIPB_API_KEY` or `TAIPB_OPENAI_API_KEY`, or set a key on **AI Page Builder > Settings**. The **Environment** section shows which keys are detected. |
 | "Hourly rate limit reached" or the daily equivalent | Per-user limits | Wait, or raise **Rate Limit (per hour/day)**. |
 | A user cannot generate | Role not allowed | Add the role to **Allowed roles**. |
 | Figma reading is refused, or an admin notice mentions the Figma layer | No Timberland theme active (the framework arrives through the theme), or no token | Activate a Timberland-based theme; configure `TAIPB_FIGMA_TOKEN` or the settings field. |
