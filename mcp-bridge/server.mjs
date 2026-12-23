@@ -70,8 +70,8 @@ export function makeApi(cfg, fetchImpl = fetch) {
     try {
       res = await fetchImpl(u, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, redirect: 'error' });
       // The timer keeps running while the body arrives, and the body is cut off the moment it passes the limit.
-      const reader = res.body.getReader(); const dec = new TextDecoder(); let size = 0;
-      for (;;) {
+      const reader = res.body ? res.body.getReader() : null; const dec = new TextDecoder(); let size = 0;
+      while (reader) {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.length;

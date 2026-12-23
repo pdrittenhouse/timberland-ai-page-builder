@@ -107,10 +107,25 @@ final class McpRestController
         $perPage = (int) $request->get_param('per_page');
         $page = (int) $request->get_param('page');
         // Filter first, then count and page: totals must never include a page this person cannot edit (a search term would otherwise act as an oracle).
-        $ids = get_posts([
-            'post_type' => 'page', 'post_status' => $status === 'any' ? ['publish', 'draft', 'pending', 'private', 'future'] : $status, 's' => (string) $request->get_param('search'),
+        // The query itself is narrowed to what this person's capabilities can ever edit, so the window (and `scan_limited`) never depends on rows they cannot see.
+        $statuses = $status === 'any' ? ['publish', 'draft', 'pending', 'private', 'future'] : [$status];
+        if (!current_user_can('edit_published_pages')) {
+            $statuses = array_values(array_diff($statuses, ['publish']));
+        }
+        if (!current_user_can('edit_private_pages')) {
+            $statuses = array_values(array_diff($statuses, ['private']));
+        }
+        $args = [
+            'post_type' => 'page', 'post_status' => $statuses, 's' => (string) $request->get_param('search'),
             'posts_per_page' => self::SCAN_MAX, 'fields' => 'ids', 'orderby' => 'modified', 'order' => 'DESC', 'ignore_sticky_posts' => true, 'no_found_rows' => true, 'suppress_filters' => false,
-        ]);
+        ];
+        if (!current_user_can('edit_others_pages')) {
+            $args['author'] = get_current_user_id();
+        }
+        $ids = $statuses === [] ? [] : get_posts($args);
+        if ($ids !== []) {
+            _prime_post_caches($ids, false, false);
+        }
         $editable = array_values(array_filter($ids, static fn($id): bool => current_user_can('edit_post', (int) $id)));
         $rows = [];
         foreach (array_slice($editable, ($page - 1) * $perPage, $perPage) as $id) {
@@ -120,7 +135,7 @@ final class McpRestController
             }
         }
         $total = count($editable);
-        return $this->respond(['note' => self::DATA_NOTE, 'pages' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < $total, 'scan_limited' => count($ids) >= self::SCAN_MAX,
+        return $this->respond(['note' => self::DATA_NOTE, 'pages' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < $total || (count($ids) >= self::SCAN_MAX && $page * $perPage >= $total), 'scan_limited' => count($ids) >= self::SCAN_MAX,
             'scope' => 'Pages you can edit.']);
     }
 
@@ -234,10 +249,17 @@ final class McpRestController
         $perPage = (int) $request->get_param('per_page');
         $page = (int) $request->get_param('page');
         $type = (string) $request->get_param('type');
-        $ids = get_posts([
+        $args = [
             'post_type' => 'attachment', 'post_status' => 'inherit', 's' => (string) $request->get_param('search'), 'posts_per_page' => self::SCAN_MAX, 'fields' => 'ids',
             'post_mime_type' => $type !== '' ? $type : null, 'orderby' => 'date', 'order' => 'DESC', 'ignore_sticky_posts' => true, 'no_found_rows' => true, 'suppress_filters' => false,
-        ]);
+        ];
+        if (!current_user_can('edit_others_posts')) {
+            $args['author'] = get_current_user_id();
+        }
+        $ids = get_posts($args);
+        if ($ids !== []) {
+            _prime_post_caches($ids, false, false);
+        }
         $readable = array_values(array_filter($ids, static fn($id): bool => current_user_can('read_post', (int) $id)));
         $rows = [];
         foreach (array_slice($readable, ($page - 1) * $perPage, $perPage) as $id) {
@@ -252,7 +274,7 @@ final class McpRestController
                 'width' => is_array($meta) ? (int) ($meta['width'] ?? 0) : 0, 'height' => is_array($meta) ? (int) ($meta['height'] ?? 0) : 0, 'uploaded_gmt' => (string) $att->post_date_gmt,
             ];
         }
-        return $this->respond(['note' => self::DATA_NOTE, 'media' => $rows, 'total' => count($readable), 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < count($readable), 'scan_limited' => count($ids) >= self::SCAN_MAX]);
+        return $this->respond(['note' => self::DATA_NOTE, 'media' => $rows, 'total' => count($readable), 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < count($readable) || (count($ids) >= self::SCAN_MAX && $page * $perPage >= count($readable)), 'scan_limited' => count($ids) >= self::SCAN_MAX]);
     }
 
     /**
