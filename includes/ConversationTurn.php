@@ -141,26 +141,29 @@ final class ConversationTurn
         $configured = PromptBudget::resolve_ceiling($context);
         $ceiling = $configured > 0 ? max($configured, self::CONVERSATION_CEILING) : 0;
         $ceiling = (int) apply_filters('taipb_conversation_token_budget', $ceiling, $context);
-        $budget = new PromptBudget($context, $ceiling);
-        // The page content in $extraSystem is the person's own data, not catalogue spend, so only the base prompt is charged.
-        $budget->charge('system prompt', $base);
         $limit = ConversationValidator::MAX_TOOL_RESULT_BYTES - 512;
-        $tool = new BlockContextTool($manifest, $budget, $prompt, $limit);
-        $patterns = new PatternTool($budget, $limit);
-        $route = static fn(string $name, array $input): string => $name === PatternTool::NAME ? $patterns->dispatch($name, $input) : $tool->dispatch($name, $input);
+        // The tools remember what they served and what the budget spent, so every attempt gets its own set: a retry must be able to read the same blocks again.
+        $build = static function () use ($manifest, $prompt, $context, $ceiling, $base, $limit): array {
+            $budget = new PromptBudget($context, $ceiling);
+            // The page content in $extraSystem is the person's own data, not catalogue spend, so only the base prompt is charged.
+            $budget->charge('system prompt', $base);
+            $tool = new BlockContextTool($manifest, $budget, $prompt, $limit);
+            $patterns = new PatternTool($budget, $limit);
+            return [
+                [['read_only' => true] + $tool->definition(), ['read_only' => true] + $patterns->definition()],
+                static fn(string $name, array $input): string => $name === PatternTool::NAME ? $patterns->dispatch($name, $input) : $tool->dispatch($name, $input),
+            ];
+        };
+        [$tools, $route] = $build();
         ConversationValidator::assert_not_cancelled($cancel);
         $limiter->record($user);
-        $tools = [
-            ['read_only' => true] + $tool->definition(),
-            ['read_only' => true] + $patterns->definition(),
-        ];
         $answer = $client->converse($system, $history, $tools, $route, $cancel);
         if ($answer['stop_reason'] !== 'end_turn') {
             // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
             throw new BilledTurnException(new \RuntimeException('Incomplete response. No proposal was prepared.'), (string) $answer['model'], (array) $answer['calls']);
         }
         if (trim((string) $answer['content']) === '' && self::mayRetryEmpty($cancel, $limiter, $user)) {
-            $answer = self::retryEmpty($client, $system, $history, $tools, $route, $cancel, $answer);
+            $answer = self::retryEmpty($client, $system, $history, $build, $cancel, $answer, $limiter, $user);
         }
         if (trim((string) $answer['content']) === '') {
             // A finished, billed turn with no text (after the one retry, when it applied). It is not a proposal: say so and keep the usage, instead of storing an empty reply as one.
@@ -209,7 +212,7 @@ final class ConversationTurn
             // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; the message is fixed and nothing is printed.
             throw new BilledTurnException(new \RuntimeException($why), (string) $answer['model'], (array) $answer['calls']);
         }
-        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $text);
+        return trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $text))); // one line, whatever the model wrote
     }
 
     /** One retry of a finished turn that said nothing: on by default, switchable, never after a cancel, and inside the rate limit. */
@@ -227,18 +230,19 @@ final class ConversationTurn
     }
 
     /**
-     * Asks again once, with the same conversation and a one-line nudge appended to the last message (the request prefix is unchanged, so it is cheap).
+     * Asks again once, with the same conversation, fresh tools (what the first attempt read is not carried over) and a one-line nudge appended to the last message.
      * The calls of both attempts are kept. Whatever the second attempt does, the first was billed: a failure keeps its usage.
      *
      * @param array<string,mixed> $first
      * @return array<string,mixed>
      */
-    private static function retryEmpty(ConversationClient $client, string $system, array $history, array $tools, callable $route, ?callable $cancel, array $first): array
+    private static function retryEmpty(ConversationClient $client, string $system, array $history, callable $build, ?callable $cancel, array $first, RateLimiter $limiter, int $user): array
     {
         $last = count($history) - 1;
         $history[$last]['content'] = (string) $history[$last]['content'] . "\n\n(Your previous reply was empty. Please give your answer.)";
-        (new RateLimiter())->record(get_current_user_id());
+        $limiter->record($user);
         try {
+            [$tools, $route] = $build();
             $second = $client->converse($system, $history, $tools, $route, $cancel);
         } catch (\Throwable $e) {
             // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.

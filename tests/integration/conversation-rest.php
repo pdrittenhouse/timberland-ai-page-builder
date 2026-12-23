@@ -19,6 +19,7 @@ $fake = new class($markup) implements ConversationClient {
         ++$this->count; $this->system = $s; $this->seen[] = $m;
         $step = $this->script ? array_shift($this->script) : null;
         if ($step instanceof Throwable) { throw $step; }
+        if ($step instanceof Closure) { $step = $step($s, $m, $t, $d); }
         return ['content' => $step ?? $this->reply, 'model' => 'fixture', 'calls' => [['input_tokens' => 10, 'output_tokens' => 5, 'cache_read_tokens' => null, 'cache_write_tokens' => null]], 'stop_reason' => 'end_turn', 'tool_turns' => 0];
     }
 };
@@ -388,6 +389,7 @@ ok(count(end(TimberlandAIPageBuilder\ConversationStore::load($q1)['payload']['us
 $fake->script = ["QUESTION: And should it have a heading?"];
 $ask2 = call('POST', "/conversations/$q1/turn", ['message' => 'the one on Plans', 'revision' => $d['revision']]);
 ok($ask2->get_status() === 200 && (end($ask2->get_data()['messages'])['kind'] ?? '') === 'question', 'a second question in a row is accepted');
+$seenAfterQuestion = end($fake->seen);
 ok(str_contains($fake->system, 'reply with ONLY one line') && !str_contains($fake->system, 'already asked enough'), 'with one question asked, a second may still be asked');
 $fake->script = ["QUESTION: One more thing?"];
 $ask3 = call('POST', "/conversations/$q1/turn", ['message' => 'yes', 'revision' => $ask2->get_data()['revision']]);
@@ -408,6 +410,39 @@ $html = '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->';
 $fake->script = ['QUESTION: Do you want the whole page or only this paragraph changed?'];
 $eqr = call('POST', "/conversations/$eq/turn", ['message' => 'Change it', 'revision' => 1, 'scope' => 'page', 'content' => $html]);
 ok($eqr->get_status() === 200 && $eqr->get_data()['proposal'] === null && (end($eqr->get_data()['messages'])['kind'] ?? '') === 'question', 'an editor conversation can be asked a question, with no proposal made');
+// What the model gets back after a question: the question text, and no `kind`.
+$asst = array_values(array_filter($seenAfterQuestion, fn($m) => $m['role'] === 'assistant' && str_starts_with($m['content'], 'QUESTION:')));
+ok(count($asst) >= 1 && !array_key_exists('kind', $asst[0]), 'a stored question goes back to the provider as its text, without the kind marker');
+// Multi-line questions are collapsed to one line.
+$fake->script = ["QUESTION: First line?\n\nSecond line and a plan."];
+$ml = call('POST', '/conversations')->get_data()['uuid'];
+$mlr = call('POST', "/conversations/$ml/turn", ['message' => 'x', 'revision' => 1]);
+ok($mlr->get_status() === 200 && !str_contains(end($mlr->get_data()['messages'])['content'], "\n"), 'a question is kept to one line');
+// An editor conversation with a proposal keeps it when a question follows.
+$eq2 = call('POST', '/conversations', ['post_id' => $pub])->get_data()['uuid'];
+$fake->script = [$markup];
+$e1r = call('POST', "/conversations/$eq2/turn", ['message' => 'Change it', 'revision' => 1, 'scope' => 'page', 'content' => $html]);
+$fake->script = ['QUESTION: Which paragraph?'];
+$e2r = call('POST', "/conversations/$eq2/turn", ['message' => 'the first', 'revision' => $e1r->get_data()['revision'], 'scope' => 'page', 'content' => $html]);
+ok($e2r->get_status() === 200 && $e2r->get_data()['proposal']['digest'] === $e1r->get_data()['proposal']['digest'], 'an editor proposal survives a question');
+// The retry reads the same blocks again: its tools are fresh.
+$slug = (string) array_key_first($manifest['blocks'] ?? []);
+$reads = [];
+$read = function (array &$into) use ($slug) {
+    return function ($s, $m, $t, $d) use (&$into, $slug) { $into[] = $d('get_block_fields', ['slugs' => [$slug]]); return ''; };
+};
+$fake->script = [$read($reads), function ($s, $m, $t, $d) use (&$reads, $slug, $markup) { $reads[] = $d('get_block_fields', ['slugs' => [$slug]]); return $markup; }];
+$rt = call('POST', '/conversations')->get_data()['uuid'];
+$rtr = call('POST', "/conversations/$rt/turn", ['message' => 'make it', 'revision' => 1]);
+ok($slug !== '' && $rtr->get_status() === 200 && count($reads) === 2 && trim($reads[0]) !== '' && $reads[0] === $reads[1], 'the retry can read the same blocks again');
+// A cancelled turn is not retried.
+$polls = 0;
+$client = $fake; $fake->count = 0; $fake->script = [''];
+try {
+    TimberlandAIPageBuilder\ConversationTurn::proposeForEditor($client, $pub, 'page', $html, [['role' => 'user', 'content' => 'x']], function () use (&$polls) { return ++$polls > 1; });
+    $threw = false;
+} catch (TimberlandAIPageBuilder\EmptyReplyException $e) { $threw = true; }
+ok($threw && $fake->count === 1, 'a turn cancelled after the first call is not retried');
 // A question carrying markup, or an over-long one, is not accepted.
 foreach (['QUESTION: Do you mean <b>this</b>?', 'QUESTION: ' . str_repeat('a', 900), 'QUESTION:   ', "QUESTION: ok?\n$markup"] as $bad) {
     $q = call('POST', '/conversations')->get_data()['uuid'];

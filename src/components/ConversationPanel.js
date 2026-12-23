@@ -153,10 +153,13 @@ export default function ConversationPanel({ postId, postType }) {
                 method: 'POST',
                 data: { message: text, revision: current.revision, scope, content: serialize(sent.blocks) },
             });
-            sentIds.current = sent.ids;
             setView(next);
             setText('');
-            setAppliedDigest('');
+            // A question leaves the earlier proposal as it was: it is still tied to the blocks it was written for, and its applied state stands.
+            if (!(next.messages.length && next.messages[next.messages.length - 1].kind === 'question')) {
+                sentIds.current = sent.ids;
+                setAppliedDigest('');
+            }
         } catch (e) {
             setError(errorText(e));
             if (current && e && ['taipb_conversation_stale', 'taipb_conversation_too_large', 'taipb_conversation_input'].includes(e.code)) {
