@@ -26,6 +26,15 @@ ok(isset($card['provenance']['tier']) && $card['provenance']['tier'] !== '' && !
 $prov = BlockLibrary::provenance('acf/card');
 ok($prov['registered_in'] === 'framework' && $prov['tier'] === 'plugin' && $prov['overridden'] === true, 'acf/card is registered by the framework and overridden by the extended plugin on this fixture');
 ok(BlockLibrary::provenance('x/none')['overridden'] === false, 'an unknown block is never reported as overriding');
+$childDir = get_stylesheet_directory() . '/src/templates/blocks/card';
+ok(get_stylesheet() !== get_template(), 'the fixture runs a child theme');
+wp_mkdir_p($childDir);
+file_put_contents($childDir . '/card.twig', '<div class="child-card"></div>');
+$child = BlockLibrary::provenance('acf/card');
+unlink($childDir . '/card.twig');
+@rmdir($childDir); @rmdir(dirname($childDir)); @rmdir(dirname($childDir, 2));
+ok($child['tier'] === 'child' && $child['id'] === get_stylesheet() && $child['overridden'] === true && $child['registered_in'] === 'framework', 'a child-theme template wins over the extended plugin and is reported as the child tier');
+ok(BlockLibrary::provenance('acf/card')['tier'] === 'plugin', 'removing the child template returns the block to the plugin tier');
 ok(array_column(BlockLibrary::search(['category' => $card['category'], 'per_page' => 50])['blocks'], 'category') === array_fill(0, BlockLibrary::search(['category' => $card['category'], 'per_page' => 50])['total'], $card['category']), 'category filter');
 ok(in_array($card['category'], $all['categories'], true), 'categories are offered for filtering');
 
