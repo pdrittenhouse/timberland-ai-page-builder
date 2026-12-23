@@ -124,6 +124,7 @@ final class ConversationTurn
         }
         if (trim((string) $answer['content']) === '') {
             // A finished, billed turn with no text. It is not a proposal: say so and keep the usage, instead of storing an empty reply as one.
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; the message is fixed and nothing is printed.
             throw new EmptyReplyException((string) $answer['model'], (array) $answer['calls'], (string) $answer['stop_reason'], array_values(array_map('strval', (array) ($answer['final_blocks'] ?? []))));
         }
         return $answer;
