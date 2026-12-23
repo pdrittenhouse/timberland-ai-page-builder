@@ -170,6 +170,19 @@ final class ConversationStore
         }
     }
 
+    /** Delete only if the row is still at `$revision` (nothing changed since it was read). Returns whether a row was removed. */
+    public static function deleteAtRevision(string $uuid, int $revision): bool
+    {
+        global $wpdb;
+        $owner = self::owner(false);
+        $uuid = self::uuid($uuid);
+        if ($owner === 0 || $uuid === '') {
+            return false;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- compare-and-delete on the caller's own row; nothing is cached.
+        return 1 === $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE owner_id = %d AND uuid = %s AND revision = %d', self::table(), $owner, $uuid, $revision));
+    }
+
     /** Daily cron callback; works regardless of the runtime enabled state. */
     public static function prune(): void
     {

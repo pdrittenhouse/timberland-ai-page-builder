@@ -10,3 +10,4 @@ Build: `npm install` then `npm run build`. `build/` is committed, like the edito
 
 While conversations are switched off the menu item is hidden, so there is no screen for deleting history. People remove their own history with WordPress's Tools > Erase Personal Data, which includes conversations, and the REST delete route still works.
 Delete is refused (409) while a draft is being created from a conversation (a claim younger than 10 minutes); an abandoned claim older than that can be deleted.
+A retry keeps the claim's original start time, so ten minutes after the first attempt a delete is allowed even while a retry is running; the delete is a compare-and-delete on the revision, so it fails if anything changed in between.

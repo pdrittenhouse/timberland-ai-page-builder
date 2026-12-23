@@ -133,7 +133,9 @@ final class ConversationRestController
         if ($claim !== null && (int) ($claim['at'] ?? 0) > time() - self::CLAIM_GRACE) {
             return new \WP_Error('taipb_conversation_applying', 'A draft is being created from this conversation. Delete it once that finishes.', ['status' => 409]);
         }
-        ConversationStore::delete((string) $request->get_param('uuid'));
+        if ($row !== null && !ConversationStore::deleteAtRevision(strtolower((string) $request->get_param('uuid')), $row['revision'])) {
+            return $this->stale(); // it changed (for example an apply claimed it) between the check and the delete
+        }
         return $this->respond(['deleted' => true]);
     }
 

@@ -73,8 +73,10 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     const [reviewed, setReviewed] = useState(false);
     const [requestId, setRequestId] = useState(null);
     const headingRef = useRef(null);
+    const inFlight = useRef(false);
+    const doneRef = useRef(null);
 
-    const load = useCallback(async () => {
+    const load = useCallback(async (keepOnError = false) => {
         setError('');
         try {
             const next = await apiFetch({ path: BASE + '/' + uuid });
@@ -86,7 +88,9 @@ function Conversation({ uuid, onChanged, onDeleted }) {
                 return next;
             });
         } catch (e) {
-            setView(null);
+            if (!keepOnError) {
+                setView(null);
+            }
             setError(errorText(e));
         }
     }, [uuid]);
@@ -133,9 +137,10 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     };
 
     const apply = async () => {
-        if (!view || !view.proposal || applying) {
+        if (!view || !view.proposal || inFlight.current) {
             return;
         }
+        inFlight.current = true;
         // A claim left by an unfinished attempt is retried with ITS id; otherwise the id is kept for retries of this proposal.
         const id = (view.applying && view.applying.request_id) || requestId || newRequestId();
         setRequestId(id);
@@ -149,6 +154,7 @@ function Conversation({ uuid, onChanged, onDeleted }) {
             });
             setView(next);
             onChanged();
+            setTimeout(() => doneRef.current && doneRef.current.focus(), 0);
         } catch (e) {
             setApplyError(errorText(e));
             if (!(e && e.code === 'taipb_apply_uncertain')) {
@@ -157,9 +163,10 @@ function Conversation({ uuid, onChanged, onDeleted }) {
             }
             if (e && e.code) {
                 // Pick up the server's current revision, digest and claim instead of retrying on stale state.
-                await load();
+                await load(true);
             }
         } finally {
+            inFlight.current = false;
             setApplying(false);
         }
     };
@@ -182,7 +189,7 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     }
     const done = view.applied;
     return (
-        <div className="taipb-pane" aria-busy={busy || applying}>
+        <div className="taipb-pane">
             <header className="taipb-pane-head">
                 <h2 ref={headingRef} tabIndex={-1}>{view.title || 'New conversation'}</h2>
                 <button type="button" className="button-link-delete" onClick={remove} disabled={busy || applying}>Delete</button>
@@ -196,7 +203,7 @@ function Conversation({ uuid, onChanged, onDeleted }) {
                 ))}
             </ol>
             {done && (
-                <p className="taipb-ok" role="status">
+                <p className="taipb-ok" role="status" ref={doneRef} tabIndex={-1}>
                     Draft created. {view.edit_url ? <a href={view.edit_url}>Open the draft</a> : 'Open it from Pages.'}
                 </p>
             )}
