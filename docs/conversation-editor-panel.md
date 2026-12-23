@@ -9,7 +9,7 @@ Safety:
 - A proposal that fails validation, or parses into invalid blocks, cannot be applied.
 - Selection proposals apply only while the same blocks are selected.
 - A pending development handoff for the page refuses the turn, as it does for one-shot generation.
-- Pages or selections containing blocks a proposal cannot keep unchanged (`core/html`, `core/shortcode`, `core/navigation`, `core/template-part`, `core/pattern`, `core/block`) are refused before the paid call; select only the blocks to change.
+- The scope is validated before the paid call with the same checks a proposal gets. A page or selection that already fails them (for example classic content, `core/html`, shortcode text, bindings, blocks from a deactivated plugin) is refused with the reasons, because a proposal keeps what it was not asked to change and could never be applied. Select only the blocks you want changed. (Removing such a block through the panel is therefore not supported.)
 - The panel also checks that the selection is the same block instances the turn was about (identical blocks elsewhere do not count) and that parsed blocks, nested ones included, are valid.
 - Page content is sent to the model as marked data, not instructions.
 - Content sent as context is limited to 60,000 characters of markup. Larger pages need a selection.

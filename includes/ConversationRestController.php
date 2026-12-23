@@ -19,8 +19,6 @@ final class ConversationRestController
     private const NAMESPACE = 'taipb/v1';
     private const MAX_USAGE_ENTRIES = 100;
     private const MAX_MESSAGE_CHARS = 20000;
-    /** Block types DraftProposal::analyze refuses, so a turn whose context holds one could never be applied. */
-    private const UNKEEPABLE_BLOCKS = ['core/html', 'core/shortcode', 'core/navigation', 'core/template-part', 'core/pattern', 'core/block'];
     private const MAX_EDITOR_CONTENT = 60000; // characters of block markup the browser may send as context
     private const MAX_TITLE_CHARS = 100; // 100 "&" become 500 characters once WordPress filters the title; the limit is 512
     private const HISTORY_REPLY_CHARS = 19000; // ConversationValidator refuses a history message over 20000
@@ -181,7 +179,7 @@ final class ConversationRestController
         if (is_array($payload['applying'] ?? null)) {
             return new \WP_Error('taipb_conversation_applying', 'A draft is being created from this conversation. Wait for it to finish.', ['status' => 409]);
         }
-        $message = trim(str_replace("\0", '', (string) wp_check_invalid_utf8((string) $request->get_param('message'))));
+        $message = trim(str_replace("\0", '', (string) wp_check_invalid_utf8((string) $request->get_param('message'), true)));
         if ($message === '' || mb_strlen($message) > self::MAX_MESSAGE_CHARS) {
             return new \WP_Error('taipb_conversation_message', 'Enter a message of up to ' . self::MAX_MESSAGE_CHARS . ' characters.', ['status' => 400]);
         }
@@ -197,17 +195,29 @@ final class ConversationRestController
 
         $postId = (int) ($payload['post_id'] ?? 0);
         $scope = (string) $request->get_param('scope');
-        $content = str_replace("\0", '', (string) wp_check_invalid_utf8((string) $request->get_param('content')));
+        $content = str_replace("\0", '', (string) wp_check_invalid_utf8((string) $request->get_param('content'), true));
         // Everything the person or the page can get wrong is checked before the billed call.
         try {
             if ($postId > 0) {
                 if (!in_array($scope, ['page', 'selection'], true) || mb_strlen($content) > self::MAX_EDITOR_CONTENT) {
                     return new \WP_Error('taipb_conversation_input', 'Send the page or the selected blocks (up to ' . self::MAX_EDITOR_CONTENT . ' characters of markup).', ['status' => 400]);
                 }
-                // Blocks a proposal cannot keep (validation refuses them) would make a paid turn unusable; say so before the call.
-                $blocked = array_values(array_intersect(self::UNKEEPABLE_BLOCKS, StructureContract::markup_blocks($content)));
-                if ($blocked !== []) {
-                    return new \WP_Error('taipb_conversation_input', 'This ' . ($scope === 'page' ? 'page' : 'selection') . ' contains blocks conversations cannot keep unchanged (' . implode(', ', $blocked) . '). Select only the blocks you want changed.', ['status' => 400]);
+                if ($scope === 'selection' && trim($content) === '') {
+                    return new \WP_Error('taipb_conversation_input', 'Select the blocks you want changed first.', ['status' => 400]);
+                }
+                // A proposal keeps what it was not asked to change, so content that already fails validation could never be applied.
+                // Say so before the paid call, with the validator's own reasons.
+                if (trim($content) !== '') {
+                    try {
+                        $check = DraftProposal::analyze($content);
+                    } catch (\RuntimeException $e) {
+                        return new \WP_Error('taipb_conversation_input', 'The content could not be read as blocks: ' . $e->getMessage(), ['status' => 400]);
+                    }
+                    if (!$check['validation']['valid']) {
+                        $why = array_slice(array_map('strval', (array) ($check['validation']['errors'] ?? [])), 0, 3);
+                        return new \WP_Error('taipb_conversation_input', 'This ' . ($scope === 'page' ? 'page' : 'selection') . ' contains content a proposal could not keep unchanged'
+                            . ($why ? ' (' . implode(' ', $why) . ')' : '') . '. Select only the blocks you want changed.', ['status' => 400]);
+                    }
                 }
             } else {
                 DraftProposal::context($target);

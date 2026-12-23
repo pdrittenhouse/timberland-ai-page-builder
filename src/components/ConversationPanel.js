@@ -38,7 +38,8 @@ export default function ConversationPanel({ postId, postType }) {
     const loadedFor = useRef(null);
     const sentIds = useRef(null); // client ids of the blocks the last turn was about (lost on reload; the hash still guards)
 
-    const selectedCount = useSelect((select) => select('core/block-editor')?.getSelectedBlockClientIds?.().length || 0, []);
+    const selectedIds = useSelect((select) => (select('core/block-editor')?.getSelectedBlockClientIds?.() || []).join(','), []);
+    const selectedCount = selectedIds ? selectedIds.split(',').length : 0;
     // A new array whenever any block changes, so a manual edit is noticed straight away.
     const blocksNow = useSelect((select) => select('core/block-editor')?.getBlocks?.(), []);
     const { replaceBlocks, insertBlocks } = useDispatch('core/block-editor');
@@ -50,6 +51,7 @@ export default function ConversationPanel({ postId, postType }) {
             const mine = data.conversations.find((c) => c.post_id === postId);
             if (mine) {
                 setView(await apiFetch({ path: BASE + '/' + mine.uuid }));
+                sentIds.current = null;
             }
         } catch (e) {
             if (!e || e.code !== 'taipb_conversations_off') {
@@ -89,7 +91,7 @@ export default function ConversationPanel({ postId, postType }) {
     useEffect(() => {
         const timer = setTimeout(check, 250); // not on every keystroke
         return () => clearTimeout(timer);
-    }, [check, selectedCount, blocksNow]);
+    }, [check, selectedIds, blocksNow]);
 
     if (postType !== 'page') {
         return (
@@ -104,6 +106,7 @@ export default function ConversationPanel({ postId, postType }) {
         setNotice('');
         try {
             setView(await apiFetch({ path: BASE, method: 'POST', data: { post_id: postId } }));
+            sentIds.current = null;
             setAppliedDigest('');
         } catch (e) {
             setError(errorText(e));
@@ -167,6 +170,10 @@ export default function ConversationPanel({ postId, postType }) {
             return;
         }
         const { ids } = scopeBlocks(proposal.scope);
+        if (proposal.scope === 'selection' && !sentIds.current) {
+            setError('After a reload the original blocks cannot be confirmed. Select them and ask again so the proposal is tied to them.');
+            return;
+        }
         if (sentIds.current && (ids.length !== sentIds.current.length || ids.some((id, i) => id !== sentIds.current[i]))) {
             setError('These are not the blocks the proposal was written for (identical blocks elsewhere do not count). Select the original blocks, or ask again.');
             return;

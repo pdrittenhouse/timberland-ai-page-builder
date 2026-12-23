@@ -137,8 +137,9 @@ final class ConversationStore
         if ($owner === 0) {
             return [];
         }
-        // Conversations linked to one page: the payload is JSON written with this key order, so a LIKE narrows the rows and the decoded value decides.
-        $like = $postId > 0 ? '%' . $wpdb->esc_like('"post_id":' . $postId . ',') . '%' : '%';
+        // Conversations linked to one page: ConversationRestController writes title, target, post_id, messages in that order and every later write keeps it
+        // (tests/integration/conversation-rest.php pins this), so a LIKE narrows the rows; the decoded value still decides.
+        $like = $postId > 0 ? '%' . $wpdb->esc_like('"post_id":' . $postId . ',"messages"') . '%' : '%';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- authorization (owner) and expiry must come from live rows.
         $rows = $wpdb->get_results($wpdb->prepare(
             'SELECT uuid, revision, payload, updated_at FROM %i WHERE owner_id = %d AND updated_at > %d AND payload LIKE %s ORDER BY updated_at DESC LIMIT %d OFFSET %d',

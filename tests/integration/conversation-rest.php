@@ -266,10 +266,14 @@ wp_set_current_user($owner);
 // Blocks a proposal could not keep are refused before the provider call.
 $html = '<!-- wp:html --><div>x</div><!-- /wp:html -->';
 $r1 = call('POST', "/conversations/$ev/turn", ['message' => 'Tidy', 'revision' => 1, 'scope' => 'page', 'content' => $html]);
-ok($r1->get_status() === 400 && $fake->count === $ecount && str_contains($r1->get_data()['message'], 'core/html'), 'core/html in scope refused before the provider call');
+ok($r1->get_status() === 400 && $fake->count === $ecount && str_contains($r1->get_data()['message'], 'could not keep'), 'content that already fails validation is refused before the provider call');
 // Invalid UTF-8 and NUL in content are normalised, not fatal.
 $r2 = call('POST', "/conversations/$ev/turn", ['message' => 'Tidy', 'revision' => 1, 'scope' => 'page', 'content' => "<!-- wp:paragraph --><p>a\0b\xFF</p><!-- /wp:paragraph -->"]);
-ok($r2->get_status() === 200, 'invalid UTF-8 content is cleaned');
+$cleaned = "<!-- wp:paragraph --><p>ab\u{FFFD}</p><!-- /wp:paragraph -->";
+ok($r2->get_status() === 200 && str_contains($fake->system, "<p>ab\u{FFFD}</p>") && Store::load($ev)['payload']['proposal']['base_hash'] === hash('sha256', $cleaned), 'NUL is removed and invalid UTF-8 replaced, and the hash covers the cleaned text');
+ok(call('POST', "/conversations/$ev/turn", ['message' => 'x', 'revision' => $r2->get_data()['revision'], 'scope' => 'selection', 'content' => ''])->get_status() === 400, 'an empty selection is refused');
+$kept = Store::load($ev)['payload']; $keys = array_keys($kept);
+ok(array_slice($keys, 0, 4) === ['title', 'target', 'post_id', 'messages'], 'payload key order the post_id filter relies on');
 $rev = $r2->get_data()['revision'];
 // Pending handoff refuses before the provider call.
 update_user_option($owner, 'taipb_handoff_pending', ['p' . $pub => ['blog_id' => get_current_blog_id(), 'user_id' => $owner]]);
