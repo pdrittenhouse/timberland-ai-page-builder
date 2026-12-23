@@ -9,8 +9,8 @@ defined('ABSPATH') || exit;
 /** Text turn for trusted callers. No model-controlled tool can save a page. */
 final class ConversationTurn
 {
-    /** Extra prompt-token allowance for block detail in a conversation turn, on top of the configured ceiling. */
-    private const CONTEXT_HEADROOM = 8000;
+    /** Default prompt-token ceiling for a conversation turn (system prompt plus block detail the model asks for). */
+    private const CONVERSATION_CEILING = 32000;
 
     /** @return array{proposal:DraftProposal,model:string,calls:array} */
     public static function propose(
@@ -79,14 +79,17 @@ final class ConversationTurn
         $prompt = new PromptBuilder($manifest, Plugin::get_schema_oracle());
         $base = $prompt->build_for_tools('page', (new CuratedContext())->selection_index());
         $system = $base . $extraSystem;
-        // A conversation reads more block detail than a one-shot generation (a whole page of sections, rows, cards and buttons did not fit the
-        // 8,000-token default and the model gave up). The fixed headroom is added to whatever ceiling is configured; 0 stays "unlimited".
+        // A conversation reads more block detail than a one-shot generation: a whole landing page needs the fields of a dozen blocks (about 22,000
+        // tokens measured live), and the generation default of 8,000 -- system prompt included -- made the model give up. Conversations get their own
+        // ceiling. A configured 0 ("unlimited") stays unlimited; otherwise the larger of the configured value and the conversation default applies.
         $context = ['post_type' => 'page', 'prompt' => end($history)['content']];
-        $ceiling = PromptBudget::resolve_ceiling($context);
-        $budget = new PromptBudget($context, $ceiling > 0 ? $ceiling + self::CONTEXT_HEADROOM : 0);
+        $configured = PromptBudget::resolve_ceiling($context);
+        $ceiling = $configured > 0 ? max($configured, self::CONVERSATION_CEILING) : 0;
+        $ceiling = (int) apply_filters('taipb_conversation_token_budget', $ceiling, $context);
+        $budget = new PromptBudget($context, $ceiling);
         // The page content in $extraSystem is the person's own data, not catalogue spend, so only the base prompt is charged.
         $budget->charge('system prompt', $base);
-        $tool = new BlockContextTool($manifest, $budget, $prompt);
+        $tool = new BlockContextTool($manifest, $budget, $prompt, ConversationValidator::MAX_TOOL_RESULT_BYTES - 512);
         ConversationValidator::assert_not_cancelled($cancel);
         $limiter->record($user);
         $answer = $client->converse($system, $history, [

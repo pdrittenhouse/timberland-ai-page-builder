@@ -31,4 +31,21 @@ $turn = ConversationTurn::proposeForEditor($client, $page, 'page', '<!-- wp:para
 $v = $turn['analysis']['validation'];
 ok($v['valid'] === true && str_contains($turn['analysis']['markup'], '"_col_width"'), 'the server adds the companion keys, so the same reply validates: ' . implode(' | ', $v['errors']));
 wp_delete_post($page, true);
+
+// A tool result the validator would discard must not be charged to the budget or recorded as served.
+use TimberlandAIPageBuilder\{BlockContextTool, PromptBudget, PromptBuilder, Plugin, ConversationValidator};
+$manifest = Plugin::get_manifest_store()->get();
+$pb = new PromptBuilder($manifest, Plugin::get_schema_oracle());
+$budget = new PromptBudget(['post_type' => 'page'], 100000);
+$tool = new BlockContextTool($manifest, $budget, $pb, ConversationValidator::MAX_TOOL_RESULT_BYTES - 512);
+$slugs = ['acf/section', 'acf/hero-unit', 'acf/button', 'acf/card'];
+$first = $tool->dispatch(BlockContextTool::NAME, ['slugs' => $slugs]);
+ok(strlen($first) <= ConversationValidator::MAX_TOOL_RESULT_BYTES - 512, 'a multi-block request stays under the result limit: ' . strlen($first));
+ok(str_contains($first, 'NOT SERVED'), 'blocks that do not fit are reported as not served');
+$spent = $budget->report()['spent'];
+$served = $tool->served();
+ok(count($served) >= 1 && count($served) < count($slugs), 'only what was delivered is recorded as served');
+$again = $tool->dispatch(BlockContextTool::NAME, ['slugs' => array_values(array_diff($slugs, $served))]);
+ok(!str_contains($again, 'budget') && strlen($again) > 500, 'the rest can be requested again and is delivered, not skipped as a duplicate');
+ok($budget->report()['spent'] > $spent, 'and only then charged');
 echo "ALL OK\n";

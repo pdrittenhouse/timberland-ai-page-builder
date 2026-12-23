@@ -36,6 +36,9 @@ class BlockContextTool
 
     private PromptBuilder $prompt_builder;
 
+    /** Largest result one call may return, or null for no limit. Blocks that would not fit are neither served nor charged to the budget. */
+    private ?int $max_bytes;
+
     /** @var array<int, string> Blocks the model asked for and was given. */
     private array $served = [];
     private array $requests = [];
@@ -46,8 +49,9 @@ class BlockContextTool
     /**
      * @param array<string, mixed> $manifest
      */
-    public function __construct(array $manifest, PromptBudget $budget, PromptBuilder $prompt_builder)
+    public function __construct(array $manifest, PromptBudget $budget, PromptBuilder $prompt_builder, ?int $max_bytes = null)
     {
+        $this->max_bytes = $max_bytes;
         $this->manifest = $manifest;
         $this->budget = $budget;
         $this->prompt_builder = $prompt_builder;
@@ -137,6 +141,15 @@ class BlockContextTool
             if ($section === '') {
                 $this->unknown[] = $block_name;
                 $sections[] = "### `{$block_name}` — no field detail available. Do not use it.";
+                continue;
+            }
+
+            // A result over the caller's size limit would be discarded after the budget had paid for it, and the retry would then be skipped as a
+            // duplicate. Decide before charging, and leave the block requestable.
+            $used = strlen(implode("\n\n", $sections));
+            if ($this->max_bytes !== null && $used + strlen($section) + 2 > $this->max_bytes) {
+                $sections[] = "### `{$block_name}` — NOT SERVED in this call: the reply size limit would be exceeded. Nothing was charged. "
+                    . 'Ask for this block again in its own call (and keep the other blocks you still need for later calls).';
                 continue;
             }
 

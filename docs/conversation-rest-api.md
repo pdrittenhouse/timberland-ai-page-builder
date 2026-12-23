@@ -24,3 +24,7 @@ Sizes: a message is limited to 20,000 characters. A proposal over 19,000 charact
 Limits: a request is synchronous, so a turn cannot be cancelled mid-flight (the browser may abort; the server finishes its provider call and discards the reply if the revision moved).
 
 Known limit: `outcome()` is a plain read. If two retries with the same `request_id` run at the same instant, one may release the claim just before the other commits. The draft is then created but `applied` may not be recorded, and a different `request_id` could create a second draft from the same conversation. Clients should send one retry at a time per `request_id`.
+
+## Block-detail budget and tool limits
+
+A conversation turn may look up block fields with `get_block_fields`. Its prompt-token ceiling (system prompt plus the detail it reads) defaults to 32,000 for conversations (the larger of that and the generation budget; a configured 0 stays unlimited). Change it with the `taipb_conversation_token_budget` filter. Each tool result is limited to 16 KiB and a turn to 4 tool rounds; a block that would not fit in the current result is reported as "NOT SERVED", is not charged, and can be requested again in its own call. Measured live: a landing page with hero, button and three cards read roughly 14,000 tokens of block detail (about $0.12 for the turn at Sonnet 5.5 list rates, most of it uncached input).
