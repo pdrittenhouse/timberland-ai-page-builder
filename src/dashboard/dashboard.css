@@ -24,3 +24,8 @@
 .taipb-usage-table { margin: 16px 0; }
 .taipb-usage-table caption { text-align: left; font-weight: 600; padding: 4px 0; }
 .taipb-usage-table td { font-variant-numeric: tabular-nums; }
+.taipb-library { margin-top: 16px; display: grid; grid-template-columns: minmax(260px, 1fr) 1.4fr; gap: 24px; align-items: start; }
+.taipb-library-filters { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.taipb-library-list { list-style: none; margin: 8px 0; padding: 0; }
+.taipb-library-detail { background: #fff; border: 1px solid #c3c4c7; padding: 8px 16px 16px; }
+@media (max-width: 782px) { .taipb-library { grid-template-columns: 1fr; } }

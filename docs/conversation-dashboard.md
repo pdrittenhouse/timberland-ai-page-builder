@@ -11,3 +11,7 @@ Build: `npm install` then `npm run build`. `build/` is committed, like the edito
 While conversations are switched off the menu item is hidden, so there is no screen for deleting history. People remove their own history with WordPress's Tools > Erase Personal Data, which includes conversations, and the REST delete route still works.
 Delete is refused (409) while a draft is being created from a conversation (a claim younger than 10 minutes); an abandoned claim older than that can be deleted.
 A retry keeps the claim's original start time, so ten minutes after the first attempt a delete is allowed even while a retry is running; the delete is a compare-and-delete on the revision, so it fails if anything changed in between.
+
+## Patterns tab
+
+The **Patterns** tab browses the site's patterns (see [pattern-library.md](pattern-library.md)): filter by kind (synced, unsynced, registered in code), search, and open one to see what inserting it does, the blocks it uses (and any that are not available on this site), and for a synced pattern where it is used, with what that count does and does not cover. **Ask the assistant to use it** opens a new conversation with an editable starting message that names the pattern and whether to use it as a reference or a copy. Nothing in this tab changes a pattern.

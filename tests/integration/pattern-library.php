@@ -64,12 +64,42 @@ ok(PatternLibrary::get('unsynced', (string) $unsynced)['content_truncated'] === 
 // Content the reader may not see is not listed; its existence is flagged, not described.
 $ed = wp_insert_user(['user_login' => 'ped-' . $u, 'user_pass' => wp_generate_password(), 'role' => 'editor']);
 wp_set_current_user($ed);
-add_filter('map_meta_cap', function ($caps, $cap, $user, $args) use ($pageB) { return ($cap === 'read_post' && (int) ($args[0] ?? 0) === $pageB) ? ['do_not_allow'] : $caps; }, 10, 4);
+$deny = function ($caps, $cap, $user, $args) use ($pageB) { return ($cap === 'read_post' && (int) ($args[0] ?? 0) === $pageB) ? ['do_not_allow'] : $caps; };
+add_filter('map_meta_cap', $deny, 10, 4);
 $hidden = PatternLibrary::get('synced', (string) $synced)['usage'];
 ok($hidden['count'] === 2 && $hidden['other_uses_hidden'] === true && !in_array($pageB, array_column($hidden['listed'], 'id'), true), 'a use the reader cannot see is not described, only flagged');
-remove_all_filters('map_meta_cap');
+remove_filter('map_meta_cap', $deny, 10);
 
-// REST.
+// A saved pattern the reader may not read must not shift pages, repeat registered rows or inflate the total.
+$denyId = $unsynced;
+$denyPat = function ($caps, $cap, $user, $args) use ($denyId) { return ($cap === 'read_post' && (int) ($args[0] ?? 0) === $denyId) ? ['do_not_allow'] : $caps; };
+add_filter('map_meta_cap', $denyPat, 10, 4);
+$walk = []; $total = null;
+for ($pg = 1; $pg <= 5; ++$pg) {
+    $r = PatternLibrary::search(['search' => $u, 'per_page' => 1, 'page' => $pg]);
+    $total = $r['total'];
+    foreach ($r['patterns'] as $row) { $walk[] = $row['source'] . ':' . $row['id']; }
+    if (!$r['has_more']) { break; }
+}
+ok($total === 3 && count($walk) === 3 && count(array_unique($walk)) === 3 && !in_array('unsynced:' . $unsynced, $walk, true) && end($walk) === "registered:taipb-test/hero-$u", 'with an unreadable saved pattern the pages still tile the list exactly, total excludes it, registered rows stay last');
+remove_filter('map_meta_cap', $denyPat, 10);
+// Other valid spellings of a reference are found.
+wp_set_current_user(1);
+$variants = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => "Variants $u", 'post_content' => '<!-- wp:core/block {"ref":' . $synced . '} /--><!-- wp:block {"ref":"' . $synced . '"} /--><!-- wp:block {"metadata":{"name":"x"},"ref":' . $synced . '} /-->']);
+ok(PatternLibrary::get('synced', (string) $synced)['usage']['count'] === 4 && in_array($variants, array_column(PatternLibrary::get('synced', (string) $synced)['usage']['listed'], 'id'), true), 'core/-prefixed, string and attribute-first references are counted');
+wp_delete_post($variants, true);
+// More candidates than the scan limit: it says it stopped.
+$bulk = [];
+for ($i = 0; $i < 205; ++$i) { $bulk[] = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => "Bulk $i $u", 'post_content' => $ref]); }
+$big = PatternLibrary::get('synced', (string) $synced)['usage'];
+ok($big['complete'] === false && $big['count'] > 190 && $big['count'] <= 200 && str_contains(implode(' ', $big['not_scanned']), 'beyond the first 200'), 'past the scan limit the usage says it is incomplete');
+foreach ($bulk as $id) { wp_delete_post($id, true); }
+register_block_pattern("taipb-test/hidden-$u", ['title' => "Hidden $u", 'content' => $para, 'inserter' => false]);
+ok(PatternLibrary::get('registered', "taipb-test/hidden-$u")['inserter'] === false, 'a registered pattern hidden from the inserter says so');
+unregister_block_pattern("taipb-test/hidden-$u");
+ok(in_array(sanitize_title("cat-$u"), PatternLibrary::get('synced', (string) $synced)['category_slugs'], true), 'saved patterns also return category slugs, the form the filter takes');
+
+// REST (as the editor).
 $r = rest('/patterns', ['search' => $u]);
 ok($r->get_status() === 200 && ($r->get_headers()['Cache-Control'] ?? '') === 'private, no-store' && $r->get_data()['total'] === 4, 'REST list (no-store)');
 ok(rest('/patterns', ['per_page' => 51])->get_status() === 400 && rest('/patterns', ['source' => 'nope'])->get_status() === 400, 'REST arguments are bounded');

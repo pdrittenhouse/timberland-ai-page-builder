@@ -38,22 +38,27 @@ final class PatternLibrary
         $page = max(1, (int) ($args['page'] ?? 1));
         $offset = ($page - 1) * $perPage;
 
-        // Saved patterns come first, then registered ones, in a fixed order, so a page window is the same on every request.
-        $savedTotal = $source === 'registered' ? 0 : self::savedQuery($source, $search, $category, 1, 0)->found_posts;
-        $registered = $source === 'synced' || $source === 'unsynced' ? [] : self::registeredRows($search, $category);
+        // The readable set is decided BEFORE slicing, so a pattern the user may not read can neither shift a page nor inflate the total.
+        $saved = $source === 'registered' ? [] : self::savedIds($source, $search, $category);
+        $registered = $source === 'synced' || $source === 'unsynced' ? [] : self::registeredMatches($search, $category);
+        $savedTotal = count($saved);
 
         $rows = [];
-        if ($offset < $savedTotal) {
-            $q = self::savedQuery($source, $search, $category, $perPage, $offset);
-            foreach ($q->posts as $post) {
-                if ($post instanceof \WP_Post && current_user_can('read_post', $post->ID)) {
+        $take = array_slice($saved, $offset, $perPage);
+        if ($take !== []) {
+            _prime_post_caches($take, true, true);
+            foreach ($take as $id) {
+                $post = get_post($id);
+                if ($post instanceof \WP_Post) {
                     $rows[] = self::savedRow($post);
                 }
             }
         }
         $left = $perPage - count($rows);
-        if ($left > 0 && $registered !== []) {
-            $rows = array_merge($rows, array_slice($registered, max(0, $offset - $savedTotal), $left));
+        if ($left > 0) {
+            foreach (array_slice($registered, max(0, $offset - $savedTotal), $left) as $pattern) {
+                $rows[] = self::registeredRow($pattern);
+            }
         }
         $total = $savedTotal + count($registered);
         return ['patterns' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'has_more' => $offset + $perPage < $total];
@@ -107,18 +112,22 @@ final class PatternLibrary
         )));
         $types = array_values(array_diff($types, ['attachment']));
         $statuses = ['publish', 'draft', 'pending', 'private', 'future'];
-        $like = '%' . $wpdb->esc_like('wp:block {"ref":' . $patternId) . '%';
+        // Wide on purpose (exact serialisation, spaces, a string id, other attributes first); references() decides what really counts.
+        $likes = array_map(static fn(string $needle): string => '%' . $wpdb->esc_like($needle) . '%', [
+            '"ref":' . $patternId, '"ref": ' . $patternId, '"ref":"' . $patternId . '"', '"ref": "' . $patternId . '"',
+        ]);
         $typeIn = implode(',', array_fill(0, count($types), '%s'));
         $statusIn = implode(',', array_fill(0, count($statuses), '%s'));
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- placeholders are generated above; live rows by design.
         $ids = $wpdb->get_col($wpdb->prepare(
-            "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ($typeIn) AND post_status IN ($statusIn) AND ID <> %d AND post_content LIKE %s ORDER BY ID ASC LIMIT %d",
-            array_merge($types, $statuses, [$patternId, $like, self::USAGE_CANDIDATES + 1])
+            "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ($typeIn) AND post_status IN ($statusIn) AND ID <> %d AND post_content LIKE '%%wp:%%block%%' AND (post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s) ORDER BY ID ASC LIMIT %d",
+            array_merge($types, $statuses, [$patternId], $likes, [self::USAGE_CANDIDATES + 1])
         ));
         // phpcs:enable
         $truncated = count($ids) > self::USAGE_CANDIDATES;
         $ids = array_slice(array_map('intval', $ids), 0, self::USAGE_CANDIDATES);
 
+        _prime_post_caches($ids, false, false);
         $uses = [];
         $count = 0;
         $hidden = false;
@@ -145,6 +154,8 @@ final class PatternLibrary
             'scanned' => 'Post content of public post types, patterns, templates, template parts and navigation menus, in published, draft, pending, private and scheduled states, for a core/block reference to this pattern.',
             'not_scanned' => [
                 'Widgets and widget areas.',
+                'Post types that are not public (other than patterns, templates, template parts and navigation menus).',
+                'Markup that spells the reference in an unusual way.',
                 'Fields (post meta, ACF) that hold block markup.',
                 'Theme or plugin template files that reference the pattern by id.',
                 'Revisions and trashed items.',
@@ -170,12 +181,13 @@ final class PatternLibrary
         return $walk(parse_blocks($content));
     }
 
-    private static function savedQuery(string $source, string $search, string $category, int $perPage, int $offset): \WP_Query
+    /** @return list<int> published saved patterns the user may read, in a fixed order */
+    private static function savedIds(string $source, string $search, string $category): array
     {
         $args = [
-            'post_type' => 'wp_block', 'post_status' => self::SAVED_STATUS, 'posts_per_page' => $perPage, 'offset' => $offset,
-            'orderby' => ['title' => 'ASC', 'ID' => 'ASC'], 'no_found_rows' => false, 'suppress_filters' => false,
-            'ignore_sticky_posts' => true, 'update_post_term_cache' => true, 'update_post_meta_cache' => true,
+            'post_type' => 'wp_block', 'post_status' => self::SAVED_STATUS, 'posts_per_page' => -1, 'fields' => 'ids',
+            'orderby' => ['title' => 'ASC', 'ID' => 'ASC'], 'no_found_rows' => true, 'suppress_filters' => false,
+            'ignore_sticky_posts' => true, 'update_post_term_cache' => false, 'update_post_meta_cache' => false,
         ];
         if ($search !== '') {
             $args['s'] = $search;
@@ -192,7 +204,8 @@ final class PatternLibrary
                 ['key' => 'wp_pattern_sync_status', 'value' => 'unsynced', 'compare' => '!='],
             ]];
         }
-        return new \WP_Query($args);
+        $query = new \WP_Query($args);
+        return array_values(array_filter(array_map('intval', $query->posts), static fn(int $id): bool => current_user_can('read_post', $id)));
     }
 
     /** @return array<string,mixed> */
@@ -201,6 +214,7 @@ final class PatternLibrary
         $unsynced = get_post_meta($post->ID, 'wp_pattern_sync_status', true) === 'unsynced';
         $terms = get_the_terms($post->ID, 'wp_pattern_category');
         $categories = $terms && !is_wp_error($terms) ? array_values(wp_list_pluck($terms, 'name')) : [];
+        $slugs = $terms && !is_wp_error($terms) ? array_values(wp_list_pluck($terms, 'slug')) : [];
         $used = BlockPatternIndexBridge::blocksIn((string) $post->post_content);
         return [
             'source' => $unsynced ? 'unsynced' : 'synced',
@@ -208,6 +222,7 @@ final class PatternLibrary
             'title' => get_the_title($post),
             'description' => '',
             'categories' => $categories,
+            'category_slugs' => $slugs,
             'provenance' => 'saved',
             'sync_status' => $unsynced ? 'unsynced' : 'synced',
             'behaviour' => $unsynced
@@ -221,22 +236,21 @@ final class PatternLibrary
         ];
     }
 
-    /** @return list<array<string,mixed>> */
-    private static function registeredRows(string $search, string $category): array
+    /** Matching registered patterns, sorted, as raw registry entries (rows are built only for the page being shown). @return list<array<string,mixed>> */
+    private static function registeredMatches(string $search, string $category): array
     {
-        $rows = [];
+        $keep = [];
         foreach (self::registry() as $pattern) {
-            $row = self::registeredRow($pattern);
             if ($category !== '' && !in_array($category, array_map('sanitize_title', (array) ($pattern['categories'] ?? [])), true)) {
                 continue;
             }
-            if ($search !== '' && stripos($row['title'] . ' ' . $row['description'] . ' ' . $row['id'] . ' ' . implode(' ', (array) ($pattern['keywords'] ?? [])), $search) === false) {
+            if ($search !== '' && stripos(($pattern['title'] ?? '') . ' ' . ($pattern['description'] ?? '') . ' ' . ($pattern['name'] ?? '') . ' ' . implode(' ', (array) ($pattern['keywords'] ?? [])), $search) === false) {
                 continue;
             }
-            $rows[] = $row;
+            $keep[] = [BlockPatternIndexBridge::provenance($pattern) === 'core' ? 1 : 0, (string) ($pattern['name'] ?? ''), $pattern];
         }
-        usort($rows, static fn(array $a, array $b): int => [$a['provenance'] === 'core' ? 1 : 0, $a['id']] <=> [$b['provenance'] === 'core' ? 1 : 0, $b['id']]);
-        return $rows;
+        usort($keep, static fn(array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+        return array_map(static fn(array $k): array => $k[2], $keep);
     }
 
     /** @param array<string,mixed> $pattern @return array<string,mixed> */
@@ -250,6 +264,7 @@ final class PatternLibrary
             'title' => (string) ($pattern['title'] ?? ''),
             'description' => (string) ($pattern['description'] ?? ''),
             'categories' => array_values(array_map('strval', (array) ($pattern['categories'] ?? []))),
+            'category_slugs' => array_values(array_map('sanitize_title', (array) ($pattern['categories'] ?? []))),
             'provenance' => BlockPatternIndexBridge::provenance($pattern),
             'sync_status' => 'not applicable',
             'behaviour' => 'Inserting copies the blocks into the page. The definition comes from code and cannot be changed here.',
