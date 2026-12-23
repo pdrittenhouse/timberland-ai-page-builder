@@ -43,7 +43,7 @@ Nothing is stored when a read fails. The messages are specific: no Figma token (
 
 ## Not built here
 
-The block-editor panel does not manage references yet; its conversations are text. Comparing a rendered draft with a reference is not available: no production-capable preview adapter exists. The OpenAI image path has not been verified, and the panel says so when the provider reports that.
+The block-editor panel manages references with the same panel as the dashboard; adding the first one creates the page's conversation. Comparing a rendered draft with a reference is not available: no production-capable preview adapter exists. The OpenAI image path has not been verified, and the panel says so when the provider reports that.
 
 ## Ampersands
 

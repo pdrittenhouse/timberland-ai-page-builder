@@ -3,6 +3,7 @@ import { useDispatch, useSelect, select as dataSelect } from '@wordpress/data';
 import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { parse, serialize } from '@wordpress/blocks';
 import apiFetch from '@wordpress/api-fetch';
+import References from './References';
 import { sha256 } from '../conversation/sha256';
 
 const BASE = '/taipb/v1/conversations';
@@ -31,6 +32,7 @@ export default function ConversationPanel({ postId, postType }) {
     const [text, setText] = useState('');
     const [scope, setScope] = useState('page');
     const [busy, setBusy] = useState(false);
+    const [refBusy, setRefBusy] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [appliedDigest, setAppliedDigest] = useState('');
@@ -206,6 +208,12 @@ export default function ConversationPanel({ postId, postType }) {
         setNotice('Applied to the editor. Use Undo to take it back, and save the page when you are happy with it.');
     };
 
+    const ensure = async () => {
+        const made = await apiFetch({ path: BASE, method: 'POST', data: { post_id: postId } });
+        setView(made);
+        return made;
+    };
+
     const applied = proposal && appliedDigest === proposal.digest;
     const errors = proposal ? proposal.validation.errors || [] : [];
     const warnings = proposal ? proposal.validation.warnings || [] : [];
@@ -213,6 +221,7 @@ export default function ConversationPanel({ postId, postType }) {
     return (
         <PanelBody title="Conversation" initialOpen={true}>
             {!view && <p>Describe the change you want. Nothing changes until you review and apply a proposal.</p>}
+            <References view={view} onView={setView} onReload={() => view && reload(view.uuid)} onBusy={setRefBusy} ensure={ensure} disabled={busy} />
             {view && view.messages.length > 0 && (
                 <ol className="taipb-conv-messages" aria-label="Messages">
                     {view.messages.map((m, i) => (
@@ -258,7 +267,7 @@ export default function ConversationPanel({ postId, postType }) {
                 onChange={setScope}
             />
             <TextareaControl label="Message" value={text} onChange={setText} rows={4} disabled={busy} maxLength={6000} />
-            <Button variant="primary" onClick={send} disabled={busy || !text.trim()} isBusy={busy}>
+            <Button variant="primary" onClick={send} disabled={busy || refBusy || !text.trim()} isBusy={busy}>
                 {busy ? 'Waiting for a proposal…' : 'Send'}
             </Button>
             <span className="screen-reader-text" role="status" aria-live="polite">{busy ? 'Waiting for a proposal' : ''}</span>

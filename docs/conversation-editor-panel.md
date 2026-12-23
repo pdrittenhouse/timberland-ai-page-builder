@@ -18,3 +18,7 @@ Safety:
 History is stored per user like any conversation (retention and erasure unchanged). The panel resumes the newest conversation linked to the page. Conversations linked to a page show in the dashboard read-only, with a link to continue in the editor.
 
 Not yet connected: generation receipts and post-publish verification enrollment for applied proposals, and references from Figma and images (later milestones).
+
+## Design references
+
+The panel starts with a **Design references** section (see `conversation-references.md`). Add a Figma frame or an image before the first message; the page's conversation is created when you add the first one. References stay with the conversation across messages and reloads, and the model is told what each is and is not.
