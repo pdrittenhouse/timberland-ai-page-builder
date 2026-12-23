@@ -127,20 +127,64 @@ final class ConversationTurn
         $route = static fn(string $name, array $input): string => $name === PatternTool::NAME ? $patterns->dispatch($name, $input) : $tool->dispatch($name, $input);
         ConversationValidator::assert_not_cancelled($cancel);
         $limiter->record($user);
-        $answer = $client->converse($system, $history, [
+        $tools = [
             ['read_only' => true] + $tool->definition(),
             ['read_only' => true] + $patterns->definition(),
-        ], $route, $cancel);
+        ];
+        $answer = $client->converse($system, $history, $tools, $route, $cancel);
         if ($answer['stop_reason'] !== 'end_turn') {
             // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
             throw new BilledTurnException(new \RuntimeException('Incomplete response. No proposal was prepared.'), (string) $answer['model'], (array) $answer['calls']);
         }
+        if (trim((string) $answer['content']) === '' && self::mayRetryEmpty($cancel, $limiter, $user)) {
+            $answer = self::retryEmpty($client, $system, $history, $tools, $route, $cancel, $answer);
+        }
         if (trim((string) $answer['content']) === '') {
-            // A finished, billed turn with no text. It is not a proposal: say so and keep the usage, instead of storing an empty reply as one.
+            // A finished, billed turn with no text (after the one retry, when it applied). It is not a proposal: say so and keep the usage, instead of storing an empty reply as one.
             // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; the message is fixed and nothing is printed.
             throw new EmptyReplyException((string) $answer['model'], (array) $answer['calls'], (string) $answer['stop_reason'], array_values(array_map('strval', (array) ($answer['final_blocks'] ?? []))));
         }
         return $answer;
+    }
+
+    /** One retry of a finished turn that said nothing: on by default, switchable, never after a cancel, and inside the rate limit. */
+    private static function mayRetryEmpty(?callable $cancel, RateLimiter $limiter, int $user): bool
+    {
+        if (!(bool) apply_filters('taipb_conversation_empty_retry', true)) {
+            return false;
+        }
+        try {
+            ConversationValidator::assert_not_cancelled($cancel);
+        } catch (\Throwable $e) {
+            return false; // a cancelled turn is not retried; the caller sees the empty reply as it is
+        }
+        return $limiter->check($user)['allowed'];
+    }
+
+    /**
+     * Asks again once, with the same conversation and a one-line nudge appended to the last message (the request prefix is unchanged, so it is cheap).
+     * The calls of both attempts are kept. Whatever the second attempt does, the first was billed: a failure keeps its usage.
+     *
+     * @param array<string,mixed> $first
+     * @return array<string,mixed>
+     */
+    private static function retryEmpty(ConversationClient $client, string $system, array $history, array $tools, callable $route, ?callable $cancel, array $first): array
+    {
+        $last = count($history) - 1;
+        $history[$last]['content'] = (string) $history[$last]['content'] . "\n\n(Your previous reply was empty. Please give your answer.)";
+        (new RateLimiter())->record(get_current_user_id());
+        try {
+            $second = $client->converse($system, $history, $tools, $route, $cancel);
+        } catch (\Throwable $e) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
+            throw new BilledTurnException($e, (string) $first['model'], (array) $first['calls']);
+        }
+        $second['calls'] = array_merge((array) $first['calls'], (array) $second['calls']);
+        if ($second['stop_reason'] !== 'end_turn') {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- carries billing data for the caller; nothing is printed.
+            throw new BilledTurnException(new \RuntimeException('Incomplete response. No proposal was prepared.'), (string) $second['model'], (array) $second['calls']);
+        }
+        return $second;
     }
 
     /** The reply as markup, finished the way generate() finishes its own (field-key companions are the server's job, not the model's). */

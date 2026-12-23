@@ -28,3 +28,7 @@ Known limit: `outcome()` is a plain read. If two retries with the same `request_
 ## Block-detail budget and tool limits
 
 A conversation turn may look up block fields with `get_block_fields`. Its prompt-token ceiling (system prompt plus the detail it reads) defaults to 32,000 for conversations (the larger of that and the generation budget; a configured 0 stays unlimited). Change it with the `taipb_conversation_token_budget` filter. Each tool result is limited to 24 KiB and a turn to 6 tool rounds; a block that would not fit in the current result is reported as "NOT SERVED", is not charged, and can be requested again in its own call. Measured live: a landing page with hero, button and three cards read roughly 14,000 tokens of block detail (about $0.12 for the turn at Sonnet 5.5 list rates, most of it uncached input).
+
+## Empty replies
+
+A turn can finish normally and still carry no text. The server asks once more, with the same conversation and one added line ("Your previous reply was empty. Please give your answer.") appended to the last message of that second request only; the line is never stored. Both calls are recorded in the turn's usage, and the retry counts against the rate limit. There is no retry after a cancel, an error or a non-empty reply, and none when the rate limit has no room left. If the second reply is empty too, the turn fails with `taipb_conversation_empty` and nothing is stored. Return `false` from the `taipb_conversation_empty_retry` filter to turn the retry off.

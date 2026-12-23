@@ -13,11 +13,13 @@ function ok(bool $c, string $label): void { if (!$c) { throw new LogicException(
 
 $markup = '<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->';
 $fake = new class($markup) implements ConversationClient {
-    public int $count = 0; public string $reply; public string $system = '';
+    public int $count = 0; public string $reply; public string $system = ''; public array $script = []; public array $seen = [];
     public function __construct(string $m) { $this->reply = $m; }
     public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
-        ++$this->count; $this->system = $s;
-        return ['content' => $this->reply, 'model' => 'fixture', 'calls' => [['input_tokens' => 10, 'output_tokens' => 5, 'cache_read_tokens' => null, 'cache_write_tokens' => null]], 'stop_reason' => 'end_turn', 'tool_turns' => 0];
+        ++$this->count; $this->system = $s; $this->seen[] = $m;
+        $step = $this->script ? array_shift($this->script) : null;
+        if ($step instanceof Throwable) { throw $step; }
+        return ['content' => $step ?? $this->reply, 'model' => 'fixture', 'calls' => [['input_tokens' => 10, 'output_tokens' => 5, 'cache_read_tokens' => null, 'cache_write_tokens' => null]], 'stop_reason' => 'end_turn', 'tool_turns' => 0];
     }
 };
 remove_all_actions('rest_api_init');
@@ -331,6 +333,44 @@ $row = TimberlandAIPageBuilder\ConversationStore::load($e1);
 ok($empty->get_status() === 502 && $empty->get_data()['code'] === 'taipb_conversation_empty' && str_contains($empty->get_data()['message'], 'Send your message again'), 'an empty reply is reported plainly');
 ok($row['payload']['messages'] === [] && $row['payload']['proposal'] === null && count($row['payload']['usage']) === $before + 1, 'nothing is stored in the history, and the billed usage is recorded');
 $fake->reply = $markup;
+// An empty reply is asked for once more, with a one-line nudge, and the usage of both calls is kept.
+$fake->count = 0; $fake->seen = [];
+$fake->script = ['', $markup];
+$r1 = call('POST', '/conversations')->get_data()['uuid'];
+$retried = call('POST', "/conversations/$r1/turn", ['message' => 'make it', 'revision' => 1]);
+$row = TimberlandAIPageBuilder\ConversationStore::load($r1);
+ok($retried->get_status() === 200 && $fake->count === 2, 'an empty reply is retried once and the second answer is used');
+ok(!str_contains((string) $fake->seen[0][count($fake->seen[0]) - 1]['content'], 'previous reply was empty') && str_contains((string) $fake->seen[1][count($fake->seen[1]) - 1]['content'], 'previous reply was empty'), 'only the retry carries the nudge');
+ok(count(end($row['payload']['usage'])['calls']) === 2, 'the usage of both calls is recorded');
+ok(!str_contains(json_encode($row['payload']['messages']), 'previous reply was empty'), 'the nudge is not stored in the conversation');
+// Two empty replies: one retry only, then the plain failure.
+$fake->count = 0; $fake->script = ['', ''];
+$r2 = call('POST', '/conversations')->get_data()['uuid'];
+$twice = call('POST', "/conversations/$r2/turn", ['message' => 'make it', 'revision' => 1]);
+$row = TimberlandAIPageBuilder\ConversationStore::load($r2);
+ok($twice->get_status() === 502 && $twice->get_data()['code'] === 'taipb_conversation_empty' && $fake->count === 2, 'a second empty reply is not retried again');
+ok(count(end($row['payload']['usage'])['calls']) === 2 && $row['payload']['messages'] === [], 'both calls are billed, nothing is stored');
+// Switched off: no retry.
+add_filter('taipb_conversation_empty_retry', '__return_false');
+$fake->count = 0; $fake->script = ['', $markup];
+$r3 = call('POST', '/conversations')->get_data()['uuid'];
+$off = call('POST', "/conversations/$r3/turn", ['message' => 'make it', 'revision' => 1]);
+ok($off->get_status() === 502 && $fake->count === 1, 'the filter turns the retry off');
+remove_filter('taipb_conversation_empty_retry', '__return_false');
+// The retry itself fails: the first call was billed and stays recorded.
+$fake->count = 0; $fake->script = ['', new RuntimeException('provider down')];
+$r4 = call('POST', '/conversations')->get_data()['uuid'];
+$down = call('POST', "/conversations/$r4/turn", ['message' => 'make it', 'revision' => 1]);
+$row = TimberlandAIPageBuilder\ConversationStore::load($r4);
+ok($down->get_status() >= 400 && count($row['payload']['usage']) === 1 && count($row['payload']['usage'][0]['calls']) === 1, 'a failing retry keeps the usage of the first call');
+// A rate limit that is used up is respected: no retry.
+$o = get_option('taipb_settings'); $used = (int) get_transient("taipb_rate_hour_{$owner}");
+$o['rate_limit_per_hour'] = $used + 1; update_option('taipb_settings', $o);
+$fake->count = 0; $fake->script = ['', $markup];
+$r5 = call('POST', '/conversations')->get_data()['uuid'];
+$tight = call('POST', "/conversations/$r5/turn", ['message' => 'make it', 'revision' => 1]);
+ok($tight->get_status() === 502 && $fake->count === 1, 'the retry counts against the rate limit: with no room left it is not made');
+$o['rate_limit_per_hour'] = 1000; update_option('taipb_settings', $o);
 // A turn that fails AFTER the provider answered is still billed: usage is kept and nothing is stored.
 $stop = new class implements ConversationClient {
     public function converse(string $s, array $m, array $t = [], ?callable $d = null, ?callable $c = null, array $l = []): array {
