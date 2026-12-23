@@ -37,7 +37,13 @@ final class McpDrafts
         $target = (int) $in['page_id'];
         $title = trim((string) $in['title']);
         $markup = (string) $in['markup'];
-        if ($title === '' || mb_strlen($title) > self::MAX_TITLE || trim($markup) === '' || strlen($markup) > self::MAX_MARKUP) {
+        if (!ConversationStore::ready()) {
+            return new \WP_Error('taipb_mcp_unavailable', 'The draft writer is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
+        }
+        if (mb_strlen($markup) > self::MAX_MARKUP) {
+            return new \WP_Error('taipb_mcp_input', 'The markup is longer than ' . self::MAX_MARKUP . ' characters. Send fewer blocks.', ['status' => 413]);
+        }
+        if ($title === '' || mb_strlen($title) > self::MAX_TITLE || trim($markup) === '') {
             return new \WP_Error('taipb_mcp_input', 'Send a title (up to ' . self::MAX_TITLE . ' characters) and block markup.', ['status' => 400]);
         }
         $before = '';
@@ -71,7 +77,7 @@ final class McpDrafts
         }
         $pending = self::pending($uid);
         if (count($pending) >= self::MAX_PENDING) {
-            return new \WP_Error('taipb_mcp_too_many', 'You have ' . self::MAX_PENDING . ' prepared changes waiting. Apply one or wait for them to expire (' . (int) (self::TTL / 60) . ' minutes).', ['status' => 429]);
+            return new \WP_Error('taipb_mcp_too_many', 'You have ' . self::MAX_PENDING . ' prepared changes waiting. Applying one frees its place; the rest expire after ' . (int) (self::TTL / 60) . ' minutes.', ['status' => 429]);
         }
         $id = strtolower(wp_generate_uuid4());
         $now = time();
@@ -100,6 +106,9 @@ final class McpDrafts
         $id = strtolower($id);
         if (!wp_is_uuid($id, 4)) {
             return new \WP_Error('taipb_mcp_input', 'prepared_id is not valid.', ['status' => 400]);
+        }
+        if (!ConversationStore::ready()) {
+            return new \WP_Error('taipb_mcp_unavailable', 'The draft writer is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
         }
         $stored = get_transient(self::key($uid, $id));
         $done = DraftService::outcome($id);
@@ -138,6 +147,11 @@ final class McpDrafts
         if (self::overLimit($uid)) {
             return new \WP_Error('taipb_rate_limited', 'Too many drafts made in the last hour. Please wait.', ['status' => 429]);
         }
+        // The writer checks the feature gate, not MCP approval; check approval again immediately before the write.
+        $still = McpGate::authorize();
+        if (is_wp_error($still)) {
+            return $still;
+        }
         try {
             $result = DraftService::apply($proposal, $token, $id);
         } catch (\Throwable $e) {
@@ -146,7 +160,16 @@ final class McpDrafts
             if ($outcome['exists'] && hash_equals($outcome['digest'], $proposal->digest()) && $outcome['post_id'] > 0) {
                 return self::result($outcome['post_id'], $outcome['receipt'], true);
             }
-            foreach (['Draft commit uncertain', 'Draft rollback uncertain', 'Incomplete earlier request', 'Lost transaction', 'Could not verify retry'] as $prefix) {
+            if (str_starts_with($text, 'Incomplete earlier request')) {
+                return new \WP_Error('taipb_apply_stuck', 'An earlier attempt with this id did not finish and cannot be resumed. Prepare the change again and ask an administrator if it repeats.', ['status' => 409]);
+            }
+            if (in_array($text, self::SHOWN, true) || str_starts_with($text, 'Development is pending')) {
+                return new \WP_Error('taipb_mcp_refused', $text, ['status' => 409]);
+            }
+            if (str_starts_with($text, 'Request key unavailable')) {
+                return new \WP_Error('taipb_request_reused', 'That prepared id was used for something else. Prepare the change again.', ['status' => 409]);
+            }
+            foreach (['Draft commit uncertain', 'Draft rollback uncertain', 'Lost transaction', 'Could not verify retry'] as $prefix) {
                 if (str_starts_with($text, $prefix)) {
                     return new \WP_Error('taipb_apply_uncertain', 'The result is uncertain. Call apply again with the same prepared_id.', ['status' => 409, 'prepared_id' => $id]);
                 }
@@ -156,6 +179,11 @@ final class McpDrafts
             }
             return new \WP_Error('taipb_mcp_failed', 'The draft could not be made.', ['status' => 502]);
         }
+        // Applied: free its place in the waiting list and drop the stored copy. A repeat is answered from the draft table, by id, for this person only.
+        delete_transient(self::key($uid, $id));
+        $waiting = self::pending($uid);
+        unset($waiting[$id]);
+        set_transient(self::indexKey($uid), $waiting, self::TTL);
         if (!$result['replayed']) {
             self::countWrite($uid);
             McpAccess::audit('draft_created', (int) $result['post_id'], $uid, 'digest ' . substr($proposal->digest(), 0, 12) . ($target > 0 ? ' update' : ' create'));
@@ -241,7 +269,11 @@ final class McpDrafts
         $pairs = min(count($removed), count($added));
         for ($k = 0; $k < $pairs; $k++) {
             $counts['changed']++;
-            $ops[] = ['op' => 'changed', 'block' => $added[$k]['name'], 'before' => $removed[$k]['text'], 'after' => $added[$k]['text']];
+            $op = ['op' => 'changed', 'block' => $added[$k]['name'], 'before' => $removed[$k]['text'], 'after' => $added[$k]['text']];
+            if ($op['before'] === $op['after']) {
+                $op['detail'] = $op['after'] === '' ? 'This block keeps its content in settings, which are not shown here; they changed.' : 'Settings or markup changed; the visible text shown here is the same.';
+            }
+            $ops[] = $op;
         }
         foreach (array_slice($removed, $pairs) as $r) {
             $counts['removed']++;

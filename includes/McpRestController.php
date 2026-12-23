@@ -115,7 +115,7 @@ final class McpRestController
         // The query itself is narrowed to what this person's capabilities can ever edit, so the window (and `scan_limited`) never depends on rows they cannot see.
         $statuses = $status === 'any' ? ['publish', 'draft', 'pending', 'private', 'future'] : [$status];
         if (!current_user_can('edit_published_pages')) {
-            $statuses = array_values(array_diff($statuses, ['publish']));
+            $statuses = array_values(array_diff($statuses, ['publish', 'future']));
         }
         if (!current_user_can('edit_private_pages')) {
             $statuses = array_values(array_diff($statuses, ['private']));
@@ -140,8 +140,8 @@ final class McpRestController
             }
         }
         $total = count($editable);
-        return $this->respond(['note' => self::DATA_NOTE, 'pages' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < $total || (count($ids) >= self::SCAN_MAX && $page * $perPage >= $total), 'scan_limited' => count($ids) >= self::SCAN_MAX,
-            'scope' => 'Pages you can edit.']);
+        return $this->respond(['note' => self::DATA_NOTE, 'pages' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < $total, 'scan_limited' => count($ids) >= self::SCAN_MAX,
+            'scope' => 'Pages you can edit.'] + (count($ids) >= self::SCAN_MAX ? ['scan_note' => 'Only the ' . self::SCAN_MAX . ' most recently changed matches were looked at. Narrow the search to see the rest.'] : []));
     }
 
     public function handle_page(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
@@ -279,7 +279,7 @@ final class McpRestController
                 'width' => is_array($meta) ? (int) ($meta['width'] ?? 0) : 0, 'height' => is_array($meta) ? (int) ($meta['height'] ?? 0) : 0, 'uploaded_gmt' => (string) $att->post_date_gmt,
             ];
         }
-        return $this->respond(['note' => self::DATA_NOTE, 'media' => $rows, 'total' => count($readable), 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < count($readable) || (count($ids) >= self::SCAN_MAX && $page * $perPage >= count($readable)), 'scan_limited' => count($ids) >= self::SCAN_MAX]);
+        return $this->respond(['note' => self::DATA_NOTE, 'media' => $rows, 'total' => count($readable), 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < count($readable), 'scan_limited' => count($ids) >= self::SCAN_MAX]);
     }
 
     /**

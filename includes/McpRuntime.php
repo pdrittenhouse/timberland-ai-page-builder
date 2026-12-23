@@ -71,7 +71,7 @@ final class McpRuntime
         return self::settings()['enabled'];
     }
 
-    /** Checked server-side by every MCP route (McpGate) and again before any write commits. */
+    /** Checked server-side by every MCP route (McpGate) and again by McpDrafts::apply immediately before the draft writer runs. */
     public static function enabled(): bool
     {
         return self::configured() && did_action('init') > 0 && ConversationRuntime::missing() === [];

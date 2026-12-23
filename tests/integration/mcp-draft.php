@@ -80,6 +80,13 @@ ok($again->get_status() === 200 && $again->get_data()['post_id'] === $ad['post_i
 $log = array_map(fn($r) => $r['event'] . ' ' . $r['detail'], McpAccess::history(10, $ed));
 ok(count(array_filter($log, fn($l) => str_starts_with($l, 'draft_prepared'))) >= 1 && count(array_filter($log, fn($l) => str_starts_with($l, 'draft_created'))) === 1 && !str_contains(implode(' ', $log), 'Hello MCP'), 'the audit records prepare and create without page text');
 
+// A change the visible text does not show is flagged, so the person approving is not misled.
+$cur0 = get('/mcp/pages/' . $ad['post_id'])->get_data();
+$same = post('/mcp/drafts/prepare', ['title' => 'Made over MCP', 'markup' => '<!-- wp:paragraph {"align":"center"} --><p class="has-text-align-center">Hello MCP</p><!-- /wp:paragraph -->', 'page_id' => $ad['post_id'], 'fingerprint' => $cur0['fingerprint']]);
+ok($same->get_status() === 200 && ($same->get_data()['diff'][0]['detail'] ?? '') !== '' && $same->get_data()['diff'][0]['before'] === $same->get_data()['diff'][0]['after'], 'a change that leaves the visible text the same says so');
+// Applying frees a place in the waiting list.
+$pendingBefore = get_transient('taipb_mcp_prepx_' . $ed);
+ok(is_array($pendingBefore) && !isset($pendingBefore[$d['prepared_id']]) && get_transient('taipb_mcp_prep_' . $ed . '_' . $d['prepared_id']) === false, 'an applied change leaves the waiting list and its stored copy is dropped');
 // Update an existing draft.
 $cur = get('/mcp/pages/' . $ad['post_id'])->get_data();
 $two = $para('Hello MCP') . $para('Second');
