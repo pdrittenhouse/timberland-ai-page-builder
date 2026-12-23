@@ -57,6 +57,42 @@ final class McpRuntime
         update_option(self::OPTION, $now, false);
     }
 
+    public const PATTERN_WRITES_OPTION = 'taipb_mcp_pattern_writes';
+
+    /** Pattern writes over MCP: off by default, on only by an administrator (or the TAIPB_MCP_PATTERN_WRITES constant, which decides alone). */
+    public static function patternWritesConfigured(): bool
+    {
+        if (defined('TAIPB_MCP_PATTERN_WRITES')) {
+            return true === constant('TAIPB_MCP_PATTERN_WRITES');
+        }
+        return '1' === get_option(self::PATTERN_WRITES_OPTION, '0');
+    }
+
+    public static function patternWritesControlledByConstant(): bool
+    {
+        return defined('TAIPB_MCP_PATTERN_WRITES');
+    }
+
+    /** MCP itself must be on as well: the pattern switch never turns MCP on. */
+    public static function patternWritesEnabled(): bool
+    {
+        return self::enabled() && self::patternWritesConfigured();
+    }
+
+    /** An administrator's choice (callers check manage_options). False when a constant decides. */
+    public static function setPatternWrites(bool $on, int $actor): bool
+    {
+        if (self::patternWritesControlledByConstant()) {
+            return false;
+        }
+        if ($on === self::patternWritesConfigured()) {
+            return true;
+        }
+        update_option(self::PATTERN_WRITES_OPTION, $on ? '1' : '0', false);
+        McpAccess::audit($on ? 'pattern_writes_on' : 'pattern_writes_off', 0, $actor, '');
+        return true;
+    }
+
     /** A wp-config constant, when defined, decides alone (true enables, anything else disables), so a host can lock the feature either way. */
     public static function controlled_by_constant(): bool
     {

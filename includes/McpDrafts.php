@@ -108,6 +108,9 @@ final class McpDrafts
             return new \WP_Error('taipb_mcp_unavailable', 'The draft writer is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
         }
         $stored = get_transient(self::key($uid, $id));
+        if (is_array($stored) && ($stored['family'] ?? '') === 'pattern') {
+            $stored = null; // a prepared pattern change is applied with apply_pattern, never as a page draft
+        }
         $done = DraftService::outcome($id);
         if (!is_array($stored)) {
             // Expired or never made, but a draft already recorded under this key is still reported (a retry after an unsure answer).
@@ -330,7 +333,7 @@ final class McpDrafts
 
     private static function key(int $uid, string $id): string
     {
-        return 'taipb_mcp_prep_' . $uid . '_' . $id;
+        return McpPrepared::key($uid, $id);
     }
 
     private static function indexKey(int $uid): string
@@ -341,21 +344,16 @@ final class McpDrafts
     /** @return array<string,int> prepared id => expiry, expired ones dropped */
     private static function pending(int $uid): array
     {
-        $index = get_transient(self::indexKey($uid));
-        $now = time();
-        return is_array($index) ? array_filter($index, static fn($t): bool => is_int($t) && $t > $now) : [];
+        return McpPrepared::pending($uid);
     }
 
     private static function overLimit(int $uid): bool
     {
-        $limit = (int) apply_filters('taipb_mcp_draft_hourly_limit', self::HOURLY_LIMIT);
-        return (int) get_transient('taipb_mcp_writes_' . $uid) >= $limit;
+        return McpPrepared::overLimit($uid);
     }
 
     private static function countWrite(int $uid): void
     {
-        $key = 'taipb_mcp_writes_' . $uid;
-        $n = (int) get_transient($key);
-        set_transient($key, $n + 1, HOUR_IN_SECONDS); // the window restarts with each write: a plain, conservative cap
+        McpPrepared::countWrite($uid);
     }
 }

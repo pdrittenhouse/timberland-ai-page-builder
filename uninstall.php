@@ -33,6 +33,7 @@ if (class_exists('WP_Application_Passwords')) {
 }
 delete_option('taipb_mcp_settings');
 delete_option('taipb_mcp_enabled');
+delete_option('taipb_mcp_pattern_writes');
 delete_option('taipb_mcp_schema');
 
 // Drop history table
