@@ -9,6 +9,12 @@ defined('ABSPATH') || exit;
 /** Text turn for trusted callers. No model-controlled tool can save a page. */
 final class ConversationTurn
 {
+    /** Added to the system prompt so patterns are used for what they mean. */
+    private const PATTERN_RULES = "\n# PATTERNS\n\nYou may look for patterns with `find_patterns` when the request resembles something this site already has. "
+        . "A SYNCED pattern is used by reference: write exactly `<!-- wp:block {\"ref\":ID} /-->` and never copy its content. "
+        . "An UNSYNCED or REGISTERED pattern is copied: adapt the markup you are given. "
+        . "Do not invent a pattern or an id. If the person might want a reference rather than a copy and did not say which, ask instead of choosing.\n";
+
     /** Default prompt-token ceiling for a conversation turn (system prompt plus block detail the model asks for). */
     private const CONVERSATION_CEILING = 32000;
 
@@ -77,7 +83,7 @@ final class ConversationTurn
         }
         $manifest = Plugin::get_manifest_store()->get();
         $prompt = new PromptBuilder($manifest, Plugin::get_schema_oracle());
-        $base = $prompt->build_for_tools('page', (new CuratedContext())->selection_index());
+        $base = $prompt->build_for_tools('page', (new CuratedContext())->selection_index()) . self::PATTERN_RULES;
         $system = $base . $extraSystem;
         // A conversation reads more block detail than a one-shot generation: a whole landing page needs the fields of a dozen blocks (about 22,000
         // tokens measured live), and the generation default of 8,000 -- system prompt included -- made the model give up. Conversations get their own
@@ -89,12 +95,16 @@ final class ConversationTurn
         $budget = new PromptBudget($context, $ceiling);
         // The page content in $extraSystem is the person's own data, not catalogue spend, so only the base prompt is charged.
         $budget->charge('system prompt', $base);
-        $tool = new BlockContextTool($manifest, $budget, $prompt, ConversationValidator::MAX_TOOL_RESULT_BYTES - 512);
+        $limit = ConversationValidator::MAX_TOOL_RESULT_BYTES - 512;
+        $tool = new BlockContextTool($manifest, $budget, $prompt, $limit);
+        $patterns = new PatternTool($budget, $limit);
+        $route = static fn(string $name, array $input): string => $name === PatternTool::NAME ? $patterns->dispatch($name, $input) : $tool->dispatch($name, $input);
         ConversationValidator::assert_not_cancelled($cancel);
         $limiter->record($user);
         $answer = $client->converse($system, $history, [
             ['read_only' => true] + $tool->definition(),
-        ], [$tool, 'dispatch'], $cancel);
+            ['read_only' => true] + $patterns->definition(),
+        ], $route, $cancel);
         if ($answer['stop_reason'] !== 'end_turn') {
             throw new \RuntimeException('Incomplete response. No proposal was prepared.');
         }
