@@ -16,6 +16,10 @@ final class McpGate
     /** UUID of the application password that authenticated this request, and for whom. Both are needed: a uuid alone is not an identity. */
     private static string $credential = '';
     private static int $credentialUser = 0;
+    /** The app id of that application password: every connection this plugin makes carries McpAccess::APP_ID. */
+    private static string $credentialApp = '';
+    /** The only REST routes a connection made by this plugin may reach. */
+    public const SCOPE_PREFIX = '/taipb/v1/mcp/';
 
     public static function register(): void
     {
@@ -25,6 +29,38 @@ final class McpGate
             return $user;
         }, 1);
         add_action('application_password_did_authenticate', [self::class, 'capture'], 10, 2);
+        // The credential is an ordinary WordPress application password, which core does not scope. These two checks make the ones THIS plugin issues work for
+        // the MCP routes only. A person's own application passwords (any other app id) are untouched.
+        add_action('wp_authenticate_application_password_errors', [self::class, 'refuseOutsideRest'], 10, 3);
+        add_filter('rest_request_before_callbacks', [self::class, 'limitToMcpRoutes'], 10, 3);
+    }
+
+    /** Core accepts application passwords on REST and XML-RPC. This credential is refused on XML-RPC and on any other web context. */
+    public static function refuseOutsideRest($error, $user = null, $item = []): void
+    {
+        $ours = is_array($item) && hash_equals(McpAccess::APP_ID, (string) ($item['app_id'] ?? ''));
+        $rest = defined('REST_REQUEST') && REST_REQUEST;
+        if ($ours && $error instanceof \WP_Error && !$rest && (PHP_SAPI !== 'cli' || (defined('XMLRPC_REQUEST') && XMLRPC_REQUEST))) {
+            $error->add('taipb_mcp_scope', 'This connection only works with the AI Page Builder MCP routes.');
+        }
+    }
+
+    /**
+     * @param mixed $response
+     * @return mixed
+     */
+    public static function limitToMcpRoutes($response, $handler = null, $request = null)
+    {
+        if (self::scoped() && $request instanceof \WP_REST_Request && !str_starts_with($request->get_route(), self::SCOPE_PREFIX)) {
+            return new \WP_Error('taipb_mcp_scope', 'This connection only works with the AI Page Builder MCP routes.', ['status' => 403]);
+        }
+        return $response;
+    }
+
+    /** True when this request authenticated with a connection this plugin issued (for the current user). */
+    public static function scoped(): bool
+    {
+        return self::$credentialUser > 0 && self::$credentialUser === get_current_user_id() && hash_equals(McpAccess::APP_ID, self::$credentialApp);
     }
 
     /** @param array<string,mixed> $item */
@@ -32,6 +68,7 @@ final class McpGate
     {
         self::$credential = is_array($item) ? (string) ($item['uuid'] ?? '') : '';
         self::$credentialUser = $user instanceof \WP_User ? (int) $user->ID : 0;
+        self::$credentialApp = (string) ($item['app_id'] ?? '');
     }
 
     /** The application password this request authenticated with, '' when it was not an application password (or not for the current user). */
@@ -45,6 +82,7 @@ final class McpGate
     {
         self::$credential = '';
         self::$credentialUser = 0;
+        self::$credentialApp = '';
     }
 
     /** @return true|\WP_Error */

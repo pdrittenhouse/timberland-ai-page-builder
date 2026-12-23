@@ -72,3 +72,12 @@ Rules: a person can hold 10 prepared changes for 30 minutes (applying one frees 
 Consent: the token proves the client received the summary; it is not a human click. The bridge describes `apply_draft` as a tool that overwrites, so clients that ask before running such tools will ask the person. What a client does is up to the client. Every draft is only a draft and can be reviewed in WordPress before anything is published.
 
 Tests: `tests/integration/mcp-draft.php` (run with conversations off) and the two-step run in `mcp-bridge/test/client.mjs`.
+
+## The connection is limited to the MCP routes
+
+A connection made by the plugin (application password with this plugin's app id) is limited by `McpGate`:
+
+- Over REST, any route outside `/taipb/v1/mcp/` answers 403 `taipb_mcp_scope` (including `/batch/v1`, which cannot be used to reach other routes).
+- It is refused as a login on XML-RPC and on any non-REST web request. (The CLI test harness is exempt, since it has no web request; a real HTTP run covers the refusal.)
+- Application passwords made by the person for anything else are not touched.
+- This is the plugin's own check; core has no scoped application passwords. Tests: `tests/integration/mcp-scope.php` and a real-HTTP run kept outside the repository.

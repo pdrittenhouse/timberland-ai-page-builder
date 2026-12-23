@@ -4,13 +4,16 @@ This connects an AI client you already use (Claude Code, Claude Desktop, or anot
 
 What a connected client can do: read pages, blocks, patterns, media details and Figma frames the person could already see, check block markup, and make or update **draft** pages. It cannot publish, delete, or change a published page. See `mcp-access.md` for the exact rules and routes.
 
-## Read this first: what the connection secret is
+## What the connection secret can do
 
-The secret the plugin issues is a normal WordPress **application password** for the person. **Today it is not limited to the MCP routes.** Anyone holding it can use it for anything that person's account can do over the WordPress REST API and XML-RPC, not just the plugin's tools. Treat it like that person's password:
+The secret the plugin issues is a WordPress **application password** for the person, but a **restricted** one: the plugin only lets a connection it made reach its own MCP routes (`/taipb/v1/mcp/...`). Over the REST API every other route answers 403, and it is refused on XML-RPC and any other web entry that accepts application passwords. A person's own application passwords (made in their profile for other tools) are not affected.
+
+Still treat it like a password:
 
 - Keep it in a file only they can read (mode 600), never in a repository, chat or screenshot.
-- The plugin's own routes check it again on every call (switch on, person approved, this exact credential), and an administrator can remove access at any time, which stops those routes at once. The **Remove access** form ticks "also delete the application password" by default; leave it ticked when the person should no longer have any API access, because an unticked box leaves the password working for everything except the plugin's routes. Switching MCP off for everyone, or changing someone's role so they are no longer eligible, also leaves their application password in place: delete the connection first (or revoke it in their profile).
-- Restricting the credential to the MCP routes is possible; it has been measured but is not built yet. See the feasibility notes kept with the project. Until then, approve only people you would trust with their own login over the API.
+- Inside the MCP routes it acts as the person: it reads what they can edit and makes drafts as them.
+- The plugin's routes check it again on every call (switch on, person approved, this exact credential). An administrator can remove access at any time, which stops those routes at once. The **Remove access** form ticks "also delete the application password" by default; leave it ticked unless there is a reason. Switching MCP off for everyone, or changing someone's role so they are no longer eligible, leaves the password in place, though it stays unable to reach anything but the (refusing) MCP routes.
+- The restriction is the plugin's own check, not a WordPress feature. It was tested on REST and XML-RPC; it does not cover an entry point a third-party plugin adds that accepts application passwords by itself.
 
 ## Turn it on (administrator)
 
