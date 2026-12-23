@@ -115,4 +115,47 @@ $noAccess = false; try { add_filter('wp_die_handler', fn() => function ($m) { th
 ok($noAccess, 'a person with no access and nothing to review cannot open the screen');
 remove_all_filters('wp_die_handler');
 wp_set_current_user($ed2); ok(McpAdmin::bubble() !== '' && str_contains(McpAdmin::bubble(), 'count-'), 'the menu shows a count for a reviewer');
+
+// ---- Review 56 follow-ups ----
+add_filter('wp_die_handler', fn() => function ($m) { throw new RuntimeException('died'); });
+// A reviewer whose role is not in the MCP role list can still open the screen and decide.
+$origSettings = get_option('taipb_settings', false); $opts = (array) $origSettings; $opts['allowed_roles'] = ['administrator']; update_option('taipb_settings', $opts);
+ok(!McpRuntime::eligible($ed2) && McpReview::hasOpen(), 'the second editor is not eligible for MCP under the narrowed role list, and a request is open');
+wp_set_current_user($ed2); wp_cache_flush();
+ok(McpAdmin::mayOpen($ed2) === true, 'a person who can decide an open request may open the screen even without MCP eligibility');
+ob_start(); McpAdmin::render(); $inel = ob_get_clean();
+ok(str_contains($inel, 'Review queue') && str_contains($inel, 'Approve and apply'), 'and sees the queue');
+wp_set_current_user($sub); ok(McpAdmin::mayOpen($sub) === false && McpAdmin::bubble() === '', 'a subscriber may not, and sees no count');
+$origSettings === false ? delete_option('taipb_settings') : update_option('taipb_settings', $origSettings);
+
+// Other people's requests reach a connection without who asked; the connection's own keep it.
+$as($ed2, 'rr_editor2', $secret2);
+$theirs = array_values(array_filter(call('GET', '/mcp/reviews')->get_data()['requests'], fn($r) => $r['request_id'] === $rid2));
+ok(count($theirs) === 1 && $theirs[0]['requester'] === '' && $theirs[0]['requester_id'] === 0, 'list_reviews leaves out who asked for other people\'s requests');
+$as($ed, 'rr_editor', $secret);
+$mine = array_values(array_filter(call('GET', '/mcp/reviews')->get_data()['requests'], fn($r) => $r['request_id'] === $rid2));
+ok($mine[0]['requester_id'] === $ed, 'and keeps it for their own');
+ok(call('GET', '/mcp/reviews/' . strtoupper($rid2))->get_status() === 200 && is_array(McpReview::get(strtoupper($rid2), $ed)), 'a request id in capitals still finds the request');
+
+// An apply repeated while the approval is running is still waiting, not finished.
+$d = call('POST', '/mcp/drafts/prepare', ['title' => 'Mid approval', 'markup' => $para('mid')])->get_data();
+$r3 = call('POST', '/mcp/drafts/apply', ['prepared_id' => $d['prepared_id'], 'token' => $d['token']])->get_data()['request_id'];
+$wpdb->update(McpRuntime::reviewTable(), ['status' => 'approving', 'decided_at' => time()], ['id' => $r3]);
+$mid = call('POST', '/mcp/drafts/apply', ['prepared_id' => $d['prepared_id'], 'token' => $d['token']]);
+ok($mid->get_status() === 202 && $mid->get_data()['pending_review'] === true, 'an apply repeated while the approval is running answers as still waiting');
+$wpdb->update(McpRuntime::reviewTable(), ['status' => 'pending'], ['id' => $r3]);
+
+// Invalid days: nothing changes.
+set_current_screen('dashboard'); add_filter('wp_redirect', function ($l) { throw new RuntimeException('redirected'); });
+wp_set_current_user($admin);
+$daysBefore = McpReview::days();
+$bad = $form(['taipb_mcp' => 'review_switch', 'subject' => 0, 'enabled' => '0', 'days' => '500', 'taipb_blog' => $blog, '_taipb_nonce' => wp_create_nonce('taipb_mcp_review_switch_0')]);
+ok($bad === 'redirected' && McpReview::configured() === true && McpReview::days() === $daysBefore, 'an out-of-range number of days changes nothing, not even the switch');
+
+// Every stored text field is escaped when shown.
+$wpdb->update(McpRuntime::reviewTable(), ['status' => 'declined', 'note' => '<i>NOTE</i><script>n()</script>', 'result' => wp_json_encode(['message' => '<b>RESULT</b><script>r()</script>']),
+    'detail' => wp_json_encode(['title' => 'T', 'summary' => 'S', 'diff' => [], 'warnings' => ['<u>WARN</u><script>w()</script>'], 'impact' => ['shared' => true, 'known_uses' => 1, 'complete' => true, 'listed' => [['title' => '<em>USE</em><script>u()</script>']], 'not_scanned' => ['<s>MISS</s><script>m()</script>']]])], ['id' => $rid2]);
+wp_set_current_user($admin); $_POST = []; unset($_GET['page']); $_SERVER['REQUEST_METHOD'] = 'GET';
+ob_start(); McpAdmin::render(); $esc = ob_get_clean();
+ok(str_contains($esc, 'NOTE') && str_contains($esc, 'RESULT') && str_contains($esc, 'WARN') && str_contains($esc, 'USE') && str_contains($esc, 'MISS') && !preg_match('#<(script|i|b|u|em|s)>#', substr($esc, (int) strpos($esc, 'Review queue'))), 'reviewer note, result, warnings and impact text are all shown as text');
 echo "ALL OK\n";

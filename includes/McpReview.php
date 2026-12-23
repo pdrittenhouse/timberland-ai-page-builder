@@ -181,10 +181,12 @@ final class McpReview
      *
      * @return list<array<string,mixed>>
      */
-    public static function listFor(int $viewer, int $limit = 50): array
+    public static function listFor(int $viewer, int $limit = 50, bool $expire = true): array
     {
         global $wpdb;
-        self::expireDue();
+        if ($expire) {
+            self::expireDue();
+        }
         // Open requests first (never crowded out by newer closed ones), then the most recent closed ones.
         $open = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 500", McpRuntime::reviewTable()), ARRAY_A);
         $own = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 100", McpRuntime::reviewTable(), $viewer), ARRAY_A);
@@ -212,7 +214,7 @@ final class McpReview
     /** Open requests the viewer could approve (for a badge). */
     public static function pendingFor(int $viewer): int
     {
-        return count(array_filter(self::listFor($viewer, 200), static fn(array $r): bool => $r['can_decide'] === true));
+        return count(array_filter(self::listFor($viewer, 200, false), static fn(array $r): bool => $r['can_decide'] === true)); // no writes: this runs for the menu on page loads
     }
 
     /**
@@ -352,10 +354,11 @@ final class McpReview
     private static function byId(string $id): ?array
     {
         global $wpdb;
+        $id = strtolower($id);
         if (!wp_is_uuid($id, 4)) {
             return null;
         }
-        $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE id = %s', McpRuntime::reviewTable(), strtolower($id)), ARRAY_A);
+        $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE id = %s', McpRuntime::reviewTable(), $id), ARRAY_A);
         return is_array($row) ? $row : null;
     }
 

@@ -30,12 +30,19 @@ final class McpAdmin
         if (!McpRuntime::enabled()) {
             return '';
         }
+        static $reviews = []; // the menu asks twice per page load
+        $me = get_current_user_id();
         $n = current_user_can('manage_options') ? McpAccess::pendingCount() : 0;
-        if (McpReview::hasOpen()) {
-            $n += McpReview::pendingFor(get_current_user_id());
-        }
+        $reviews[$me] ??= McpReview::hasOpen() ? McpReview::pendingFor($me) : 0;
+        $n += $reviews[$me];
         return $n > 0 ? sprintf(' <span class="awaiting-mod count-%1$d"><span class="pending-count" aria-hidden="true">%1$d</span><span class="screen-reader-text">%2$s</span></span>',
             $n, esc_html(sprintf(_n('%d MCP item waiting', '%d MCP items waiting', $n, 'timberland-ai-page-builder'), $n))) : '';
+    }
+
+    /** May this person open the screen? Administrators, anyone eligible for MCP, anyone with an access row, and anyone with a request to look at. */
+    public static function mayOpen(int $me): bool
+    {
+        return current_user_can('manage_options') || McpRuntime::eligible($me) || McpAccess::get($me) !== null || (McpReview::hasOpen() && McpReview::listFor($me, 1, false) !== []);
     }
 
     /** One value from the posted form, unslashed and sanitised. Callers have verified the nonce (handle()) before reading anything. */
@@ -106,12 +113,15 @@ final class McpAdmin
             case 'review_switch':
                 $want = '1' === self::post('enabled');
                 $days = absint(self::post('days'));
-                $okSwitch = McpReview::setRequired($want, $me);
-                $okDays = $days === 0 || McpReview::setDays($days, $me);
-                if ($okSwitch && $okDays) {
-                    $done = $want ? 'Review is required. Applies from MCP now wait for a person to approve them on this screen.' : 'Review is not required. Applies from MCP write directly again; requests already waiting stay in the queue.';
+                if ($days !== 0 && ($days < McpReview::MIN_DAYS || $days > McpReview::MAX_DAYS)) {
+                    $result = new \WP_Error('x', 'Choose a number of days from ' . McpReview::MIN_DAYS . ' to ' . McpReview::MAX_DAYS . '. Nothing was changed.');
+                } elseif (!McpReview::setRequired($want, $me)) {
+                    $result = new \WP_Error('x', 'The TAIPB_MCP_REVIEW setting in wp-config.php decides this switch.');
                 } else {
-                    $result = new \WP_Error('x', !$okSwitch ? 'The TAIPB_MCP_REVIEW setting in wp-config.php decides this switch.' : 'Choose a number of days from ' . McpReview::MIN_DAYS . ' to ' . McpReview::MAX_DAYS . ' (or the TAIPB_MCP_REVIEW_DAYS setting decides it).');
+                    if ($days !== 0) {
+                        McpReview::setDays($days, $me);
+                    }
+                    $done = $want ? 'Review is required. Applies from MCP now wait for a person to approve them on this screen.' : 'Review is not required. Applies from MCP write directly again; requests already waiting stay in the queue.';
                 }
                 break;
             case 'notify':
@@ -193,7 +203,11 @@ final class McpAdmin
             self::notify(false, $out->get_error_message());
         } elseif ($verb === 'review_approve' && !in_array($out['status'], ['approved'], true)) {
             $msg = (string) ($out['result']['message'] ?? 'The change was not applied.');
-            self::notify(false, $out['status'] === 'pending' ? 'Not applied yet, and still waiting: ' . $msg : 'Approved, but the change was not applied: ' . $msg);
+            self::notify(false, match ($out['status']) {
+                'pending' => 'Not applied yet, and still waiting: ' . $msg,
+                'uncertain' => 'The outcome is unknown: the change may or may not have been saved. Check the page or pattern, then approve again if needed. ' . $msg,
+                default => 'Approved, but the change was not applied: ' . $msg,
+            });
         } else {
             self::notify(true, match ($verb) {
                 'review_approve' => 'Approved. The change was applied as a draft or saved pattern, as the person who asked.',
@@ -242,7 +256,7 @@ final class McpAdmin
     {
         $me = get_current_user_id();
         $admin = current_user_can('manage_options');
-        if (!$admin && !McpRuntime::eligible($me) && McpAccess::get($me) === null && McpReview::listFor($me, 1) === []) {
+        if (!self::mayOpen($me)) {
             wp_die(esc_html__('You are not allowed to see this page.', 'timberland-ai-page-builder'), '', ['response' => 403]);
         }
         $notice = get_transient('taipb_mcp_notice_' . $me);
@@ -314,7 +328,8 @@ final class McpAdmin
             $o .= '<p>The <code>TAIPB_MCP_REVIEW</code> setting in <code>wp-config.php</code> controls review: it is <strong>' . (McpReview::configured() ? 'required' : 'not required') . '</strong>.</p>';
         } else {
             $o .= self::form('review_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpReview::configured() ? ' checked' : '') . '> Require review for changes made over MCP</label></p>'
-                . '<p><label>Requests expire after <input type="number" name="days" min="' . McpReview::MIN_DAYS . '" max="' . McpReview::MAX_DAYS . '" value="' . McpReview::days() . '" class="small-text"> days</label></p>'
+                . (defined('TAIPB_MCP_REVIEW_DAYS') ? '<p>Requests expire after <strong>' . McpReview::days() . '</strong> days (set by <code>TAIPB_MCP_REVIEW_DAYS</code> in wp-config.php).</p>'
+                    : '<p><label>Requests expire after <input type="number" name="days" min="' . McpReview::MIN_DAYS . '" max="' . McpReview::MAX_DAYS . '" value="' . McpReview::days() . '" class="small-text"> days</label></p>')
                 . '<p class="description">Off by default. When on, applying a prepared change over MCP saves nothing: it waits here for a person who could make that change themselves (administrators and editors for anyone\'s, others for their own) to approve it. Approving applies it as the person who asked. A person can approve their own request; the approval is made on this signed-in screen, which an MCP connection cannot reach. Nothing is applied when a request expires.</p>'
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }

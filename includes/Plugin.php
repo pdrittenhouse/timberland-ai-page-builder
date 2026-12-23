@@ -149,7 +149,7 @@ class Plugin
         $conversations = ConversationDashboard::available();
         $admin = current_user_can('manage_options');
         // Anyone who could ask for MCP access gets the section too, for their own status (it says plainly when MCP is off).
-        $mcp = $admin || McpRuntime::eligible(get_current_user_id());
+        $mcp = McpAdmin::mayOpen(get_current_user_id());
         if (!$conversations && !$admin && !$mcp) {
             return;
         }

@@ -393,7 +393,7 @@ final class McpRestController
         if (is_wp_error($out)) {
             return $out;
         }
-        $waiting = in_array($out['status'], ['pending', 'uncertain'], true);
+        $waiting = in_array($out['status'], ['pending', 'approving', 'uncertain'], true);
         $out['pending_review'] = $waiting;
         $out['next'] = $waiting
             ? 'Nothing has been saved. A person must approve this request on the site (AI Page Builder > MCP Access). Tell the person it is waiting, and use check_review to see the outcome. You cannot approve it.'
@@ -405,7 +405,10 @@ final class McpRestController
 
     public function handle_reviews(\WP_REST_Request $request): \WP_REST_Response
     {
-        return $this->respond(['note' => self::DATA_NOTE, 'review_required' => McpReview::required(), 'requests' => McpReview::listFor(get_current_user_id(), 50),
+        $me = get_current_user_id();
+        // Other people's requests are shown without who asked: the client can't act on that, and it is not its to know.
+        $rows = array_map(static fn(array $r): array => $r['requester_id'] === $me ? $r : array_merge($r, ['requester' => '', 'requester_id' => 0]), McpReview::listFor($me, 50));
+        return $this->respond(['note' => self::DATA_NOTE, 'review_required' => McpReview::required(), 'requests' => $rows,
             'scope' => 'your own requests, and requests from others that your account could approve on the site']);
     }
 
