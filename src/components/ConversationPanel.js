@@ -155,7 +155,9 @@ export default function ConversationPanel({ postId, postType }) {
                 data: { message: text, revision: current.revision, scope, content: serialize(sent.blocks) },
             });
             setView(next);
-            setText('');
+            // Clear what was sent, but keep anything added to the box while the turn was running (e.g. from the library).
+            const sentText = text;
+            setText((prev) => (prev === sentText ? '' : prev.startsWith(sentText) ? prev.slice(sentText.length).replace(/^\s+/, '') : prev));
             // A question leaves the earlier proposal as it was: it is still tied to the blocks it was written for, and its applied state stands.
             if (!(next.messages.length && next.messages[next.messages.length - 1].kind === 'question')) {
                 sentIds.current = sent.ids;
