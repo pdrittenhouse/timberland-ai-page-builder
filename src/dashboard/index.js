@@ -585,6 +585,121 @@ function Library({ onAsk }) {
     );
 }
 
+function BlockLibrary({ onAsk }) {
+    const [search, setSearch] = useState('');
+    const [term, setTerm] = useState('');
+    const [category, setCategory] = useState('');
+    const [page, setPage] = useState(1);
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [open, setOpen] = useState(null);
+    const [detail, setDetail] = useState(null);
+    const [fields, setFields] = useState(null);
+    const [detailError, setDetailError] = useState('');
+    const latest = useRef(0);
+    const detailRef = useRef(0);
+    const headingRef = useRef(null);
+
+    useEffect(() => {
+        const mine = ++latest.current;
+        setData(null);
+        setError('');
+        const q = 'search=' + encodeURIComponent(term) + '&category=' + encodeURIComponent(category) + '&page=' + page;
+        apiFetch({ path: '/taipb/v1/blocks/library?' + q })
+            .then((d) => mine === latest.current && setData(d))
+            .catch((e) => mine === latest.current && setError(errorText(e)));
+    }, [term, category, page]);
+
+    const show = async (row) => {
+        const mine = ++detailRef.current;
+        setOpen(row);
+        setDetail(null);
+        setFields(null);
+        setDetailError('');
+        setTimeout(() => headingRef.current && headingRef.current.focus(), 0);
+        try {
+            const d = await apiFetch({ path: '/taipb/v1/blocks/library/item?name=' + encodeURIComponent(row.name) });
+            const f = await apiFetch({ path: '/taipb/v1/blocks/fields?block=' + encodeURIComponent(row.name) + '&limit=40' });
+            if (mine === detailRef.current) {
+                setDetail(d);
+                setFields(f);
+            }
+        } catch (e) {
+            if (mine === detailRef.current) {
+                setDetailError(errorText(e));
+            }
+        }
+    };
+
+    const tierText = (p) => p.tier + (p.id && p.id !== p.tier ? ' (' + p.id + ')' : '') + (p.overridden ? ', overriding ' + p.registered_in : '');
+    const list = fields && fields.contract && Array.isArray(fields.contract.fields) ? fields.contract.fields : [];
+
+    return (
+        <div className="taipb-library">
+            <form className="taipb-library-filters" onSubmit={(e) => { e.preventDefault(); setPage(1); setTerm(search.trim()); }} role="search">
+                <label htmlFor="taipb-blk-cat">Category </label>
+                <select id="taipb-blk-cat" value={category} onChange={(e) => { setPage(1); setCategory(e.target.value); }}>
+                    <option value="">All</option>
+                    {data && data.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <label htmlFor="taipb-blk-search"> Search </label>
+                <input id="taipb-blk-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <button type="submit" className="button">Search</button>
+            </form>
+            {error && <p className="taipb-bad" role="alert">{error}</p>}
+            {!data && !error && <p>Loading…</p>}
+            {data && (
+                <div className="taipb-library-body">
+                    <p aria-live="polite">{n(data.total)} block(s). {data.total === 0 && 'Nothing matched.'}</p>
+                    <ul className="taipb-library-list">
+                        {data.blocks.map((b) => (
+                            <li key={b.name}>
+                                <button type="button" className={'taipb-item' + (open && open.name === b.name ? ' is-active' : '')} aria-current={open && open.name === b.name ? 'true' : undefined} onClick={() => show(b)}>
+                                    <strong>{b.title}</strong>
+                                    <small>{b.name} · {b.is_container ? 'container' : 'leaf'} · {tierText(b.provenance)}</small>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                    <div className="taipb-paging">
+                        <button type="button" className="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+                        <button type="button" className="button" disabled={!data.has_more} onClick={() => setPage(page + 1)}>Next</button>
+                    </div>
+                </div>
+            )}
+            {open && (
+                <section className="taipb-library-detail" aria-label="Block details">
+                    <h3 tabIndex={-1} ref={headingRef}>{open.title}</h3>
+                    <p><code>{open.name}</code> — {open.is_container ? 'a container (holds other blocks)' : 'a leaf block'}; {n(open.field_count)} field(s).</p>
+                    <p>{open.description}</p>
+                    <p>Supplied by: {tierText(open.provenance)}.</p>
+                    {open.best_for && <p><strong>Best for:</strong> {open.best_for}</p>}
+                    {detailError && <p className="taipb-bad" role="alert">{detailError}</p>}
+                    {!detail && !detailError && <p>Loading details…</p>}
+                    {detail && (
+                        <div>
+                            {detail.avoid_when && <p><strong>Avoid when:</strong> {detail.avoid_when}</p>}
+                            <p>
+                                Placement: {detail.placement.parent.length ? 'only inside ' + detail.placement.parent.join(', ') : 'no required parent'};
+                                {' '}{detail.placement.ancestor.length ? 'needs an ancestor of ' + detail.placement.ancestor.join(', ') : 'no required ancestor'};
+                                {' '}{detail.placement.allowed_blocks.length ? 'accepts only ' + detail.placement.allowed_blocks.join(', ') : 'accepts any child block'}.
+                            </p>
+                            {detail.usage_notes && <details><summary>Usage notes</summary><p>{detail.usage_notes}</p></details>}
+                            {detail.configuration && <details><summary>Configuration notes</summary><p>{detail.configuration}</p></details>}
+                            <details>
+                                <summary>Fields ({list.length} shown of {n(open.field_count)})</summary>
+                                <ul>{list.map((f) => <li key={f.name}><code>{f.name}</code> ({f.type})</li>)}</ul>
+                            </details>
+                            <p className="taipb-warnings">Preview: {detail.preview.reason}</p>
+                        </div>
+                    )}
+                    <button type="button" className="button button-primary" onClick={() => onAsk('Use the "' + open.title + '" block (' + open.name + ') where it fits. ')}>Ask the assistant about it</button>
+                </section>
+            )}
+        </div>
+    );
+}
+
 function App() {
     const [view, setView] = useState('conversations');
     const [seed, setSeed] = useState('');
@@ -594,8 +709,9 @@ function App() {
                 <button type="button" className={'button' + (view === 'conversations' ? ' button-primary' : '')} aria-pressed={view === 'conversations'} onClick={() => setView('conversations')}>Conversations</button>
                 <button type="button" className={'button' + (view === 'usage' ? ' button-primary' : '')} aria-pressed={view === 'usage'} onClick={() => setView('usage')}>Usage</button>
                 <button type="button" className={'button' + (view === 'library' ? ' button-primary' : '')} aria-pressed={view === 'library'} onClick={() => setView('library')}>Patterns</button>
+                <button type="button" className={'button' + (view === 'blocks' ? ' button-primary' : '')} aria-pressed={view === 'blocks'} onClick={() => setView('blocks')}>Blocks</button>
             </div>
-            {view === 'usage' ? <Usage /> : view === 'library' ? <Library onAsk={(t) => { setSeed(t); setView('conversations'); }} /> : <Conversations seed={seed} onSeedUsed={() => setSeed('')} />}
+            {view === 'usage' ? <Usage /> : view === 'library' ? <Library onAsk={(t) => { setSeed(t); setView('conversations'); }} /> : view === 'blocks' ? <BlockLibrary onAsk={(t) => { setSeed(t); setView('conversations'); }} /> : <Conversations seed={seed} onSeedUsed={() => setSeed('')} />}
         </div>
     );
 }

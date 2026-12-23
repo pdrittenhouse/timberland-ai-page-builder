@@ -243,6 +243,7 @@ class Plugin
         $controller->register_routes();
         (new ConversationRestController())->register_routes();
         (new PatternRestController())->register_routes();
+        (new BlockLibraryRestController())->register_routes();
     }
 
     public function enqueue_editor_assets(): void

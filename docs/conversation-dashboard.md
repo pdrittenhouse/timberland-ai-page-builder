@@ -15,3 +15,7 @@ A retry keeps the claim's original start time, so ten minutes after the first at
 ## Patterns tab
 
 The **Patterns** tab browses the site's patterns (see [pattern-library.md](pattern-library.md)): filter by kind (synced, unsynced, registered in code), search, and open one to see what inserting it does, the blocks it uses (and any that are not available on this site), and for a synced pattern where it is used, with what that count does and does not cover. **Ask the assistant to use it** opens a new conversation with an editable starting message that names the pattern and whether to use it as a reference or a copy. Nothing in this tab changes a pattern.
+
+## Blocks tab
+
+The **Blocks** tab browses the site's blocks (see [block-library.md](block-library.md)): search, category, which tier supplies each block, placement rules, curated guidance, fields, and a plain statement that no preview exists. **Ask the assistant about it** opens a new conversation with an editable starting message.
