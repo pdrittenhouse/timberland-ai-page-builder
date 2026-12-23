@@ -41,7 +41,7 @@ Use a fresh synthetic WordPress install with local environment type, database na
 
 From a CLI-only harness define TAIPB_SYNTHETIC_TEST as true, bootstrap the disposable wp-load.php, select the synthetic administrator with wp_set_current_user and include tests/integration/conversation.php. Run with TAIPB_CONVERSATIONS set to false and true before bootstrap, repeating with Extended absent, present with revisions disabled and present with revisions enabled. The suite writes synthetic data including a published test page. Never run against an existing site.
 
-The settings switch has its own script, `tests/integration/settings-switch.php`: boot it with the constant **undefined** (`boot.php unset <script>`), because a defined constant overrides the setting. The permission check in it is a precondition (an editor lacks `manage_options`); the nonce and capability enforcement itself belongs to WordPress's `options.php`.
+The settings switch has its own script, `tests/integration/settings-switch.php`: bootstrap WordPress with `TAIPB_CONVERSATIONS` **not defined** (the harness must not define it), because a defined constant overrides the setting. The permission check in it is a precondition (an editor lacks `manage_options`); the nonce and capability enforcement itself belongs to WordPress's `options.php`.
 
 For a contention check, run two processes of the same enabled harness including tests/integration/concurrent-draft.php with the same fresh UUID as argument 1. Require one replay and one initial result with identical page and receipt IDs.
 

@@ -381,7 +381,7 @@ $stats = $manifest_store->get_stats();
                 <p class="description" id="taipb-conversations-help">
                     Off by default. Turning it on creates this plugin's conversation tables on the next page load, lets the server keep private
                     conversation history and apply reviewed draft changes. There is no chat screen yet: this only switches on the server-side
-                    foundation. Back up the database first. Turning it off stops new conversations and draft writes; existing data is kept until it reaches the retention period below.
+                    foundation. Back up the database first. Turning it off stops new conversations and draft writes; existing conversations are kept until they reach the retention period below (draft retry records stay until uninstall).
                 </p>
             <?php endif; ?>
             <?php if (!TimberlandAIPageBuilder\ConversationRuntime::configured()) : ?>
