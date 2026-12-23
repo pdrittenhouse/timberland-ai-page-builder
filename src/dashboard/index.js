@@ -246,7 +246,7 @@ function Conversation({ uuid, onChanged, onDeleted }) {
     );
 }
 
-function App() {
+function Conversations() {
     const [items, setItems] = useState(null);
     const [page, setPage] = useState(1);
     const [more, setMore] = useState(false);
@@ -333,6 +333,129 @@ function App() {
                     <p>Select a conversation or start a new one. Nothing is saved to your site until you review a proposal and create a draft.</p>
                 )}
             </div>
+        </div>
+    );
+}
+
+const n = (v) => Number(v).toLocaleString();
+
+function money(currency, v, complete) {
+    let text;
+    try {
+        text = new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 4 }).format(v);
+    } catch (e) {
+        text = currency + ' ' + Number(v).toFixed(4);
+    }
+    return (complete ? '≈ ' : 'at least ≈ ') + text;
+}
+
+function UsageTable({ caption, first, rows, currency }) {
+    if (!rows || rows.length === 0) {
+        return null;
+    }
+    return (
+        <table className="widefat striped taipb-usage-table">
+            <caption>{caption}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">{first.label}</th>
+                    <th scope="col">Turns</th>
+                    <th scope="col">Calls</th>
+                    <th scope="col">Input</th>
+                    <th scope="col">Output</th>
+                    <th scope="col">Cache read</th>
+                    <th scope="col">Cache write</th>
+                    <th scope="col">Estimated cost</th>
+                </tr>
+            </thead>
+            <tbody>
+                {rows.map((r) => (
+                    <tr key={first.key(r)}>
+                        <th scope="row">{first.text(r)}</th>
+                        <td>{n(r.turns)}</td>
+                        <td>{n(r.calls)}</td>
+                        <td>{n(r.input_tokens)}</td>
+                        <td>{n(r.output_tokens)}</td>
+                        <td>{n(r.cache_read_tokens)}</td>
+                        <td>{n(r.cache_write_tokens)}</td>
+                        <td>{r.rated === false ? 'No rate for this model' : money(currency, r.cost, r.cost_complete)}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    );
+}
+
+function Usage() {
+    const [days, setDays] = useState(30);
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const latest = useRef(0);
+
+    useEffect(() => {
+        const mine = ++latest.current;
+        setData(null);
+        apiFetch({ path: BASE + '/usage?days=' + days })
+            .then((d) => {
+                if (mine === latest.current) {
+                    setData(d);
+                    setError('');
+                }
+            })
+            .catch((e) => {
+                if (mine === latest.current) {
+                    setError(errorText(e));
+                }
+            });
+    }, [days]);
+
+    const t = data && data.totals;
+    return (
+        <div className="taipb-usage">
+            <p>
+                <label htmlFor="taipb-usage-days">Period </label>
+                <select id="taipb-usage-days" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                    <option value={7}>Last 7 days</option>
+                    <option value={30}>Last 30 days</option>
+                    <option value={90}>Last 90 days</option>
+                    <option value={365}>Last 365 days</option>
+                </select>
+            </p>
+            {error && <p className="taipb-bad" role="alert">{error}</p>}
+            {!data && !error && <p>Loading…</p>}
+            {data && (
+                <div aria-live="polite">
+                    <p>
+                        {data.scope === 'site' ? 'Whole site, all users.' : 'Your own usage.'} {n(t.turns)} turns, {n(t.calls)} provider calls.
+                        {' '}Tokens: {n(t.input_tokens)} input, {n(t.output_tokens)} output, {n(t.cache_read_tokens)} cache read, {n(t.cache_write_tokens)} cache write.
+                        {' '}<strong>Estimated cost: {money(data.currency, t.cost, t.cost_complete)}</strong>
+                    </p>
+                    {t.unknown_figures > 0 && <p className="taipb-warnings">{n(t.unknown_figures)} figure(s) were not reported by the provider and are not counted as zero, so cost may be higher.</p>}
+                    {data.truncated && <p className="taipb-warnings">Only the {n(data.conversations_scanned)} most recently active conversations were read; totals are partial.</p>}
+                    <UsageTable caption="By model" first={{ label: 'Model', key: (r) => r.model, text: (r) => r.model }} rows={data.by_model} currency={data.currency} />
+                    <UsageTable caption="By day (UTC)" first={{ label: 'Day', key: (r) => r.day, text: (r) => r.day }} rows={data.by_day} currency={data.currency} />
+                    <UsageTable caption="By user" first={{ label: 'User', key: (r) => r.user, text: (r) => r.name }} rows={data.by_user} currency={data.currency} />
+                    <UsageTable caption="Most expensive conversations" first={{ label: 'Conversation', key: (r) => r.uuid, text: (r) => r.title || 'Untitled' }} rows={data.top_conversations} currency={data.currency} />
+                    <h3>How to read this</h3>
+                    <ul>
+                        {data.notes.map((note) => <li key={note}>{note}</li>)}
+                        <li>Rates ({data.currency} per million tokens) from: {data.rates.source}, written down {data.rates.effective}.</li>
+                    </ul>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function App() {
+    const [view, setView] = useState('conversations');
+    return (
+        <div>
+            <div className="taipb-tabs" role="group" aria-label="Dashboard view">
+                <button type="button" className={'button' + (view === 'conversations' ? ' button-primary' : '')} aria-pressed={view === 'conversations'} onClick={() => setView('conversations')}>Conversations</button>
+                <button type="button" className={'button' + (view === 'usage' ? ' button-primary' : '')} aria-pressed={view === 'usage'} onClick={() => setView('usage')}>Usage</button>
+            </div>
+            {view === 'usage' ? <Usage /> : <Conversations />}
         </div>
     );
 }

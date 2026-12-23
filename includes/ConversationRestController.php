@@ -57,6 +57,11 @@ final class ConversationRestController
                     'post_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0],
                 ]],
         ]);
+        // Usage totals: everyone sees their own; administrators (manage_options) also see the whole site by user.
+        register_rest_route(self::NAMESPACE, '/conversations/usage', [
+            'methods' => 'GET', 'callback' => [$this, 'handle_usage'], 'permission_callback' => [$this, 'can_converse'],
+            'args' => ['days' => ['type' => 'integer', 'default' => 30, 'minimum' => 1, 'maximum' => UsageReport::MAX_DAYS]],
+        ]);
         register_rest_route(self::NAMESPACE, '/conversations/' . $uuid, [
             ['methods' => 'GET', 'callback' => [$this, 'handle_load'], 'permission_callback' => [$this, 'can_converse']],
             // Deleting stays available while the switch is off so people can remove their own data.
@@ -86,6 +91,15 @@ final class ConversationRestController
     public function can_converse(): bool
     {
         return is_user_logged_in() && current_user_can('edit_pages') && MarkupGenerator::user_can_generate();
+    }
+
+    public function handle_usage(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $off = $this->off();
+        if ($off instanceof \WP_Error) {
+            return $off;
+        }
+        return $this->respond(UsageReport::report((int) $request->get_param('days'), current_user_can('manage_options')), 200);
     }
 
     public function can_delete(): bool
