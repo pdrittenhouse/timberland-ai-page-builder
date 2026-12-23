@@ -39,6 +39,39 @@ claude mcp add timberland -e TAIPB_SITE_URL=https://your-site.example -e TAIPB_U
 
 By default that adds it for the current project only; add `--scope user` to have it everywhere. The name goes before `-e` because `-e` takes several values.
 
+### Step by step for Claude Code (what worked on a Local site)
+
+1. On the site: **AI Page Builder > MCP Access**, MCP on, ask for access, an administrator approves, then **Make my connection**. The secret is shown once. Keep that tab open until step 3 is done.
+2. On your computer, make a private folder and an empty secret file (nothing in a repository):
+   ```
+   mkdir -p ~/.config/taipb && chmod 700 ~/.config/taipb
+   touch ~/.config/taipb/secret && chmod 600 ~/.config/taipb/secret
+   ```
+3. Paste the secret into that file and save. Only the secret: no label, no quotes. If you lost it, use **Remove access** on the screen (it deletes the application password too), then make a new connection.
+4. Install the bridge once: `cd <plugin>/mcp-bridge && npm ci`.
+5. Tell Claude Code about the server, in one of two ways.
+   - **For one project folder:** put a `.mcp.json` in that folder (not inside a plugin or theme repository), with your own username and absolute paths:
+     ```json
+     {
+       "mcpServers": {
+         "timberland": {
+           "command": "/full/path/to/node",
+           "args": ["/full/path/to/mcp-bridge/server.mjs"],
+           "env": {
+             "TAIPB_SITE_URL": "http://your-site.local",
+             "TAIPB_USER": "your-wp-username",
+             "TAIPB_APP_PASSWORD_FILE": "/Users/you/.config/taipb/secret"
+           }
+         }
+       }
+     }
+     ```
+     Start Claude Code from that folder and approve the project server when it asks. The file holds a path to the secret, never the secret.
+   - **For every project:** the `claude mcp add ... --scope user` command above.
+6. Restart the session (a server added mid-session does not appear until it restarts). `/mcp` should list `timberland` as connected. A first safe check is the `site_info` tool, which only reads.
+
+**If it does not connect:** the bridge prints a short reason and exits. Common causes: the secret file is empty or has extra text; the username does not match the account that made the connection; MCP is off, or your access was removed, on the site; the site address does not match (a Local site is `http://name.local`; other sites must be `https`); `node` is not the one that has the bridge's dependencies (use its full path). Writing pages and patterns needs nothing extra for drafts, and pattern writes need their own switch (next section).
+
 Other clients take the same three environment variables and the command `node /full/path/to/mcp-bridge/server.mjs`. The site address must be `https` (plain `http` works only for local development sites). If the site or the connection is not ready, the bridge prints a short reason and exits instead of starting.
 
 ## Using it
