@@ -50,18 +50,18 @@ final class McpLive
             $out['reasons'][] = 'The page\'s address is not on this site\'s own host, so nothing was requested.';
             return $out;
         }
-        $key = 'taipb_live_wait_' . $viewer; // add_option is atomic (a unique key), so two checks at once cannot both pass
-        if (!add_option($key, time(), '', false)) {
-            if (time() - (int) get_option($key, 0) < self::WAIT) {
-                return new \WP_Error('taipb_mcp_rate_limited', 'A live check was made a moment ago. Wait ' . self::WAIT . ' seconds and try again.', ['status' => 429]);
-            }
-            update_option($key, time(), false);
-        }
         $portOf = static fn(array $u): int => (int) ($u['port'] ?? (strtolower((string) ($u['scheme'] ?? '')) === 'https' ? 443 : 80));
         if (strtolower((string) ($own['scheme'] ?? '')) !== strtolower((string) $target['scheme']) || $portOf($own) !== $portOf($target) || isset($target['user']) || isset($target['pass'])) {
             $out['verdict'] = 'unknown';
             $out['reasons'][] = 'The page\'s address does not use this site\'s own scheme and port, so nothing was requested.';
             return $out;
+        }
+        $key = 'taipb_live_wait_' . $viewer; // a simple limit, not a lock: two checks landing together may both pass (at most a couple of requests to this site itself)
+        if (!add_option($key, time(), '', false)) {
+            if (time() - (int) get_option($key, 0) < self::WAIT) {
+                return new \WP_Error('taipb_mcp_rate_limited', 'A live check was made a moment ago. Wait ' . self::WAIT . ' seconds and try again.', ['status' => 429]);
+            }
+            update_option($key, time(), false);
         }
         $out['url'] = $url;
         $probe = self::fetch($url);
@@ -88,6 +88,13 @@ final class McpLive
         foreach (self::HEADERS as $name) {
             $value = wp_remote_retrieve_header($response, $name);
             if ($value !== '' && $value !== []) {
+                $headers[$name] = mb_substr(wp_strip_all_tags(is_array($value) ? implode(', ', $value) : (string) $value), 0, 200);
+            }
+        }
+        $all = wp_remote_retrieve_headers($response); // every header whose name mentions a cache is kept, whatever the host calls it (X-Kinsta-Cache, CDN-Cache, Cache-Status, ...)
+        foreach ((is_object($all) && method_exists($all, 'getAll') ? $all->getAll() : (array) $all) as $name => $value) {
+            $name = strtolower((string) $name);
+            if (str_contains($name, 'cache') && !isset($headers[$name]) && $name !== 'cache-control' && count($headers) < 30) {
                 $headers[$name] = mb_substr(wp_strip_all_tags(is_array($value) ? implode(', ', $value) : (string) $value), 0, 200);
             }
         }
@@ -166,12 +173,12 @@ final class McpLive
         if ($cf !== '' && !in_array($cf, ['MISS', 'BYPASS', 'DYNAMIC', 'EXPIRED'], true)) {
             return 'Cloudflare says ' . $cf;
         }
-        foreach (['x-cache' => 'X-Cache', 'x-litespeed-cache' => 'LiteSpeed', 'x-cache-status' => 'X-Cache-Status', 'x-proxy-cache' => 'X-Proxy-Cache'] as $name => $label) {
-            if (isset($h[$name]) && preg_match('/hit|stale|updating|revalidated/i', $h[$name])) {
-                return $label . ': ' . $h[$name];
+        foreach ($h as $name => $value) { // any header that names a cache (not Cache-Control, and not this site's own marker) that says a stored copy was served
+            if (str_contains((string) $name, 'cache') && !in_array($name, ['cache-control', 'x-timberland-cache', 'cf-cache-status'], true) && preg_match('/hit|stale|updating|revalidated/i', (string) $value)) {
+                return $name . ': ' . $value;
             }
         }
-        if (isset($h['x-varnish']) && preg_match('/^\d+\s+\d+/', trim($h['x-varnish']))) {
+        if (isset($h['x-varnish']) && preg_match('/^\d+[\s,]+\d+/', trim($h['x-varnish']))) {
             return 'Varnish served a stored copy';
         }
         return '';

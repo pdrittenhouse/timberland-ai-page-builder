@@ -80,7 +80,7 @@ $r = $run($answer([]));
 ok($r['verdict'] === 'unknown' && str_contains(implode(' ', $r['reasons']), 'no X-Timberland-Cache'), 'no cache header at all is unknown');
 $r = $run($answer(['x-timberland-cache' => 'MISS', 'x-cache' => 'HIT from edge']));
 ok($r['verdict'] === 'unknown', 'MISS with an edge HIT is unknown (a copy in front may be old)');
-foreach (['cf-cache-status' => 'STALE', 'x-litespeed-cache' => 'hit', 'x-cache-status' => 'HIT', 'x-proxy-cache' => 'STALE', 'x-varnish' => '123 456'] as $hn => $hv) {
+foreach (['cache-status' => 'ExampleCDN; hit', 'x-kinsta-cache' => 'HIT', 'cdn-cache' => 'HIT', 'x-fastcgi-cache' => 'HIT', 'x-varnish' => '123, 456', 'cf-cache-status' => 'STALE', 'x-litespeed-cache' => 'hit', 'x-cache-status' => 'HIT', 'x-proxy-cache' => 'STALE', 'x-varnish' => '123 456'] as $hn => $hv) {
     $r = $run($answer(['x-timberland-cache' => 'MISS', $hn => $hv]));
     ok($r['verdict'] === 'unknown', "MISS with $hn: $hv is unknown (a stored copy may have been served)");
 }
