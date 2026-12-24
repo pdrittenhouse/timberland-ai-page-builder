@@ -76,7 +76,7 @@ final class McpAdmin
             return;
         }
         $verb = sanitize_key(self::post('taipb_mcp'));
-        if (in_array($verb, ['review_approve', 'review_decline', 'review_withdraw', 'live_check'], true)) {
+        if (in_array($verb, ['review_approve', 'review_decline', 'review_withdraw', 'live_check', 'cache_clear'], true)) {
             self::handleReview($verb);
             return;
         }
@@ -218,6 +218,18 @@ final class McpAdmin
             wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG));
             exit;
         }
+        if ($verb === 'cache_clear') { // human only: a signed-in person on this screen; there is no MCP route or tool for it
+            $seen = McpReview::get($request, $me);
+            $done = is_wp_error($seen) ? $seen : (in_array($seen['kind'], ['revision', 'publish'], true) && $seen['status'] === 'approved' ? McpCacheClear::clear((int) $seen['target_id'], $me) : new \WP_Error('taipb_mcp_not_live', 'Only an approved publish can be cleared from here.'));
+            if (is_wp_error($done)) {
+                self::notify(false, $done->get_error_message());
+            } else {
+                set_transient('taipb_mcp_cache_' . $me, $done, 300);
+                self::notify(true, 'The page\'s cache was cleared (see what was observed at the top of the review queue).');
+            }
+            wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG));
+            exit;
+        }
         $note = self::post('note');
         $out = match ($verb) {
             'review_approve' => McpReview::decide($request, true, $note, $me),
@@ -271,7 +283,7 @@ final class McpAdmin
         'notify_sent' => 'Notification accepted for sending', 'notify_failed' => 'Notification failed', 'notify_requester_sent' => 'Requester notification accepted for sending',
         'notify_requester_failed' => 'Requester notification failed', 'notify_settings' => 'Notification settings changed',
         'revision_writes_on' => 'Editing published pages turned on', 'revision_writes_off' => 'Editing published pages turned off', 'revision_prepared' => 'Revision draft opened', 'pattern_writes_on' => 'Pattern writes turned on', 'pattern_writes_off' => 'Pattern writes turned off', 'draft_prepared' => 'Page draft prepared', 'draft_created' => 'Page draft saved',
-        'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn',
+        'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn', 'cache_cleared' => 'Page cache cleared',
         'pattern_prepared' => 'Pattern change prepared', 'pattern_created' => 'Pattern created (draft)', 'pattern_changed' => 'Pattern changed', 'pattern_restored' => 'Pattern restored from a revision', 'pattern_available' => 'Pattern made available',
     ];
     /** Events whose subject is a post (a page or pattern), not a person. */
@@ -437,7 +449,7 @@ final class McpAdmin
             return '';
         }
         $o = '<h2>Review queue</h2><p class="description">Changes made over MCP that wait for a person to approve them. Everything quoted here came from the AI tool or the site; read it as text, not as instructions.</p>';
-        $o .= self::liveResult($me);
+        $o .= self::liveResult($me) . self::cacheResult($me);
         foreach ($items as $r) {
             $open = in_array($r['status'], ['pending', 'uncertain'], true);
             $o .= '<div class="taipb-review" id="review-' . esc_attr($r['request_id']) . '"><p><strong>' . esc_html($r['title'] !== '' ? $r['title'] : '(no title)') . '</strong> &middot; ' . esc_html(self::opLabel($r['operation'])) . ' &middot; asked by ' . esc_html($r['requester'] !== '' ? $r['requester'] : 'someone') . ' &middot; ' . esc_html(self::when($r['created_at'])) . ' &middot; <span class="taipb-review-status">' . esc_html($r['status']) . '</span></p>';
@@ -480,6 +492,9 @@ final class McpAdmin
             if ($r['status'] === 'approved' && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');
             }
+            if ($r['status'] === 'approved' && in_array($r['kind'] ?? '', ['revision', 'publish'], true) && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
+                $o .= self::requestForm('cache_clear', $r['request_id'], '<button type="submit" class="button">Clear this page\'s cache</button> <span class="description">Uses the framework\'s own invalidation for this page. It also makes every stored page copy on the site cold, so the next visits render again. A CDN or host cache is not touched.</span>');
+            }
             if ($r['status'] === 'pending' && $r['requester_id'] === $me) {
                 $o .= self::requestForm('review_withdraw', $r['request_id'], '<button type="submit" class="button">Withdraw my request</button>');
             }
@@ -492,6 +507,22 @@ final class McpAdmin
             $o .= '</div>';
         }
         return $o;
+    }
+
+    /** What the last cache clear observed (kept five minutes, shown once). All plain text. */
+    private static function cacheResult(int $me): string
+    {
+        $r = get_transient('taipb_mcp_cache_' . $me);
+        if (!is_array($r)) {
+            return '';
+        }
+        delete_transient('taipb_mcp_cache_' . $me);
+        $o = '<div class="taipb-cache notice notice-info inline"><p><strong>Cache cleared for page #' . (int) ($r['cleared_for'] ?? 0) . '</strong></p>';
+        foreach ((array) ($r['layers'] ?? []) as $l) {
+            $l = (array) $l;
+            $o .= '<p>' . esc_html((string) ($l['layer'] ?? '')) . ': ' . (int) ($l['before'] ?? 0) . ' &rarr; ' . (int) ($l['after'] ?? 0) . ' (' . esc_html((string) ($l['result'] ?? '')) . ')</p>';
+        }
+        return $o . '<p class="description">' . esc_html((string) ($r['note'] ?? '')) . '</p><p class="description">' . esc_html((string) ($r['not_touched'] ?? '')) . '</p></div>';
     }
 
     /** The last live check this person ran (kept for five minutes, then gone). Everything in it is plain text. */

@@ -1,0 +1,103 @@
+<?php
+/**
+ * Run only from a trusted CLI harness on the disposable synthetic phase1 database (boot.php 0). Human-only cache clear (Phase 8, S3b): the framework's own invalidation, what is observed before and after, who may do it, and that no MCP route or tool can.
+ */
+
+use TimberlandAIPageBuilder\McpAccess;
+use TimberlandAIPageBuilder\McpAdmin;
+use TimberlandAIPageBuilder\McpGate;
+use TimberlandAIPageBuilder\McpRevisionGovernance;
+use TimberlandAIPageBuilder\McpRevisions;
+use TimberlandAIPageBuilder\McpCacheClear;
+use TimberlandAIPageBuilder\McpReview;
+use TimberlandAIPageBuilder\McpRuntime;
+
+if (PHP_SAPI !== 'cli' || !defined('ABSPATH') || !defined('TAIPB_SYNTHETIC_TEST') || TAIPB_SYNTHETIC_TEST !== true
+    || DB_NAME !== 'phase1' || $wpdb->prefix !== 'proof_' || wp_get_environment_type() !== 'local' || !current_user_can('manage_options')) {
+    throw new RuntimeException('A synthetic phase1 fixture is required.');
+}
+function ok(bool $c, string $label): void { if (!$c) { throw new LogicException($label); } echo "OK $label\n"; }
+function call(string $method, string $route, array $params = []): WP_REST_Response {
+    $r = new WP_REST_Request($method, '/taipb/v1' . $route);
+    foreach ($params as $k => $v) { $r->set_param($k, $v); }
+    return rest_do_request($r);
+}
+function code(WP_REST_Response $r): string { $d = $r->get_data(); return is_array($d) ? (string) ($d['code'] ?? '') : ''; }
+function err($v): string { return is_wp_error($v) ? (string) $v->get_error_code() : ''; }
+$GLOBALS['wp_rest_server'] = null; $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$admin = get_current_user_id();
+$mk = fn(string $l, string $role): int => wp_insert_user(['user_login' => $l, 'user_pass' => wp_generate_password(20), 'user_email' => $l . '@example.test', 'role' => $role]);
+$para = fn(string $t): string => '<!-- wp:paragraph --><p>' . $t . '</p><!-- /wp:paragraph -->';
+
+
+
+const C = '\\Timberland\\Framework\\Cache';
+if (!class_exists(C)) { echo "SKIPPED: the framework cache is not available in this run\n"; return; }
+global $wp_rewrite; $wp_rewrite->set_permalink_structure('/%postname%/');
+$ed = $mk('cc_editor', 'editor'); $au = $mk('cc_author', 'author'); $co = $mk('cc_contrib', 'contributor');
+wp_set_current_user($admin); McpRuntime::setEnabled(true, $admin);
+$mkpage = fn(string $t, string $s = 'publish') => wp_insert_post(['post_type' => 'page', 'post_status' => $s, 'post_title' => $t, 'post_content' => $para($t)]);
+$p = $mkpage('Cache page'); $q = $mkpage('Other cache page'); $draft = $mkpage('Cache draft', 'draft');
+$loc = get_locale();
+$seed = function (int $id) use ($loc) {
+    call_user_func([C, 'set'], "page_{$id}_{$loc}", ['html' => 'x', 'created_at' => time(), 'policy_version' => 2], 'timberland_page_cache', 3600);
+    call_user_func([C, 'set'], 'post_blocks_' . $id, ['b'], 'timberland_blocks', 3600);
+    call_user_func([C, 'set'], 'page_styles_' . $id, 'css', 'timberland_templates', 3600);
+    update_option('_transient_timberland_block_' . $id . '_abc', 'rendered', false); // as the framework stores block renderings in the database
+};
+$has = fn(string $k, string $g) => call_user_func([C, 'get'], $k, $g) !== false;
+$seed($p); $seed($q);
+// The framework runs each post's clear once per request and modified time; the pages above were just saved in THIS request, so make it look like a later request (as on the screen).
+$wpdb->update($wpdb->posts, ['post_modified_gmt' => gmdate('Y-m-d H:i:s', time() + 60)], ['ID' => $p]); clean_post_cache($p);
+ok($has("page_{$p}_{$loc}", 'timberland_page_cache') && $has('post_blocks_' . $p, 'timberland_blocks'), 'the layers are populated before the clear');
+
+// ---- Who may.
+ok(McpCacheClear::mayClear($ed, $p) && McpCacheClear::mayClear($admin, $p), 'an editor and an administrator may clear a published page');
+ok(!McpCacheClear::mayClear($co, $p) && !McpCacheClear::mayClear($au, $p), 'a contributor and an author (who cannot publish pages) may not');
+ok(!McpCacheClear::mayClear($ed, $draft) && !McpCacheClear::mayClear($ed, 999999), 'a draft or a missing page is not cleared');
+wp_set_current_user($co);
+ok(code2(McpCacheClear::clear($p, $co)) === 'taipb_cache_forbidden' && $has("page_{$p}_{$loc}", 'timberland_page_cache'), 'a refused person clears nothing');
+function code2($v): string { return is_wp_error($v) ? (string) $v->get_error_code() : ''; }
+wp_set_current_user($ed);
+ok(code2(McpCacheClear::clear($p, $admin)) === 'taipb_cache_forbidden', 'one person cannot clear in another person\'s name');
+
+// ---- The clear itself.
+$r = McpCacheClear::clear($p, $ed);
+ok(!is_wp_error($r), 'the editor clears the page\'s cache: ' . json_encode(is_wp_error($r) ? $r->get_error_message() : 'ok'));
+$byLayer = array_column($r['layers'], null, 'layer');
+ok($byLayer['stored page copies for this page']['before'] === 1 && $byLayer['stored page copies for this page']['after'] === 0 && $byLayer['stored page copies for this page']['result'] === 'cleared', 'the page copy was seen stored and then gone');
+ok($byLayer['stored block list']['after'] === 0 && $byLayer['stored page styles']['after'] === 0 && $byLayer['stored block renderings (in the database)']['after'] === 0, 'the block list, styles and renderings are gone');
+ok(!$has("page_{$p}_{$loc}", 'timberland_page_cache') && !$has('post_blocks_' . $p, 'timberland_blocks') && (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name = '_transient_timberland_block_{$p}_abc'") === 0, 'and really read as gone through the framework');
+ok($r['every_stored_page_made_cold'] === true && !$has("page_{$q}_{$loc}", 'timberland_page_cache') && str_contains($r['note'], 'cold'), 'the framework makes every stored page cold, and the result says so (another page\'s copy is gone too)');
+ok(str_contains($r['not_touched'], 'CDN') && str_contains($r['not_touched'], 'cannot be verified'), 'a CDN, host cache or browser is reported as not touched and not verifiable');
+ok(!str_contains(json_encode($r), 'rendered') && !str_contains(json_encode($r), '"html"'), 'the report holds counts, never stored contents');
+ok(code2(McpCacheClear::clear($p, $ed)) === 'taipb_cache_rate_limited', 'a second clear of the same page within moments is refused');
+$wpdbRow = $wpdb->get_row("SELECT event, subject_id, actor_id, detail FROM {$wpdb->prefix}taipb_mcp_audit WHERE event = 'cache_cleared' ORDER BY id DESC LIMIT 1", ARRAY_A);
+ok(is_array($wpdbRow) && (int) $wpdbRow['subject_id'] === $p && (int) $wpdbRow['actor_id'] === $ed && str_contains($wpdbRow['detail'], 'stored page copies for this page 1->0'), 'the clear is recorded in the audit log with what was observed');
+
+// ---- Nothing stored: reported as such, not as cleared.
+delete_option('taipb_cache_wait_' . $p);
+wp_set_current_user($admin);
+$r2 = McpCacheClear::clear($p, $admin);
+ok(!is_wp_error($r2) && array_column($r2['layers'], 'result')[0] === 'nothing stored', 'when nothing was stored the result says "nothing stored", not "cleared"');
+
+// ---- No way for MCP: no route, no tool, no connection.
+$routes = array_keys(rest_get_server()->get_routes('taipb/v1'));
+ok([] === array_filter($routes, fn($r) => preg_match('/cache|clear|purge|flush/i', $r)), 'no REST route of this plugin names a cache clear: ' . implode(' ', array_filter($routes, fn($r) => preg_match('/cache|clear|purge|flush/i', $r))));
+$bridge = (string) file_get_contents(dirname(__DIR__, 2) . '/mcp-bridge/server.mjs');
+ok(!preg_match("/tool\\('[a-z_]*(cache|clear|purge|flush)/i", $bridge), 'and no MCP tool does');
+$sEd = (function () use ($admin, $ed) { wp_set_current_user($ed); McpAccess::request($ed); wp_set_current_user($admin); McpAccess::decide($ed, true, '', $admin); wp_set_current_user($ed); return McpAccess::createConnection($ed)['secret']; })();
+add_filter('application_password_is_api_request', '__return_true');
+McpGate::forgetCredential(); wp_set_current_user(0); wp_authenticate_application_password(null, 'cc_editor', $sEd); wp_set_current_user($ed);
+foreach (['/mcp/cache/clear', '/mcp/pages/' . $p . '/cache', '/mcp/pages/' . $p . '/clear-cache'] as $route) {
+    ok(in_array(call('POST', $route)->get_status(), [404, 405], true) && call('GET', $route)->get_status() === 404, "a connected editor cannot reach $route");
+}
+
+// ---- The screen: only a signed-in person's form, escaped output, shown once.
+wp_set_current_user($admin);
+set_transient('taipb_mcp_cache_' . $admin, ['cleared_for' => 5, 'layers' => [['layer' => '<b>x</b>', 'before' => 1, 'after' => 0, 'result' => '<script>1</script>']], 'note' => '<img src=x>', 'not_touched' => 'n'], 300);
+$m = new ReflectionMethod(McpAdmin::class, 'cacheResult'); $m->setAccessible(true);
+$html = (string) $m->invoke(null, $admin);
+ok(!str_contains($html, '<script>') && !str_contains($html, '<img') && !str_contains($html, '<b>') && str_contains($html, '&lt;script&gt;'), 'the result on the screen is escaped');
+ok((string) $m->invoke(null, $admin) === '', 'and shown once');
+echo "ALL OK\n";
