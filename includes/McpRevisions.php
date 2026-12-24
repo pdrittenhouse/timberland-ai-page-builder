@@ -498,6 +498,14 @@ final class McpRevisions
         }
     }
 
+    /** Send a copy back only if it is still waiting for review (an unexpected failure before anything was approved). */
+    public static function releaseIfInReview(int $candidateId, string $reason): void
+    {
+        if (self::isCandidate($candidateId) && class_exists(self::SERVICE) && is_callable([self::SERVICE, 'request_changes']) && (string) call_user_func([self::CANDIDATES, 'state'], $candidateId) === 'in_review') {
+            call_user_func([self::SERVICE, 'request_changes'], $candidateId, $reason);
+        }
+    }
+
     /** A signed preview address for a request's revision draft, for a person who may open it. Empty otherwise. */
     public static function previewFor(int $candidateId): string
     {

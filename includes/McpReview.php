@@ -303,6 +303,9 @@ final class McpReview
         try {
             $outcome = $row['kind'] === 'revision' ? McpRevisions::publish($row, $reviewer, $note) : self::execute($row);
         } catch (\Throwable $e) {
+            if ($row['kind'] === 'revision') {
+                McpRevisions::releaseIfInReview((int) $row['impact_digest'], 'The approval failed unexpectedly; sent back.'); // only a copy still waiting for review; never one that was approved or is being applied
+            }
             $outcome = new \WP_Error('taipb_mcp_failed', 'The change could not be applied, and the outcome is unknown. Check the page or pattern before asking again.', ['status' => 500]);
         }
         $failed = is_wp_error($outcome);

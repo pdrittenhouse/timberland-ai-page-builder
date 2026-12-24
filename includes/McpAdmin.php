@@ -219,7 +219,7 @@ final class McpAdmin
             self::notify(false, match ($out['status']) {
                 'pending' => 'Not applied yet, and still waiting: ' . $msg,
                 'uncertain' => 'The outcome is unknown: the change may or may not have been saved. Check the page or pattern, then approve again if needed. ' . $msg,
-                default => 'Approved, but the change was not applied: ' . $msg,
+                default => ($out['kind'] ?? '') === 'revision' ? 'Not published: ' . $msg . ' The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Approved, but the change was not applied: ' . $msg,
             });
         } else {
             self::notify(true, match ($verb) {
