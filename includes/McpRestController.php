@@ -65,6 +65,9 @@ final class McpRestController
             'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'impact_digest' => ['type' => 'string', 'default' => '', 'maxLength' => 64]]]);
         register_rest_route(self::NAMESPACE, '/mcp/patterns/detach', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_detach'], 'permission_callback' => $gate, 'args' => [
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1], 'fingerprint' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'pattern_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/revisions/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_prepare'], 'permission_callback' => $gate, 'args' => [
+            'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
+        $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');
         $get('/mcp/reviews/(?P<id>[0-9a-fA-F-]{36})', 'handle_review');
         register_rest_route(self::NAMESPACE, '/mcp/validate', ['methods' => 'POST', 'callback' => [$this, 'handle_validate'], 'permission_callback' => $gate, 'args' => [
@@ -108,15 +111,16 @@ final class McpRestController
         $add('application passwords', wp_is_application_passwords_available_for_user(get_current_user_id()), 'your connection is an application password; this says whether WordPress offers them for your account');
         return $this->respond([
             'site' => (string) get_bloginfo('name'), 'plugin' => defined('TAIPB_VERSION') ? (string) constant('TAIPB_VERSION') : '', 'user' => (int) get_current_user_id(),
-            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : []),
+            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : [], McpRevisions::usable() ? ['prepare_revision', 'read_revision'] : []),
             'writes' => (McpReview::required() ? 'REVIEW IS REQUIRED: apply_draft and apply_pattern save nothing; they file a request that a person approves on the site (use check_review). ' : '') . 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed'
                 . (McpRuntime::patternWritesEnabled() ? '. Saved patterns: prepare_pattern then apply_pattern create (as drafts), change, restore or make available a saved pattern; a change to a synced pattern is shared by every page that uses it' : ''),
             'review_required' => McpReview::required(),
+            'published_pages' => McpRevisions::enabled() ? (McpRevisions::extendedReady()['ok'] ? 'prepare_revision opens a revision draft (a draft copy) of a published page; edit it with prepare_draft and apply_draft using page_id = revision_id. The live page is never changed by you: making it live is a person\'s decision on the site.' : McpRevisions::extendedReady()['reason']) : 'read-only: published pages cannot be changed over MCP on this site.',
             'checks_run' => $checks,
             'not_run' => [
                 'rendered or visual comparison of a draft: no production-capable preview exists, so it is not offered',
                 'interpreting an image: needs a model call, which this connection never makes; use the client\'s own model on the image (find_media gives its address)',
-                'publishing, deleting or changing a published page: not offered',
+                'publishing, scheduling, deleting or directly changing a published page: not offered',
             ],
         ]);
     }
@@ -356,6 +360,19 @@ final class McpRestController
             return $this->fileForReview('draft', $request);
         }
         $out = McpDrafts::apply((string) $request->get_param('prepared_id'), (string) $request->get_param('token'));
+        return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    /** Opens or resumes a revision draft (a linked draft copy) of a PUBLISHED page. The live page is not touched. */
+    public function handle_revision_prepare(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpRevisions::prepare((int) $request->get_param('page_id'));
+        return is_wp_error($out) ? $out : $this->respond($out);
+    }
+
+    public function handle_revision(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpRevisions::read((int) $request->get_param('id'));
         return is_wp_error($out) ? $out : $this->respond($out);
     }
 

@@ -34,12 +34,14 @@ if (class_exists('WP_Application_Passwords')) {
 delete_option('taipb_mcp_settings');
 delete_option('taipb_mcp_enabled');
 delete_option('taipb_mcp_pattern_writes');
+delete_option('taipb_mcp_revision_writes');
 delete_option('taipb_mcp_review');
 delete_option('taipb_mcp_review_days');
 delete_option('taipb_mcp_schema');
 
 // Drop history table
 global $wpdb;
+$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
 foreach (['taipb_history', 'taipb_conversations', 'taipb_draft_keys', 'taipb_receipts', 'taipb_mcp_access', 'taipb_mcp_audit', 'taipb_mcp_review'] as $suffix) {
     $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', $wpdb->prefix . $suffix));
 }

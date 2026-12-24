@@ -119,3 +119,18 @@ The tool `site_info` lists what the connection can do, which checks ran, and whi
 - Multisite behaviour is written but has not been run on a network.
 - Real email delivery is not verified (only that WordPress accepted the message).
 - Production-site visual comparison is not offered.
+
+## Editing published pages (optional, off by default)
+
+By default a published page is read-only over MCP. An administrator can turn on **Allow editing published pages over MCP** on the MCP Access screen (or set `TAIPB_MCP_REVISION_WRITES` in `wp-config.php`, which then decides alone). MCP itself must be on, and **Timberland Extended must be active with Revision Drafts turned on** (Timberland Extended > Revision Drafts). Without Extended, or with its revision drafts off, the tools say so and nothing else changes.
+
+What an approved person's assistant can then do:
+
+- `prepare_revision` (page_id) opens, or resumes, a **revision draft**: a draft copy of the published page. The live page is not touched.
+- `read_revision` (revision_id) shows the copy's state, its differences from the live page, a preview address and the fingerprint to edit with.
+- The assistant edits the copy with the ordinary `read_page`, `prepare_draft` and `apply_draft`, using the revision draft's id as `page_id`.
+
+What it cannot do: make the copy live. That is a person's decision on the site (coming in the next step of this feature). Only pages, not posts, are covered for now.
+
+If Timberland Extended and the AI page builder are both active, Extended asks the AI page builder, right before it changes a live page, whether a review policy covers the change. The AI page builder answers "covered" only for revision drafts an assistant worked on over MCP and only while this switch is on; revision drafts people make by hand keep Extended's own review.
+

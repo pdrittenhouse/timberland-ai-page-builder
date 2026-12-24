@@ -115,6 +115,14 @@ final class McpAdmin
                     $result = new \WP_Error('x', 'The TAIPB_MCP_PATTERN_WRITES setting in wp-config.php decides this switch.');
                 }
                 break;
+            case 'revision_switch':
+                $want = '1' === self::post('enabled');
+                if (McpRevisions::set($want, $me)) {
+                    $done = $want ? 'Editing published pages is on. Approved people can open a revision draft of a published page and edit that copy. Nothing goes live without a person approving it.' : 'Editing published pages is off. Published pages are read-only over MCP.';
+                } else {
+                    $result = new \WP_Error('x', 'The TAIPB_MCP_REVISION_WRITES setting in wp-config.php decides this switch.');
+                }
+                break;
             case 'review_switch':
                 $want = '1' === self::post('enabled');
                 $days = absint(self::post('days'));
@@ -250,12 +258,12 @@ final class McpAdmin
         'credential_deleted' => 'Application password deleted', 'credential_missing' => 'Application password was already gone', 'user_deleted' => 'Account deleted',
         'notify_sent' => 'Notification accepted for sending', 'notify_failed' => 'Notification failed', 'notify_requester_sent' => 'Requester notification accepted for sending',
         'notify_requester_failed' => 'Requester notification failed', 'notify_settings' => 'Notification settings changed',
-        'pattern_writes_on' => 'Pattern writes turned on', 'pattern_writes_off' => 'Pattern writes turned off', 'draft_prepared' => 'Page draft prepared', 'draft_created' => 'Page draft saved',
+        'revision_writes_on' => 'Editing published pages turned on', 'revision_writes_off' => 'Editing published pages turned off', 'revision_prepared' => 'Revision draft opened', 'pattern_writes_on' => 'Pattern writes turned on', 'pattern_writes_off' => 'Pattern writes turned off', 'draft_prepared' => 'Page draft prepared', 'draft_created' => 'Page draft saved',
         'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn',
         'pattern_prepared' => 'Pattern change prepared', 'pattern_created' => 'Pattern created (draft)', 'pattern_changed' => 'Pattern changed', 'pattern_restored' => 'Pattern restored from a revision', 'pattern_available' => 'Pattern made available',
     ];
     /** Events whose subject is a post (a page or pattern), not a person. */
-    private const POST_EVENTS = ['draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
+    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
 
     public static function render(): void
     {
@@ -327,6 +335,15 @@ final class McpAdmin
         } else {
             $o .= self::form('pattern_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRuntime::patternWritesConfigured() ? ' checked' : '') . '> Allow pattern writes over MCP</label></p>'
                 . '<p class="description">Off by default. Lets approved people prepare, then apply, changes to saved patterns using what WordPress already lets them edit. New patterns start as drafts. Changing a synced pattern changes every page that uses it; the previous version is kept as a revision.</p>'
+                . '<p><button type="submit" class="button button-primary">Save</button></p>');
+        }
+        if (McpRevisions::controlledByConstant()) {
+            $o .= '<p>The <code>TAIPB_MCP_REVISION_WRITES</code> setting in <code>wp-config.php</code> controls editing published pages: it is <strong>' . (McpRevisions::enabled() ? 'on' : 'off') . '</strong>.</p>';
+        } else {
+            $ready = McpRevisions::extendedReady();
+            $o .= self::form('revision_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRevisions::configured() ? ' checked' : '') . '> Allow editing published pages over MCP</label></p>'
+                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; making it live always needs a person to approve it on this screen.'
+                . ($ready['ok'] ? '' : ' <strong>Not available yet: ' . esc_html($ready['reason']) . '</strong>') . '</p>'
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }
         if (McpReview::controlledByConstant()) {

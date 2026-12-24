@@ -30,8 +30,8 @@ final class DraftProposal
         return $validator->validate($markup);
     }
 
-    /** Run before any model call, then repeat under the write lock. */
-    public static function context(int $target): array
+    /** Run before any model call, then repeat under the write lock. `$revisionDraft` is set only by the MCP draft writer after McpRevisions::mayEdit said yes. */
+    public static function context(int $target, bool $revisionDraft = false): array
     {
         if (!ConversationRuntime::draftsAllowed() || $target < 0 || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate()) {
             throw new \RuntimeException('Page conversations are unavailable or unauthorized.');
@@ -40,7 +40,7 @@ final class DraftProposal
         if ($target) {
             $page = get_post($target);
             if (!$page || $page->post_type !== 'page' || $page->post_status !== 'draft'
-                || !current_user_can('edit_post', $target) || get_post_meta($target, '_tlx_rev_original', true)) {
+                || !current_user_can('edit_post', $target) || (!$revisionDraft && get_post_meta($target, '_tlx_rev_original', true))) { // a revision draft only through the MCP path that has checked it
                 throw new \RuntimeException('Only ordinary editable page drafts are supported.');
             }
             // Even a lock held by this account can be another tab with unsaved work.
@@ -58,7 +58,7 @@ final class DraftProposal
         HandoffWorkflow::current()->assert_no_pending($target, 'conversation generation');
         return ['site' => get_current_blog_id(), 'user' => get_current_user_id(), 'target' => $target,
             'base' => $base, 'parent' => get_template(), 'theme' => get_stylesheet(),
-            'extended' => defined('TIMBERLAND_EXTENDED_FILE')];
+            'extended' => defined('TIMBERLAND_EXTENDED_FILE')] + ($revisionDraft && $target ? ['revision' => true] : []);
     }
 
     /**
@@ -116,7 +116,7 @@ final class DraftProposal
     public static function inspect(array $context, string $title, string $markup, array $references = []): self
     {
         $target = $context['target'] ?? -1;
-        if (self::context($target) !== $context) {
+        if (self::context($target, !empty($context['revision'])) !== $context) { // the flag is part of the stored context, so only the MCP path that set it can repeat it
             throw new \RuntimeException('Draft or site context changed. Review a fresh proposal.');
         }
         if (count($references) > 12 || strlen($title) > 512 || trim($title) === '' || sanitize_text_field($title) !== $title) {

@@ -50,6 +50,10 @@ final class McpDrafts
             if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $target)) {
                 return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
             }
+            $revision = McpRevisions::isCandidate($target);
+            if ($revision && ($no = McpRevisions::mayEdit($target))) {
+                return $no;
+            }
             if ($page->post_status !== 'draft') {
                 return new \WP_Error('taipb_mcp_not_draft', 'This version only changes pages that are drafts. To change a published page, make a new draft instead.', ['status' => 422]);
             }
@@ -60,7 +64,7 @@ final class McpDrafts
             $beforeTitle = (string) $page->post_title;
         }
         try {
-            $context = DraftProposal::context($target);
+            $context = DraftProposal::context($target, $target > 0 && McpRevisions::isCandidate($target));
             $proposal = DraftProposal::inspect($context, $title, $markup, []);
         } catch (\InvalidArgumentException $e) {
             return new \WP_Error('taipb_mcp_input', 'The title is not usable. Use plain text.', ['status' => 422]);
@@ -165,6 +169,12 @@ final class McpDrafts
             $page = get_post($target);
             if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $target) || !hash_equals(McpRestController::fingerprint($page), (string) $stored['fingerprint'])) {
                 return new \WP_Error('taipb_mcp_stale', 'The page changed since this change was prepared. Read it again and prepare a new one.', ['status' => 409]);
+            }
+            if (McpRevisions::isCandidate($target)) { // a revision draft: the switch and Extended may have changed since it was prepared
+                if ($no = McpRevisions::mayEdit($target)) {
+                    return $no;
+                }
+                McpRevisions::touch($target, $uid); // marked before the write, so a crash after it cannot leave an MCP-edited draft unmarked
             }
         }
         try {

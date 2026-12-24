@@ -34,6 +34,7 @@ class Plugin
         add_action('init', [McpRuntime::class, 'boot'], 99);
         McpGate::register();
         McpAdmin::register();
+        McpRevisionGovernance::register(); // Extended's governance contract: inert unless Timberland Extended asks
         add_action('deleted_user', static function ($id): void {
             if (!is_multisite() || false === get_userdata((int) $id)) {
                 McpAccess::onUserDeleted((int) $id);
