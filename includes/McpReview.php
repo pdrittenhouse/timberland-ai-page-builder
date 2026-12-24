@@ -164,6 +164,9 @@ final class McpReview
         if (!self::move($id, 'pending', 'withdrawn', ['record' => ''])) {
             return self::notOpen(self::byId($id) ?? $row);
         }
+        if ($row['kind'] === 'revision') {
+            McpRevisions::release((int) $row['impact_digest'], 'The request was withdrawn.');
+        }
         McpAccess::audit('review_withdrawn', (int) $row['target_id'], $uid, 'request ' . substr($id, 0, 8));
         return self::view(self::byId($id) ?? $row, $uid);
     }
@@ -238,12 +241,17 @@ final class McpReview
         }
         // WordPress's own split: everyone may decide their own request; deciding someone else's needs the "edit others" right (editors, administrators).
         if ((int) $row['requester_id'] !== $viewer) {
-            $type = get_post_type_object($row['kind'] === 'draft' ? 'page' : 'wp_block');
+            $type = get_post_type_object(in_array($row['kind'], ['draft', 'revision'], true) ? 'page' : 'wp_block');
             if (!$type || !user_can($user, (string) $type->cap->edit_others_posts)) {
                 return false;
             }
         }
         $target = (int) $row['target_id'];
+        if ($row['kind'] === 'revision') { // making a LIVE page change: only someone who could publish that page themselves, own request or not
+            $page = get_post($target);
+            $type = $page ? get_post_type_object($page->post_type) : null;
+            return $page && $page->post_type === 'page' && $type && user_can($user, 'edit_post', $target) && user_can($user, (string) $type->cap->publish_posts);
+        }
         if ($row['kind'] === 'draft') {
             $create = (string) get_post_type_object('page')->cap->create_posts;
             if ($target > 0) { // an update is decided by the target, whatever the stored operation says
@@ -282,6 +290,9 @@ final class McpReview
             if (!self::move($id, 'pending', 'declined', ['record' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()])) {
                 return self::notOpen(self::byId($id) ?? $row);
             }
+            if ($row['kind'] === 'revision') {
+                McpRevisions::release((int) $row['impact_digest'], $note !== '' ? $note : 'Declined without a note.');
+            }
             McpAccess::audit('review_declined', (int) $row['target_id'], $reviewer, 'request ' . substr($id, 0, 8));
             return self::view(self::byId($id) ?? $row, $reviewer);
         }
@@ -290,7 +301,7 @@ final class McpReview
             return self::notOpen(self::byId($id) ?? $row);
         }
         try {
-            $outcome = self::execute($row);
+            $outcome = $row['kind'] === 'revision' ? McpRevisions::publish($row, $reviewer, $note) : self::execute($row);
         } catch (\Throwable $e) {
             $outcome = new \WP_Error('taipb_mcp_failed', 'The change could not be applied, and the outcome is unknown. Check the page or pattern before asking again.', ['status' => 500]);
         }
@@ -431,7 +442,77 @@ final class McpReview
             'created_at' => (int) ($row['created_at'] ?? 0), 'expires_at' => (int) ($row['expires_at'] ?? 0), 'decided_by' => (int) ($row['decided_by'] ?? 0), 'decided_at' => (int) ($row['decided_at'] ?? 0),
             'reviewer_note' => (string) ($row['note'] ?? ''), 'result' => is_array($result) ? $result : null,
             'can_decide' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && $row !== [] && self::canDecide($viewer, $row),
-        ];
+        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : ''] : []);
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function previewOf(array $row): string
+    {
+        return McpRevisions::previewFor((int) ($row['impact_digest'] ?? 0)); // for this kind impact_digest holds the revision draft's id
+    }
+
+    // ------------------------------------------------------------------ requests to make a revision draft live
+
+    /**
+     * The open request (waiting, being approved, or uncertain) for one revision draft, if any.
+     *
+     * @return array<string,mixed>|null
+     */
+    public static function openRevisionRequest(int $candidateId): ?array
+    {
+        global $wpdb;
+        if ($candidateId < 1 || !McpRuntime::tablesExist()) {
+            return null;
+        }
+        // For this kind the otherwise unused impact_digest column holds the revision draft's id, so a request can be found even after it is closed.
+        $row = $wpdb->get_row($wpdb->prepare("SELECT id, status FROM %i WHERE kind = 'revision' AND impact_digest = %s AND status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 1", McpRuntime::reviewTable(), (string) $candidateId), ARRAY_A);
+        return is_array($row) ? $row : null;
+    }
+
+    /** Did MCP ever ask for this revision draft to go live (a request in any state, kept for a while)? Tells our submissions from a person's own in Extended. */
+    public static function hadRevisionRequest(int $candidateId): bool
+    {
+        global $wpdb;
+        return $candidateId > 0 && McpRuntime::tablesExist()
+            && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE kind = 'revision' AND impact_digest = %s", McpRuntime::reviewTable(), (string) $candidateId)) > 0;
+    }
+
+    /** Is this request claimed for approval by exactly this person, right now? Read fresh from the table. */
+    public static function claimedBy(string $id, int $reviewer): bool
+    {
+        $row = self::byId($id);
+        return $row !== null && $row['status'] === 'approving' && (int) $row['decided_by'] === $reviewer && $reviewer > 0;
+    }
+
+    /**
+     * File a request to make a revision draft live. Review is required for this kind whatever the general review switch says.
+     *
+     * @param array<string,mixed> $detail
+     * @return array<string,mixed>|\WP_Error
+     */
+    public static function fileRevision(int $uid, int $original, int $candidate, string $fingerprint, array $detail): array|\WP_Error
+    {
+        global $wpdb;
+        if (!ConversationStore::ready() || !McpRuntime::tablesExist()) {
+            return new \WP_Error('taipb_mcp_unavailable', 'The review queue is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
+        }
+        self::expireDue();
+        $open = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain')", McpRuntime::reviewTable(), $uid));
+        if ($open >= self::MAX_OPEN) {
+            return new \WP_Error('taipb_mcp_too_many', 'You have ' . self::MAX_OPEN . ' requests waiting for review. Wait for a decision or withdraw some.', ['status' => 429]);
+        }
+        $now = time();
+        $id = strtolower(wp_generate_uuid4());
+        $inserted = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, 'revision', 'publish', %d, %s, 'pending', %s, %s, %s, '', %d, %d)",
+            McpRuntime::reviewTable(), $id, $uid, $original, strtolower(wp_generate_uuid4()), (string) $candidate, (string) wp_json_encode($detail),
+            serialize(['candidate' => $candidate, 'original' => $original, 'fingerprint' => $fingerprint, 'requested_by' => $uid]), $now, $now + self::days() * DAY_IN_SECONDS
+        ));
+        if (!$inserted) {
+            return new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
+        }
+        McpAccess::audit('review_requested', $original, $uid, 'revision request ' . substr($id, 0, 8));
+        return self::view(self::byId($id) ?? [], $uid);
     }
 
     private static function missing(): \WP_Error

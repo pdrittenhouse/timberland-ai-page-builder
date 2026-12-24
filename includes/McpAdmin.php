@@ -223,8 +223,8 @@ final class McpAdmin
             });
         } else {
             self::notify(true, match ($verb) {
-                'review_approve' => 'Approved. The change was applied as a draft or saved pattern, as the person who asked.',
-                'review_decline' => 'Declined. Nothing was changed.',
+                'review_approve' => $out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.',
+                'review_decline' => $out['kind'] === 'revision' ? 'Declined. The live page was not changed and the revision draft was sent back for changes.' : 'Declined. Nothing was changed.',
                 default => 'The request was withdrawn.',
             });
         }
@@ -342,7 +342,7 @@ final class McpAdmin
         } else {
             $ready = McpRevisions::extendedReady();
             $o .= self::form('revision_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRevisions::configured() ? ' checked' : '') . '> Allow editing published pages over MCP</label></p>'
-                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; MCP can never make it live. Until the approval step arrives, a copy that MCP wrote to waits for a person; turning this switch off hands it back to Extended\'s own review.'
+                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; MCP can only ask for it to go live: a person who could publish that page approves on this screen, always, even if review is otherwise off. Turning this switch off hands a copy back to Extended\'s own review.'
                 . ($ready['ok'] ? '' : ' <strong>Not available yet: ' . esc_html($ready['reason']) . '</strong>') . '</p>'
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }
@@ -450,8 +450,12 @@ final class McpAdmin
             foreach (array_slice((array) $r['warnings'], 0, 10) as $w) {
                 $o .= '<p class="description">Warning: ' . esc_html((string) $w) . '</p>';
             }
+            if (($r['kind'] ?? '') === 'revision' && $open) {
+                $o .= '<p><strong>This replaces a LIVE page.</strong> Approving publishes exactly the version shown here, as you.'
+                    . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the revision draft</a>' : '') . '</p>';
+            }
             if ($open && $r['can_decide']) {
-                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">Approve and apply</button>')
+                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (($r['kind'] ?? '') === 'revision' ? 'Approve and publish' : 'Approve and apply') . '</button>')
                     . ($r['status'] === 'pending' ? self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>') : '');
             } elseif ($open) {
                 $o .= '<p class="description">Waiting for a person who can make this change.</p>';
@@ -472,7 +476,7 @@ final class McpAdmin
 
     private static function opLabel(string $op): string
     {
-        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available'][$op] ?? $op;
+        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available', 'publish' => 'make a revision draft the live page'][$op] ?? $op;
     }
 
     private static function requestForm(string $verb, string $request, string $inner): string

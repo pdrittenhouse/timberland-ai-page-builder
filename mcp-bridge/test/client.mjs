@@ -43,8 +43,8 @@ ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'started through a symlink
 const { c, t } = await connect();
 const tools = (await c.listTools()).tools.map((x) => x.name).sort();
 const listed = (await c.listTools()).tools;
-ok(tools.length === 20 && !tools.some((x) => /publish|delete|trash/.test(x)), 'twenty tools, none that publishes or deletes: ' + tools.join(','));
-ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,apply_pattern,detach_pattern_in_draft,prepare_draft,prepare_pattern,prepare_revision', 'only the write tools are not marked read only');
+ok(tools.length === 21 && !tools.some((x) => /delete|trash|approve|^apply_revision|^publish/.test(x)), 'twenty-one tools, none that approves, publishes or deletes (request_publish_revision only asks): ' + tools.join(','));
+ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,apply_pattern,detach_pattern_in_draft,prepare_draft,prepare_pattern,prepare_revision,request_publish_revision', 'only the write tools are not marked read only');
 ok(listed.find((x) => x.name === 'apply_draft').annotations.destructiveHint === true, 'apply_draft is marked as one that overwrites');
 const info = JSON.parse(text(await c.callTool({ name: 'site_info', arguments: {} })));
 ok(/drafts only/.test(info.writes) && info.not_run.length > 0, 'site_info is honest about what did not run');

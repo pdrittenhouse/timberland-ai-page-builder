@@ -13,7 +13,8 @@ if (!defined('ABSPATH')) {
  *
  * What this class does: decide whether the feature is usable, open or resume a revision draft (a linked draft copy of a published page) for
  * the signed-in person, mark it as one MCP has touched, and describe it read-only. Edits to that copy go through the ordinary draft tools.
- * It never calls Extended's approve or apply: making a change live is a person's decision on the MCP Access screen (a later step).
+ * It files a request for a person to make a revision draft live (requestPublish). Only a signed-in person's Approve on the MCP Access screen
+ * runs Extended's approve and apply (publish), as that person. There is no MCP route that approves or applies.
  *
  * Everything here is off unless an administrator switched "Edit published pages over MCP" on, MCP itself is on, and Extended is active with
  * revision drafts turned on. Without Extended this class answers "not available" and nothing else on the site changes.
@@ -187,10 +188,22 @@ final class McpRevisions
             return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
         }
         $state = (string) call_user_func([self::CANDIDATES, 'state'], $candidateId);
-        if (!in_array($state, ['draft', 'changes_requested'], true)) {
-            return new \WP_Error('taipb_mcp_revision_state', 'This revision draft is "' . $state . '", so it cannot be edited now. Only a draft, or one a reviewer sent back for changes, can be.', ['status' => 409]);
+        if (!self::editableState($state, $candidateId)) {
+            return new \WP_Error('taipb_mcp_revision_state', 'This revision draft is "' . $state . '"' . ($state === 'in_review' ? ' and a person is reviewing it' : '') . ', so it cannot be edited now. Only a draft, or one a reviewer sent back for changes, can be.', ['status' => 409]);
         }
         return null;
+    }
+
+    /**
+     * A draft or a sent-back copy can be edited. A copy still "in review" because of a request of ours that is no longer open (withdrawn, declined or
+     * expired) can too, but not one a person submitted in Extended themselves: editing it changes its fingerprint, so Extended will not approve what was shown, and it must be requested again.
+     */
+    private static function editableState(string $state, int $candidateId): bool
+    {
+        if (in_array($state, ['draft', 'changes_requested'], true)) {
+            return true;
+        }
+        return $state === 'in_review' && McpReview::openRevisionRequest($candidateId) === null && McpReview::hadRevisionRequest($candidateId);
     }
 
     // ------------------------------------------------------------------ open and read
@@ -264,13 +277,169 @@ final class McpRevisions
         return [
             'note' => McpRestController::DATA_NOTE, 'revision_id' => $candidateId, 'page_id' => (int) ($got['original'] ?? 0),
             'title' => (string) ($got['original_title'] ?? ''), 'state' => $state, 'label' => (string) ($got['label'] ?? ''),
-            'editable' => in_array($state, ['draft', 'changes_requested'], true), 'live_page_changed_since' => (bool) ($got['stale'] ?? false),
+            'editable' => self::editableState($state, $candidateId), 'review_request' => self::requestSummary($candidateId), 'live_page_changed_since' => (bool) ($got['stale'] ?? false),
             'needs_recovery' => (bool) ($got['needs_recovery'] ?? false),
             'page_fingerprint' => $candidate ? McpRestController::fingerprint($candidate) : '', 'changes' => $rows, 'changes_truncated' => count((array) ($got['changes'] ?? [])) > self::SHOWN_ROWS,
             'preview_url' => (string) ($got['preview_url'] ?? ''), 'live_url' => (string) ($got['original_url'] ?? ''),
             'history' => array_values(array_map(static fn(array $e): array => ['event' => (string) ($e['event'] ?? ''), 'at' => (string) ($e['at'] ?? ''), 'comment' => self::shown($e['comment'] ?? '')], array_filter(array_slice((array) ($got['ledger'] ?? []), -20), 'is_array'))),
-            'next' => 'Edit this draft with read_page (page_id = revision_id) then prepare_draft and apply_draft (page_id = revision_id, fingerprint = page_fingerprint). The live page is not changed. Making it live is a person\'s decision on the site; you cannot do it.',
+            'next' => 'Edit this draft with read_page (page_id = revision_id) then prepare_draft and apply_draft (page_id = revision_id, fingerprint = page_fingerprint). The live page is not changed. When the person agrees the draft is ready, use request_publish_revision to ask for a review. You cannot make it live or approve it: a person who can publish this page does that on the site.',
         ];
+    }
+
+
+    // ------------------------------------------------------------------ asking for it to go live, and the reviewer's step
+
+    /** @return array{request_id:string,status:string}|null The open request for this revision draft, if any, without anything else. */
+    private static function requestSummary(int $candidateId): ?array
+    {
+        $row = McpReview::openRevisionRequest($candidateId);
+        return $row === null ? null : ['request_id' => (string) $row['id'], 'status' => (string) $row['status']];
+    }
+
+    /**
+     * File a request for a person to make this revision draft live. Submits it to Extended's review as the requester, records exactly what
+     * was submitted (its fingerprint), and waits. Nothing on the live page changes here, and review is required whatever the general review switch says.
+     *
+     * @return array<string,mixed>|\WP_Error the request as the requester sees it
+     */
+    public static function requestPublish(int $candidateId): array|\WP_Error
+    {
+        $off = self::refusal();
+        if ($off) {
+            return $off;
+        }
+        $gate = McpGate::authorize();
+        if (is_wp_error($gate)) {
+            return $gate;
+        }
+        $uid = get_current_user_id();
+        $original = self::isCandidate($candidateId) ? (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) : 0;
+        $page = $original > 0 ? get_post($original) : null;
+        $copy = get_post($candidateId);
+        if (!$page || !$copy || $page->post_type !== 'page' || $copy->post_type !== 'page' || !current_user_can('edit_post', $candidateId) || !current_user_can('edit_post', $original)) {
+            return new \WP_Error('taipb_mcp_page_missing', 'No such revision draft that you can edit.', ['status' => 404]);
+        }
+        $already = McpReview::openRevisionRequest($candidateId);
+        if ($already !== null) { // asking twice gives the same request back
+            return McpReview::get((string) $already['id'], $uid);
+        }
+        if ($page->post_status !== 'publish') {
+            return new \WP_Error('taipb_mcp_not_published', 'The live page is not published any more, so there is nothing to replace.', ['status' => 409]);
+        }
+        $state = (string) call_user_func([self::CANDIDATES, 'state'], $candidateId);
+        if ($state === 'in_review' || $state === 'approved') { // left over from a request that was withdrawn, declined or expired: send it back, then submit what it is now
+            $back = call_user_func([self::SERVICE, 'request_changes'], $candidateId, 'Returned so it can be requested again.');
+            if (is_wp_error($back)) {
+                return self::passOn($back);
+            }
+        } elseif (!in_array($state, ['draft', 'changes_requested'], true)) {
+            return new \WP_Error('taipb_mcp_revision_state', 'This revision draft is "' . $state . '", so it cannot be put up for review.', ['status' => 409]);
+        }
+        $compare = call_user_func([self::SERVICE, 'compare'], $candidateId);
+        if (is_wp_error($compare)) {
+            return self::passOn($compare);
+        }
+        if (!empty($compare['original_changed'])) {
+            return new \WP_Error('taipb_mcp_live_changed', 'The live page changed after this revision draft was opened. Ask a person to rebase it or start over in Timberland Extended, then edit and request again.', ['status' => 409]);
+        }
+        $changes = array_values(array_filter((array) ($compare['changes'] ?? []), static fn($r): bool => is_array($r) && !empty($r['candidate_changed'])));
+        if ($changes === []) {
+            return new \WP_Error('taipb_mcp_no_changes', 'This revision draft does not differ from the live page, so there is nothing to publish.', ['status' => 422]);
+        }
+        $submitted = call_user_func([self::SERVICE, 'submit'], $candidateId);
+        if (is_wp_error($submitted)) {
+            return self::passOn($submitted);
+        }
+        $after = call_user_func([self::SERVICE, 'compare'], $candidateId); // what the reviewer will be shown and approve: read after the submit
+        $fingerprint = is_array($after) ? (string) ($after['fingerprint'] ?? '') : ''; // a WP_Error is not an array
+        if ($fingerprint === '') {
+            return new \WP_Error('taipb_mcp_failed', 'The revision draft could not be read after it was submitted.', ['status' => 502]);
+        }
+        $diff = [];
+        foreach (array_slice($changes, 0, self::SHOWN_ROWS) as $row) {
+            $diff[] = ['op' => !empty($row['conflict']) ? 'conflict' : 'change', 'block' => (string) ($row['label'] ?? $row['id'] ?? ''), 'before' => self::shown($row['original'] ?? null), 'after' => self::shown($row['candidate'] ?? null)];
+        }
+        $warnings = [];
+        foreach ((array) ($compare['not_covered']['seo'] ?? []) as $note) {
+            $warnings[] = is_scalar($note) ? (string) $note : (string) wp_json_encode($note);
+        }
+        $title = trim((string) $page->post_title) !== '' ? (string) $page->post_title : 'Untitled page';
+        $detail = ['title' => $title, 'summary' => 'Make the revision draft of "' . $title . '" the live page (' . count($changes) . ' field' . (count($changes) === 1 ? '' : 's') . ' changed). Until it is approved, the live page is not changed.',
+            'diff' => $diff, 'diff_truncated' => count($changes) > self::SHOWN_ROWS, 'warnings' => array_slice($warnings, 0, 10), 'blocks' => [], 'impact' => null];
+        return McpReview::fileRevision($uid, $original, $candidateId, $fingerprint, $detail);
+    }
+
+    /**
+     * The reviewer's Approve. Runs as the signed-in reviewer, not the requester: confirms it is still exactly what was requested, then asks
+     * Extended to approve that fingerprint and apply it, with our governance service answering "approved" for exactly this reviewer,
+     * revision draft and fingerprint and nothing else. Extended's own checks (the live page unchanged, its locks, its recovery) still run.
+     *
+     * @param array<string,mixed> $row the review row, already claimed (status approving, decided_by = reviewer)
+     * @return array<string,mixed>|\WP_Error
+     */
+    public static function publish(array $row, int $reviewer, string $note)
+    {
+        $off = self::refusal();
+        if ($off) {
+            return $off;
+        }
+        $record = @unserialize((string) $row['record'], ['allowed_classes' => false]);
+        $candidateId = is_array($record) ? (int) ($record['candidate'] ?? 0) : 0;
+        $original = is_array($record) ? (int) ($record['original'] ?? 0) : 0;
+        $fingerprint = is_array($record) ? (string) ($record['fingerprint'] ?? '') : '';
+        if ($candidateId < 1 || $original < 1 || $fingerprint === '' || get_current_user_id() !== $reviewer || !McpReview::claimedBy((string) $row['id'], $reviewer)) {
+            return new \WP_Error('taipb_mcp_review_gone', 'The request is no longer available.', ['status' => 410]);
+        }
+        $page = get_post($original);
+        $type = $page ? get_post_type_object($page->post_type) : null;
+        if (!$page || $page->post_type !== 'page' || !$type || !self::isCandidate($candidateId) || (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) !== $original) {
+            return new \WP_Error('taipb_mcp_page_missing', 'The page or its revision draft no longer exists.', ['status' => 410]);
+        }
+        if ($page->post_status !== 'publish' || !user_can($reviewer, 'edit_post', $original) || !user_can($reviewer, 'edit_post', $candidateId) || !user_can($reviewer, (string) $type->cap->publish_posts)) {
+            return new \WP_Error('taipb_mcp_forbidden', 'You cannot publish this page, or it is no longer published.', ['status' => 403]);
+        }
+        $now = call_user_func([self::SERVICE, 'compare'], $candidateId);
+        if (is_wp_error($now)) {
+            return self::passOn($now);
+        }
+        if (!hash_equals($fingerprint, (string) ($now['fingerprint'] ?? ''))) {
+            self::release($candidateId, 'Changed after it was requested; it must be requested again.');
+            return new \WP_Error('taipb_mcp_revision_changed', 'The revision draft changed after it was requested, so nothing was published. It has been sent back; ask for the request to be filed again so the new version is reviewed.', ['status' => 409]);
+        }
+        $approved = call_user_func([self::SERVICE, 'approve'], $candidateId, $note, $fingerprint);
+        if (is_wp_error($approved)) {
+            self::release($candidateId, 'Not approved (' . $approved->get_error_code() . '); sent back.'); // never left stuck "in review" with no open request
+            return self::passOn($approved);
+        }
+        $applied = McpRevisionGovernance::granting($original, $candidateId, $fingerprint, $reviewer, static fn() => call_user_func([self::SERVICE, 'apply'], $candidateId));
+        if (is_wp_error($applied)) {
+            $state = (string) call_user_func([self::CANDIDATES, 'state'], $candidateId);
+            if (in_array($state, ['in_review', 'approved'], true)) {
+                self::release($candidateId, 'Publishing did not complete (' . $applied->get_error_code() . '); sent back.'); // nothing was applied: make it editable again. An interrupted apply is left for Extended's Recover.
+            }
+            return self::passOn($applied);
+        }
+        return ['published' => true, 'page_id' => $original, 'revision_id' => $candidateId, 'live_url' => (string) get_permalink($original),
+            'state' => (string) call_user_func([self::CANDIDATES, 'state'], $candidateId),
+            'message' => 'The revision draft is now the live page. Timberland Extended keeps the evidence and can recover the previous version.'];
+    }
+
+    /** Put a revision draft back where it can be edited, with a reason. Best effort: a person without the right to review leaves it as it is. */
+    public static function release(int $candidateId, string $reason): void
+    {
+        if (!self::isCandidate($candidateId) || !class_exists(self::SERVICE) || !is_callable([self::SERVICE, 'request_changes'])) {
+            return;
+        }
+        $state = (string) call_user_func([self::CANDIDATES, 'state'], $candidateId);
+        if (in_array($state, ['in_review', 'approved'], true)) {
+            call_user_func([self::SERVICE, 'request_changes'], $candidateId, $reason);
+        }
+    }
+
+    /** A signed preview address for a request's revision draft, for a person who may open it. Empty otherwise. */
+    public static function previewFor(int $candidateId): string
+    {
+        return self::isCandidate($candidateId) && class_exists(self::SERVICE) ? (string) call_user_func([self::SERVICE, 'preview_url'], $candidateId) : '';
     }
 
     /** A value from the site as bounded text. Field values can be arrays or objects (serialized meta), so anything that is not text is encoded. @param mixed $value */

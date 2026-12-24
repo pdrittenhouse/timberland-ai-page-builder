@@ -104,7 +104,7 @@ ok(get_post($live)->post_status === 'publish' && get_post($live)->post_content =
 ok(McpRevisions::touchedBy($cid) === $ed, 'it is marked as touched by MCP, for this person');
 $again = call('POST', '/mcp/revisions/prepare', ['page_id' => $live])->get_data();
 ok($again['created'] === false && $again['revision_id'] === $cid, 'asking again resumes the same draft');
-ok(str_contains((string) $d['next'], 'you cannot do it') || str_contains((string) $d['next'], 'a person\'s decision'), 'the answer tells the client it cannot make the change live');
+ok(str_contains((string) $d['next'], 'You cannot make it live') && str_contains((string) $d['next'], 'request_publish_revision'), 'the answer tells the client it cannot make the change live, and how to ask');
 
 // ---- What cannot be opened.
 ok(code(call('POST', '/mcp/revisions/prepare', ['page_id' => $draftPage])) === 'taipb_mcp_not_published', 'a draft page is not a revision target (use prepare_draft)');
