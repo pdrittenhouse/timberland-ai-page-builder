@@ -113,6 +113,27 @@ ok(!is_wp_error($out) && $out['status'] === 'approved' && get_post($auPost)->pos
 $m = (array) $wpdb->get_results('SELECT actor FROM ' . TimberlandExtended\Revisions\Ledger::table() . " WHERE candidate_id = $acid AND event = 'approved'", ARRAY_A);
 ok((int) ($m[0]['actor'] ?? 0) === $au, 'Extended records the author as the approver');
 
+// ---- The wider surface is for post revisions only: an allowed author gets nothing else.
+$as($au, 'pp_author', $sAu);
+foreach (['/mcp/patterns', '/mcp/media', '/mcp/blocks', '/mcp/patterns/item'] as $route) {
+    ok(code(call('GET', $route, ['source' => 'synced', 'id' => '1'])) === 'taipb_mcp_pages_only', "an author is refused $route (needs edit_pages)");
+}
+foreach (['/mcp/patterns/prepare' => ['kind' => 'create'], '/mcp/patterns/apply' => ['prepared_id' => 'x', 'token' => 'y'], '/mcp/figma/inspect' => ['url' => 'https://www.figma.com/design/abc/x'], '/mcp/validate' => ['markup' => $para('x')]] as $route => $params) {
+    ok(code(call('POST', $route, $params)) === 'taipb_mcp_pages_only', "an author is refused $route (needs edit_pages)");
+}
+$np = call('POST', '/mcp/drafts/prepare', ['title' => 'New page by author', 'markup' => $para('x')]);
+ok($np->get_status() >= 400, 'an author cannot prepare a new page draft: ' . json_encode($np->get_data()));
+$lp = call('GET', '/mcp/pages', ['type' => 'page'])->get_data();
+ok(($lp['pages'] ?? []) === [], 'find_pages type=page lists nothing for an author');
+ok(code(call('GET', '/mcp/pages/' . $page)) !== '' , 'read_page of a page is refused for an author');
+$rowPat = ['kind' => 'pattern', 'op' => 'create', 'requester_id' => $ed, 'target_id' => 0];
+ok(McpReview::canDecide($au, ['kind' => 'wp_block', 'op' => 'create', 'requester_id' => $au, 'target_id' => 0]) === false && McpReview::canDecide($au, ['kind' => 'draft', 'op' => 'create', 'requester_id' => $au, 'target_id' => 0]) === false, 'an author cannot decide a pattern or page-draft request, not even their own');
+// Extended's revision drafts off: authors lose the surface.
+wp_set_current_user($admin);
+update_option('timberland_extended_revisions', array_merge((array) get_option('timberland_extended_revisions', []), ['enabled' => false]));
+ok(McpRevisions::postsOpen() === false && McpRuntime::eligible($au) === false, 'with Extended\'s revision drafts off, an author is not eligible');
+update_option('timberland_extended_revisions', array_merge((array) get_option('timberland_extended_revisions', []), ['enabled' => true]));
+
 // ---- With Extended's "different reviewer" rule on, an author cannot approve what they submitted.
 update_option('timberland_extended_revisions', array_merge((array) get_option('timberland_extended_revisions', []), ['separate_reviewer' => true]));
 $as($au, 'pp_author', $sAu);

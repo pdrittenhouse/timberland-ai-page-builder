@@ -161,7 +161,7 @@ final class McpRevisions
     /** Are posts (not only pages) open for revision drafts right now? Widens who counts as able to use the MCP screen to people who can edit published posts. */
     public static function postsOpen(): bool
     {
-        return self::enabled() && self::supportsType('post');
+        return self::usable() && self::supportsType('post');
     }
 
     /** May this person use the MCP surface at all? Pages as before; posts only while they are open, for people who can edit published posts. */

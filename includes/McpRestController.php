@@ -28,7 +28,12 @@ final class McpRestController
     public function register_routes(): void
     {
         $gate = static fn() => McpGate::authorize();
-        $get = static fn(string $route, string $cb, array $args = []) => register_rest_route(self::NAMESPACE, $route, ['methods' => 'GET', 'callback' => [new self(), $cb], 'permission_callback' => $gate, 'args' => $args]);
+        // Everything outside the revision path (patterns, media, blocks, Figma, validation, new-page drafts) stays as before: it needs edit_pages. Only people who edit published posts get less (the post revision routes).
+        $pageGate = static function () {
+            $ok = McpGate::authorize();
+            return $ok === true && !current_user_can('edit_pages') ? new \WP_Error('taipb_mcp_pages_only', 'This tool needs the right to edit pages.', ['status' => 403]) : $ok;
+        };
+        $get = static fn(string $route, string $cb, array $args = [], $cap = null) => register_rest_route(self::NAMESPACE, $route, ['methods' => 'GET', 'callback' => [new self(), $cb], 'permission_callback' => $cap ?? $gate, 'args' => $args]);
         $paging = ['page' => ['type' => 'integer', 'default' => 1, 'minimum' => 1, 'maximum' => 1000], 'per_page' => ['type' => 'integer', 'default' => 10, 'minimum' => 1, 'maximum' => self::PER_PAGE_MAX]];
         $text = static fn(int $max = 100): array => ['type' => 'string', 'default' => '', 'maxLength' => $max];
 
@@ -38,16 +43,16 @@ final class McpRestController
         $get('/mcp/pages', 'handle_pages', $paging + ['search' => $text(100), 'status' => ['type' => 'string', 'default' => 'any', 'enum' => ['any', 'publish', 'draft', 'pending', 'private', 'future']], 'type' => ['type' => 'string', 'default' => 'page', 'enum' => ['page', 'post']]]);
         $get('/mcp/pages/(?P<id>\d+)', 'handle_page');
         $get('/mcp/blocks', 'handle_blocks', $paging + ['search' => $text(), 'category' => $text(), 'parent' => $text(), 'post_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0],
-            'ancestors' => ['type' => 'array', 'default' => [], 'maxItems' => 20, 'items' => ['type' => 'string', 'maxLength' => 100]]]);
+            'ancestors' => ['type' => 'array', 'default' => [], 'maxItems' => 20, 'items' => ['type' => 'string', 'maxLength' => 100]]], $pageGate);
         $get('/mcp/blocks/item', 'handle_block', ['name' => ['type' => 'string', 'required' => true, 'maxLength' => 100], 'parent' => $text(), 'post_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0],
-            'ancestors' => ['type' => 'array', 'default' => [], 'maxItems' => 20, 'items' => ['type' => 'string', 'maxLength' => 100]]]);
+            'ancestors' => ['type' => 'array', 'default' => [], 'maxItems' => 20, 'items' => ['type' => 'string', 'maxLength' => 100]]], $pageGate);
         $get('/mcp/blocks/fields', 'handle_fields', ['block' => ['type' => 'string', 'required' => true, 'maxLength' => 100],
             'fields' => ['type' => 'array', 'maxItems' => 60, 'items' => ['type' => 'string', 'maxLength' => 100]], 'categories' => ['type' => 'array', 'maxItems' => 30, 'items' => ['type' => 'string', 'maxLength' => 100]],
-            'offset' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 100000], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]);
-        $get('/mcp/patterns', 'handle_patterns', $paging + ['source' => ['type' => 'string', 'default' => 'all', 'enum' => ['all', 'synced', 'unsynced', 'registered']], 'search' => $text(), 'category' => $text()]);
-        $get('/mcp/patterns/item', 'handle_pattern', ['source' => ['type' => 'string', 'required' => true, 'enum' => PatternLibrary::SOURCES], 'id' => ['type' => 'string', 'required' => true, 'maxLength' => 200]]);
-        $get('/mcp/media', 'handle_media', $paging + ['search' => $text(), 'type' => ['type' => 'string', 'default' => '', 'enum' => ['', 'image', 'video', 'audio', 'application']]]);
-        register_rest_route(self::NAMESPACE, '/mcp/figma/inspect', ['methods' => 'POST', 'callback' => [$this, 'handle_figma'], 'permission_callback' => $gate, 'args' => [
+            'offset' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 100000], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], $pageGate);
+        $get('/mcp/patterns', 'handle_patterns', $paging + ['source' => ['type' => 'string', 'default' => 'all', 'enum' => ['all', 'synced', 'unsynced', 'registered']], 'search' => $text(), 'category' => $text()], $pageGate);
+        $get('/mcp/patterns/item', 'handle_pattern', ['source' => ['type' => 'string', 'required' => true, 'enum' => PatternLibrary::SOURCES], 'id' => ['type' => 'string', 'required' => true, 'maxLength' => 200]], $pageGate);
+        $get('/mcp/media', 'handle_media', $paging + ['search' => $text(), 'type' => ['type' => 'string', 'default' => '', 'enum' => ['', 'image', 'video', 'audio', 'application']]], $pageGate);
+        register_rest_route(self::NAMESPACE, '/mcp/figma/inspect', ['methods' => 'POST', 'callback' => [$this, 'handle_figma'], 'permission_callback' => $pageGate, 'args' => [
             'url' => ['type' => 'string', 'required' => true, 'maxLength' => 500], 'frame' => ['type' => 'string', 'default' => '', 'maxLength' => 60]]]);
         register_rest_route(self::NAMESPACE, '/mcp/drafts/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_prepare'], 'permission_callback' => $gate, 'args' => [
             'title' => ['type' => 'string', 'required' => true, 'maxLength' => McpDrafts::MAX_TITLE], 'markup' => ['type' => 'string', 'required' => true, 'maxLength' => McpDrafts::MAX_MARKUP],
@@ -55,15 +60,15 @@ final class McpRestController
         register_rest_route(self::NAMESPACE, '/mcp/drafts/apply', ['methods' => 'POST', 'callback' => [$this, 'handle_apply'], 'permission_callback' => $gate, 'args' => [
             'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64]]]);
         $str = static fn(int $max): array => ['type' => 'string', 'maxLength' => $max];
-        register_rest_route(self::NAMESPACE, '/mcp/patterns/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_prepare'], 'permission_callback' => $gate, 'args' => [
+        register_rest_route(self::NAMESPACE, '/mcp/patterns/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_prepare'], 'permission_callback' => $pageGate, 'args' => [
             'kind' => ['type' => 'string', 'required' => true, 'enum' => ['create', 'duplicate', 'edit', 'restore', 'available']],
             'title' => $str(PatternWriter::TITLE_MAX), 'markup' => $str(PatternWriter::MARKUP_MAX), 'sync' => ['type' => 'string', 'enum' => ['synced', 'unsynced']], 'usage_notes' => $str(PatternWriter::NOTES_MAX),
             'categories' => ['type' => 'array', 'maxItems' => PatternWriter::CATEGORIES_MAX, 'items' => $str(100)], 'pattern_id' => ['type' => 'integer', 'minimum' => 1], 'revision_id' => ['type' => 'integer', 'minimum' => 1],
             'fingerprint' => $str(64), 'source' => ['type' => 'string', 'enum' => PatternLibrary::SOURCES], 'id' => $str(200), 'source_page_id' => ['type' => 'integer', 'minimum' => 1],
             'block_indexes' => ['type' => 'array', 'maxItems' => PatternWriter::SECTION_BLOCKS_MAX, 'items' => ['type' => 'integer', 'minimum' => 0]]]]);
-        register_rest_route(self::NAMESPACE, '/mcp/patterns/apply', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_apply'], 'permission_callback' => $gate, 'args' => [
+        register_rest_route(self::NAMESPACE, '/mcp/patterns/apply', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_apply'], 'permission_callback' => $pageGate, 'args' => [
             'prepared_id' => ['type' => 'string', 'required' => true, 'maxLength' => 36], 'token' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'impact_digest' => ['type' => 'string', 'default' => '', 'maxLength' => 64]]]);
-        register_rest_route(self::NAMESPACE, '/mcp/patterns/detach', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_detach'], 'permission_callback' => $gate, 'args' => [
+        register_rest_route(self::NAMESPACE, '/mcp/patterns/detach', ['methods' => 'POST', 'callback' => [$this, 'handle_pattern_detach'], 'permission_callback' => $pageGate, 'args' => [
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1], 'fingerprint' => ['type' => 'string', 'required' => true, 'maxLength' => 64], 'pattern_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/revisions/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_prepare'], 'permission_callback' => $gate, 'args' => [
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
@@ -71,7 +76,7 @@ final class McpRestController
         $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');
         $get('/mcp/reviews/(?P<id>[0-9a-fA-F-]{36})', 'handle_review');
-        register_rest_route(self::NAMESPACE, '/mcp/validate', ['methods' => 'POST', 'callback' => [$this, 'handle_validate'], 'permission_callback' => $gate, 'args' => [
+        register_rest_route(self::NAMESPACE, '/mcp/validate', ['methods' => 'POST', 'callback' => [$this, 'handle_validate'], 'permission_callback' => $pageGate, 'args' => [
             'markup' => ['type' => 'string', 'required' => true, 'maxLength' => self::MAX_VALIDATE], 'partial' => ['type' => 'boolean', 'default' => false]]]);
     }
 

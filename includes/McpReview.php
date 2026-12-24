@@ -239,6 +239,9 @@ final class McpReview
         if (!McpRevisions::mayUseSurface($viewer)) { // the review screen needs this, so a reviewer without it could never act on the request
             return false;
         }
+        if ($row['kind'] !== 'revision' && !user_can($user, 'edit_pages')) { // page drafts and saved patterns stay with people who edit pages; the wider surface is for post revisions only
+            return false;
+        }
         // WordPress's own split: everyone may decide their own request; deciding someone else's needs the "edit others" right (editors, administrators).
         if ((int) $row['requester_id'] !== $viewer) {
             $kindType = $row['kind'] === 'revision' ? (string) get_post_type((int) $row['target_id']) : ($row['kind'] === 'draft' ? 'page' : 'wp_block');
