@@ -236,12 +236,13 @@ final class McpReview
         if (!$user) {
             return false;
         }
-        if (!user_can($user, 'edit_pages')) { // the review screen needs this, so a reviewer without it could never act on the request
+        if (!McpRevisions::mayUseSurface($viewer)) { // the review screen needs this, so a reviewer without it could never act on the request
             return false;
         }
         // WordPress's own split: everyone may decide their own request; deciding someone else's needs the "edit others" right (editors, administrators).
         if ((int) $row['requester_id'] !== $viewer) {
-            $type = get_post_type_object(in_array($row['kind'], ['draft', 'revision'], true) ? 'page' : 'wp_block');
+            $kindType = $row['kind'] === 'revision' ? (string) get_post_type((int) $row['target_id']) : ($row['kind'] === 'draft' ? 'page' : 'wp_block');
+            $type = get_post_type_object($kindType !== '' ? $kindType : 'page');
             if (!$type || !user_can($user, (string) $type->cap->edit_others_posts)) {
                 return false;
             }
@@ -250,7 +251,7 @@ final class McpReview
         if ($row['kind'] === 'revision') { // making a LIVE page change: only someone who could publish that page themselves, own request or not
             $page = get_post($target);
             $type = $page ? get_post_type_object($page->post_type) : null;
-            return $page && $page->post_type === 'page' && $type && user_can($user, 'edit_post', $target) && user_can($user, (string) $type->cap->publish_posts);
+            return $page && McpRevisions::supportsType($page->post_type) && $type && user_can($user, 'edit_post', $target) && user_can($user, (string) $type->cap->publish_posts);
         }
         if ($row['kind'] === 'draft') {
             $create = (string) get_post_type_object('page')->cap->create_posts;

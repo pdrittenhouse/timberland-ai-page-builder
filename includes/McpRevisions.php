@@ -130,6 +130,47 @@ final class McpRevisions
         return ['ok' => true, 'reason' => ''];
     }
 
+    /**
+     * Post types a revision draft may cover: Extended's own list (page and post by default), limited to the ones this plugin supports.
+     * Without Extended only pages are named, and nothing here is reachable anyway.
+     *
+     * @return list<string>
+     */
+    public static function types(): array
+    {
+        if (!class_exists(self::CANDIDATES) || !is_callable([self::CANDIDATES, 'post_types'])) {
+            return ['page'];
+        }
+        $theirs = (array) call_user_func([self::CANDIDATES, 'post_types']);
+        $ours = array_values(array_intersect(['page', 'post'], array_map('strval', $theirs)));
+        return $ours === [] ? ['page'] : $ours;
+    }
+
+    public static function supportsType(string $type): bool
+    {
+        return in_array($type, self::types(), true);
+    }
+
+    /** The "may edit posts of this type" capability, from WordPress's own type object (edit_pages for pages, edit_posts for posts). */
+    public static function editCap(string $type): string
+    {
+        $object = get_post_type_object($type);
+        return $object ? (string) $object->cap->edit_posts : 'do_not_allow';
+    }
+
+    /** Are posts (not only pages) open for revision drafts right now? Widens who counts as able to use the MCP screen to people who can edit published posts. */
+    public static function postsOpen(): bool
+    {
+        return self::enabled() && self::supportsType('post');
+    }
+
+    /** May this person use the MCP surface at all? Pages as before; posts only while they are open, for people who can edit published posts. */
+    public static function mayUseSurface(int $userId): bool
+    {
+        $user = $userId > 0 ? get_userdata($userId) : false;
+        return $user && (user_can($user, 'edit_pages') || (self::postsOpen() && user_can($user, 'edit_published_posts')));
+    }
+
     /** Usable right now: the switch (with MCP on) and Extended's revision drafts. */
     public static function usable(): bool
     {
@@ -184,7 +225,7 @@ final class McpRevisions
         }
         $post = get_post($candidateId);
         $original = self::isCandidate($candidateId) ? (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) : 0;
-        if (!$post || $post->post_type !== 'page' || $original < 1 || !current_user_can('edit_post', $candidateId) || !current_user_can('edit_post', $original)) {
+        if (!$post || !self::supportsType($post->post_type) || $original < 1 || !current_user_can('edit_post', $candidateId) || !current_user_can('edit_post', $original)) {
             return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
         }
         $state = (string) call_user_func([self::CANDIDATES, 'state'], $candidateId);
@@ -249,7 +290,7 @@ final class McpRevisions
             return $off;
         }
         $page = get_post($pageId);
-        if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $pageId)) {
+        if (!$page || !self::supportsType($page->post_type) || !current_user_can('edit_post', $pageId)) {
             return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
         }
         if (self::isCandidate($pageId)) {
@@ -345,7 +386,7 @@ final class McpRevisions
         $original = self::isCandidate($candidateId) ? (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) : 0;
         $page = $original > 0 ? get_post($original) : null;
         $copy = get_post($candidateId);
-        if (!$page || !$copy || $page->post_type !== 'page' || $copy->post_type !== 'page' || !current_user_can('edit_post', $candidateId) || !current_user_can('edit_post', $original)) {
+        if (!$page || !$copy || !self::supportsType($page->post_type) || $copy->post_type !== $page->post_type || !current_user_can('edit_post', $candidateId) || !current_user_can('edit_post', $original)) {
             return new \WP_Error('taipb_mcp_page_missing', 'No such revision draft that you can edit.', ['status' => 404]);
         }
         $already = McpReview::openRevisionRequest($candidateId);
@@ -454,7 +495,7 @@ final class McpRevisions
         }
         $page = get_post($original);
         $type = $page ? get_post_type_object($page->post_type) : null;
-        if (!$page || $page->post_type !== 'page' || !$type || !self::isCandidate($candidateId) || (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) !== $original) {
+        if (!$page || !self::supportsType($page->post_type) || !$type || !self::isCandidate($candidateId) || (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) !== $original) {
             return new \WP_Error('taipb_mcp_page_missing', 'The page or its revision draft no longer exists.', ['status' => 410]);
         }
         if ($page->post_status !== 'publish' || !user_can($reviewer, 'edit_post', $original) || !user_can($reviewer, 'edit_post', $candidateId) || !user_can($reviewer, (string) $type->cap->publish_posts)) {

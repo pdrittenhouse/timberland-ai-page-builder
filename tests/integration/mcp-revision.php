@@ -111,7 +111,9 @@ ok(code(call('POST', '/mcp/revisions/prepare', ['page_id' => $draftPage])) === '
 ok(code(call('POST', '/mcp/revisions/prepare', ['page_id' => $cid])) === 'taipb_mcp_is_revision', 'a revision draft itself is not a target; the answer points to prepare_draft');
 ok(code(call('POST', '/mcp/revisions/prepare', ['page_id' => 999999])) === 'taipb_mcp_page_missing', 'a missing page is not found');
 $post = wp_insert_post(['post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'A post']);
-ok(code(call('POST', '/mcp/revisions/prepare', ['page_id' => $post])) === 'taipb_mcp_page_missing', 'only pages in this version (posts are a later step)');
+$pr = call('POST', '/mcp/revisions/prepare', ['page_id' => $post]);
+ok($pr->get_status() === 200 && get_post_type((int) $pr->get_data()['revision_id']) === 'post', 'posts are covered too (parity with Extended); the post flow is tested in mcp-revision-posts.php');
+wp_delete_post((int) $pr->get_data()['revision_id'], true);
 $as($lim, 'rev_limited_user', $s2);
 ok(code(call('POST', '/mcp/revisions/prepare', ['page_id' => $live])) === 'taipb_mcp_page_missing' && code(call('GET', '/mcp/revisions/' . $cid)) === 'taipb_mcp_page_missing', 'someone who may not edit the page cannot open or read its revision draft, and learns nothing about it');
 $as($ed, 'rev_editor', $s1);

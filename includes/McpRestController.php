@@ -35,7 +35,7 @@ final class McpRestController
         register_rest_route(self::NAMESPACE, '/mcp/status', ['methods' => 'GET', 'callback' => [$this, 'handle_status'], 'permission_callback' => [$this, 'can_see_own_status']]);
         $get('/mcp/ping', 'handle_ping');
         $get('/mcp/site', 'handle_site');
-        $get('/mcp/pages', 'handle_pages', $paging + ['search' => $text(100), 'status' => ['type' => 'string', 'default' => 'any', 'enum' => ['any', 'publish', 'draft', 'pending', 'private', 'future']]]);
+        $get('/mcp/pages', 'handle_pages', $paging + ['search' => $text(100), 'status' => ['type' => 'string', 'default' => 'any', 'enum' => ['any', 'publish', 'draft', 'pending', 'private', 'future']], 'type' => ['type' => 'string', 'default' => 'page', 'enum' => ['page', 'post']]]);
         $get('/mcp/pages/(?P<id>\d+)', 'handle_page');
         $get('/mcp/blocks', 'handle_blocks', $paging + ['search' => $text(), 'category' => $text(), 'parent' => $text(), 'post_id' => ['type' => 'integer', 'default' => 0, 'minimum' => 0],
             'ancestors' => ['type' => 'array', 'default' => [], 'maxItems' => 20, 'items' => ['type' => 'string', 'maxLength' => 100]]]);
@@ -126,25 +126,30 @@ final class McpRestController
         ]);
     }
 
-    public function handle_pages(\WP_REST_Request $request): \WP_REST_Response
+    public function handle_pages(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
         $status = (string) $request->get_param('status');
         $perPage = (int) $request->get_param('per_page');
         $page = (int) $request->get_param('page');
         // Filter first, then count and page: totals must never include a page this person cannot edit (a search term would otherwise act as an oracle).
         // The query itself is narrowed to what this person's capabilities can ever edit, so the window (and `scan_limited`) never depends on rows they cannot see.
+        $type = (string) $request->get_param('type');
+        if ($type !== 'page' && !(McpRevisions::usable() && McpRevisions::supportsType($type))) { // posts only while revision drafts of posts are open
+            return new \WP_Error('taipb_mcp_type_off', 'Only pages are available here. Posts are offered when editing published pages over MCP is on and Timberland Extended covers posts.', ['status' => 422]);
+        }
+        $caps = (object) get_post_type_object($type)->cap;
         $statuses = $status === 'any' ? ['publish', 'draft', 'pending', 'private', 'future'] : [$status];
-        if (!current_user_can('edit_published_pages')) {
+        if (!current_user_can($caps->edit_published_posts)) {
             $statuses = array_values(array_diff($statuses, ['publish', 'future']));
         }
-        if (!current_user_can('edit_private_pages')) {
+        if (!current_user_can($caps->edit_private_posts)) {
             $statuses = array_values(array_diff($statuses, ['private']));
         }
         $args = [
-            'post_type' => 'page', 'post_status' => $statuses, 's' => (string) $request->get_param('search'),
+            'post_type' => $type, 'post_status' => $statuses, 's' => (string) $request->get_param('search'),
             'posts_per_page' => self::SCAN_MAX, 'fields' => 'ids', 'orderby' => 'modified', 'order' => 'DESC', 'ignore_sticky_posts' => true, 'no_found_rows' => true, 'suppress_filters' => false,
         ];
-        if (!current_user_can('edit_others_pages')) {
+        if (!current_user_can($caps->edit_others_posts)) {
             $args['author'] = get_current_user_id();
         }
         $ids = $statuses === [] ? [] : get_posts($args);
@@ -161,14 +166,14 @@ final class McpRestController
         }
         $total = count($editable);
         return $this->respond(['note' => self::DATA_NOTE, 'pages' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'has_more' => $page * $perPage < $total, 'scan_limited' => count($ids) >= self::SCAN_MAX,
-            'scope' => 'Pages you can edit.'] + (count($ids) >= self::SCAN_MAX ? ['scan_note' => 'Only the ' . self::SCAN_MAX . ' most recently changed matches were looked at. Narrow the search to see the rest.'] : []));
+            'scope' => $type === 'page' ? 'Pages you can edit.' : 'Posts you can edit (to open a revision draft of a published post).'] + (count($ids) >= self::SCAN_MAX ? ['scan_note' => 'Only the ' . self::SCAN_MAX . ' most recently changed matches were looked at. Narrow the search to see the rest.'] : []));
     }
 
     public function handle_page(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
         $post = get_post((int) $request->get_param('id'));
         // The same answer for a missing page and one you cannot edit: existence is not disclosed.
-        if (!$post || $post->post_type !== 'page' || !current_user_can('edit_post', $post->ID)) {
+        if (!$post || !($post->post_type === 'page' || (McpRevisions::isCandidate($post->ID) && McpRevisions::supportsType($post->post_type))) || !current_user_can('edit_post', $post->ID)) {
             return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
         }
         $content = (string) $post->post_content;

@@ -118,7 +118,7 @@ export function buildServer(cfg, api) {
       catch (e) { return fail(e, cfg); }
     });
   tool('site_info', 'What this connection can do on the site, which checks ran and which did not.', {}, '/mcp/site');
-  tool('find_pages', 'Find pages you can edit (title search, status, paging). Returns ids and fingerprints, not content.', { search: z.string().max(100).optional(), status: z.enum(['any', 'publish', 'draft', 'pending', 'private', 'future']).optional(), ...paging }, '/mcp/pages');
+  tool('find_pages', 'Find pages you can edit (title search, status, paging; type post lists posts, only when the site allows editing published pages over MCP). Returns ids and fingerprints, not content.', { search: z.string().max(100).optional(), status: z.enum(['any', 'publish', 'draft', 'pending', 'private', 'future']).optional(), type: z.enum(['page', 'post']).optional(), ...paging }, '/mcp/pages');
   tool('read_page', 'Read one page: block markup (capped at 60,000 characters; says if truncated) and its fingerprint.', { id: z.number().int().min(1) }, (a) => '/mcp/pages/' + a.id);
   tool('list_blocks', 'List or search the blocks the site can build pages from.', { search: z.string().max(100).optional(), category: z.string().max(100).optional(), parent: z.string().max(100).optional(), post_id: z.number().int().min(0).optional(), ...paging }, '/mcp/blocks');
   tool('describe_block', 'Describe one block: purpose, where it may be placed and what it contains.', { name: z.string().min(1).max(100), parent: z.string().max(100).optional(), post_id: z.number().int().min(0).optional() }, '/mcp/blocks/item');

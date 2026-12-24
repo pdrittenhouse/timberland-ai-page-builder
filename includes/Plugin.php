@@ -145,6 +145,12 @@ class Plugin
      * Conversations are for anyone who may use them (edit_pages); settings and curation stay administrator-only. The section's
      * own page is conversations while they are available to this user, otherwise settings.
      */
+    /** Who may see the section: people who can edit pages, and (while posts are open for MCP revisions) people who can edit published posts. */
+    private function surface_cap(): string
+    {
+        return current_user_can('edit_pages') || !McpRevisions::postsOpen() ? 'edit_pages' : 'edit_published_posts';
+    }
+
     public function register_admin_menu(): void
     {
         $conversations = ConversationDashboard::available();
@@ -158,7 +164,7 @@ class Plugin
         add_menu_page(
             'AI Page Builder',
             'AI Page Builder' . McpAdmin::bubble(),
-            $conversations || !$admin ? 'edit_pages' : 'manage_options',
+            $conversations || !$admin ? $this->surface_cap() : 'manage_options',
             $home,
             $conversations ? [ConversationDashboard::class, 'render'] : ($admin ? [$this, 'render_settings_page'] : [McpAdmin::class, 'render']),
             'dashicons-layout',
@@ -175,7 +181,7 @@ class Plugin
             add_submenu_page($home, 'AI Block Curation', 'Block Curation', 'manage_options', 'taipb-curated', [$this, 'render_curated_page']);
         }
         if ($mcp) {
-            add_submenu_page($home, 'MCP Access', 'MCP Access' . McpAdmin::bubble(), 'edit_pages', McpAdmin::SLUG, [McpAdmin::class, 'render']);
+            add_submenu_page($home, 'MCP Access', 'MCP Access' . McpAdmin::bubble(), $this->surface_cap(), McpAdmin::SLUG, [McpAdmin::class, 'render']);
         }
     }
 

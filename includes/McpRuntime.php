@@ -123,7 +123,7 @@ final class McpRuntime
     public static function eligible(int $userId): bool
     {
         $user = $userId > 0 ? get_userdata($userId) : false;
-        if (!$user || !user_can($user, 'edit_pages')) {
+        if (!$user || !McpRevisions::mayUseSurface($userId)) {
             return false;
         }
         $allowed = (array) (Plugin::get_settings()['allowed_roles'] ?? ['administrator', 'editor']);

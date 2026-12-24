@@ -47,10 +47,10 @@ final class McpDrafts
         $beforeTitle = '';
         if ($target > 0) {
             $page = get_post($target);
-            if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $target)) {
+            $revision = $page && McpRevisions::isCandidate($target);
+            if (!$page || !($page->post_type === 'page' || ($revision && McpRevisions::supportsType($page->post_type))) || !current_user_can('edit_post', $target)) {
                 return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
             }
-            $revision = McpRevisions::isCandidate($target);
             if ($revision && ($no = McpRevisions::mayEdit($target))) {
                 return $no;
             }
@@ -167,7 +167,7 @@ final class McpDrafts
         $target = (int) $stored['target'];
         if ($target > 0) {
             $page = get_post($target);
-            if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $target) || !hash_equals(McpRestController::fingerprint($page), (string) $stored['fingerprint'])) {
+            if (!$page || !($page->post_type === 'page' || (McpRevisions::isCandidate($target) && McpRevisions::supportsType($page->post_type))) || !current_user_can('edit_post', $target) || !hash_equals(McpRestController::fingerprint($page), (string) $stored['fingerprint'])) {
                 return new \WP_Error('taipb_mcp_stale', 'The page changed since this change was prepared. Read it again and prepare a new one.', ['status' => 409]);
             }
             // A revision draft: the switch and Extended may have changed since it was prepared. A stored revision flag on something that is no longer one is refused too.

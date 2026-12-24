@@ -33,13 +33,15 @@ final class DraftProposal
     /** Run before any model call, then repeat under the write lock. `$revisionDraft` is set only by the MCP draft writer after McpRevisions::mayEdit said yes. */
     public static function context(int $target, bool $revisionDraft = false): array
     {
-        if (!ConversationRuntime::draftsAllowed() || $target < 0 || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate()) {
+        // Pages as always; a revision draft of another supported type (a post) is judged by that type's own edit capability.
+        $cap = $revisionDraft && $target > 0 && get_post($target) ? McpRevisions::editCap((string) get_post_type($target)) : 'edit_pages';
+        if (!ConversationRuntime::draftsAllowed() || $target < 0 || !current_user_can($cap) || !MarkupGenerator::user_can_generate()) {
             throw new \RuntimeException('Page conversations are unavailable or unauthorized.');
         }
         $base = '';
         if ($target) {
             $page = get_post($target);
-            if (!$page || $page->post_type !== 'page' || $page->post_status !== 'draft'
+            if (!$page || !($page->post_type === 'page' || ($revisionDraft && McpRevisions::supportsType($page->post_type))) || $page->post_status !== 'draft'
                 || !current_user_can('edit_post', $target) || (!$revisionDraft && get_post_meta($target, '_tlx_rev_original', true))) { // a revision draft only through the MCP path that has checked it
                 throw new \RuntimeException('Only ordinary editable page drafts are supported.');
             }

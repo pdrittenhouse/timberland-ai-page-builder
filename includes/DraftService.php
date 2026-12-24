@@ -12,12 +12,23 @@ defined('ABSPATH') || exit;
  */
 final class DraftService
 {
+    /** Pages need edit_pages. A revision draft of a post (flagged by the MCP path that checked it) needs that type's own edit capability. */
+    private static function mayWrite(DraftProposal $proposal): bool
+    {
+        $context = $proposal->inspection['context'] ?? [];
+        $target = (int) ($context['target'] ?? 0);
+        if (!empty($context['revision']) && $target > 0 && get_post($target)) {
+            return current_user_can(McpRevisions::editCap((string) get_post_type($target)));
+        }
+        return current_user_can('edit_pages');
+    }
+
     /** @return array{post_id:int,receipt:string,replayed:bool} */
     public static function apply(DraftProposal $proposal, string $confirmation, string $requestId): array
     {
         global $wpdb;
         if (!ConversationRuntime::draftsAllowed() || !ConversationStore::ready()
-            || !current_user_can('edit_pages') || !MarkupGenerator::user_can_generate() || $proposal->site !== get_current_blog_id()
+            || !self::mayWrite($proposal) || !MarkupGenerator::user_can_generate() || $proposal->site !== get_current_blog_id()
             || $proposal->user !== get_current_user_id() || !$proposal->inspection['validation']['valid']
             || !wp_is_uuid($requestId, 4) || !$proposal->confirmed($requestId, $confirmation)) {
             throw new \RuntimeException('Unavailable, unauthorized or unconfirmed draft.');
@@ -154,7 +165,7 @@ final class DraftService
             $id = (int) $saved;
             clean_post_cache($id);
             $page = get_post($id);
-            if (!$page || $page->post_type !== 'page' || $page->post_status !== 'draft'
+            if (!$page || !in_array($page->post_type, $id && !empty($proposal->inspection['context']['revision']) ? McpRevisions::types() : ['page'], true) || $page->post_status !== 'draft'
                 || $page->post_content !== $proposal->markup || $page->post_title !== $proposal->title
                 || !GenerationReceipt::apply($id, $receipt) || !get_post_meta($id, CheckQueue::GENERATED_META, true)
                 || (get_post_meta($id, GenerationReceipt::STATE, true)['receipt'] ?? '') !== $receipt) {
