@@ -63,7 +63,7 @@ final class McpCacheClear
         McpAccess::audit('cache_cleared', $postId, $actor, implode(', ', $summary) . ($cold ? ', all stored pages made cold' : ''));
         return ['cleared_for' => $postId, 'layers' => $layers, 'every_stored_page_made_cold' => $cold,
             'note' => 'The framework\'s own invalidation ran. ' . ($cold ? 'It also made every stored page copy on the site cold (the framework does this on every save), so the next visits render again. ' : '')
-                . 'Only the layers listed were read; each result is what was seen before and after.',
+                . 'Only the layers listed were read; each result is what was seen before and after. Not observed: logged-in and per-role page variants, block renderings kept in a persistent object cache instead of the database, and templates outside the theme\'s top-level page-template files.',
             'not_touched' => 'A CDN, an edge or host cache and visitors\' browsers were not touched and cannot be verified from here. If one is in front of this site, clear it there.'];
     }
 

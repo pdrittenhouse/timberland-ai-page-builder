@@ -100,4 +100,48 @@ $m = new ReflectionMethod(McpAdmin::class, 'cacheResult'); $m->setAccessible(tru
 $html = (string) $m->invoke(null, $admin);
 ok(!str_contains($html, '<script>') && !str_contains($html, '<img') && !str_contains($html, '<b>') && str_contains($html, '&lt;script&gt;'), 'the result on the screen is escaped');
 ok((string) $m->invoke(null, $admin) === '', 'and shown once');
+
+// ---- The screen handler, through McpAdmin::handle().
+set_current_screen('dashboard');
+add_filter('wp_die_handler', fn() => function ($m) { throw new RuntimeException(is_string($m) ? $m : 'died'); });
+add_filter('wp_redirect', function ($l) { throw new RuntimeException('redirected'); });
+$form = function (array $p) { $_GET['page'] = McpAdmin::SLUG; $_SERVER['REQUEST_METHOD'] = 'POST'; $_POST = $p; try { McpAdmin::handle(); return 'returned'; } catch (RuntimeException $e) { return $e->getMessage() === 'redirected' ? 'redirected' : 'died'; } };
+$blog = get_current_blog_id();
+$table = McpTables();
+function McpTables(): string { return TimberlandAIPageBuilder\McpRuntime::reviewTable(); }
+$file = function (int $page, string $status, int $by) use ($wpdb, $table): string {
+    $r = McpReview::filePublish($by, $page, 'fp', ['title' => 'T', 'summary' => 's', 'diff' => [], 'warnings' => []]);
+    $wpdb->update($table, ['status' => $status], ['id' => $r['request_id']]);
+    return (string) $r['request_id'];
+};
+$audits = fn() => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}taipb_mcp_audit WHERE event = 'cache_cleared'");
+$post = fn(string $request, string $nonce, int $b): array => ['taipb_mcp' => 'cache_clear', 'request' => $request, 'note' => '', 'taipb_blog' => $b, '_taipb_nonce' => $nonce];
+$nonce = fn(string $rid) => wp_create_nonce('taipb_mcp_cache_clear_' . $rid);
+$page2 = $mkpage('Handler page'); $seed($page2);
+$wpdb->update($wpdb->posts, ['post_modified_gmt' => gmdate('Y-m-d H:i:s', time() + 120)], ['ID' => $page2]); clean_post_cache($page2);
+$stored = fn(int $id) => $has("page_{$id}_{$loc}", 'timberland_page_cache');
+$approved = $file($page2, 'approved', $ed); $pendingR = $file($page2, 'pending', $ed); $declined = $file($page2, 'declined', $ed);
+$before = $audits();
+wp_set_current_user($ed);
+ok($form($post($approved, 'bad', $blog)) === 'died' && $stored($page2) && $audits() === $before, 'a bad nonce is refused and nothing is cleared');
+ok($form($post($approved, $nonce($approved), $blog + 1)) === 'died' && $stored($page2), 'a form from another site is refused');
+ok($form($post($approved, wp_create_nonce('taipb_mcp_live_check_' . $approved), $blog)) === 'died' && $stored($page2), 'a nonce for another action is refused');
+ok($form($post($pendingR, $nonce($pendingR), $blog)) === 'redirected' && $stored($page2) && ($n = get_transient('taipb_mcp_notice_' . $ed))['ok'] === false && $audits() === $before, 'a request that is not approved cannot be used (an error notice, nothing cleared)');
+ok($form($post($declined, $nonce($declined), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'neither can a declined one');
+wp_set_current_user($co);
+ok($form($post($approved, $nonce($approved), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'someone who cannot see the request cannot clear from it');
+wp_set_current_user($ed);
+$wpdb->update($wpdb->posts, ['post_status' => 'trash'], ['ID' => $page2]); clean_post_cache($page2);
+ok($form($post($approved, $nonce($approved), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'a page trashed after approval is refused');
+$wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => $page2]); clean_post_cache($page2);
+$kindOther = $file($page2, 'approved', $ed); $wpdb->update($table, ['kind' => 'draft'], ['id' => $kindOther]);
+ok($form($post($kindOther, $nonce($kindOther), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'an approved request of another kind is refused');
+// A person who can see the request but cannot publish the page: another editor can; an author requester cannot see an editor's
+ok($form($post($approved, $nonce($approved), $blog)) === 'redirected' && !$stored($page2) && $audits() === $before + 1 && get_transient('taipb_mcp_notice_' . $ed)['ok'] === true && is_array(get_transient('taipb_mcp_cache_' . $ed)), 'the right person, with a good form on an approved publish, clears: the result is kept for the screen and one audit row written');
+ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screen, 'cache invalidation ran for page #' . $page2) && str_contains($screen, 'at least one layer was seen to be cleared') && !str_contains($screen, 'Cache cleared'), 'the screen words the outcome from what was seen');
+$rows = $wpdb->get_var("SELECT detail FROM {$wpdb->prefix}taipb_mcp_audit WHERE event = 'cache_cleared' ORDER BY id DESC LIMIT 1");
+wp_set_current_user($admin);
+ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screen, 'Page cache cleared') && str_contains($screen, 'post #' . $page2), 'the audit log names the page, not a person');
 echo "ALL OK\n";

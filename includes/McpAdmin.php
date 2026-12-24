@@ -225,7 +225,7 @@ final class McpAdmin
                 self::notify(false, $done->get_error_message());
             } else {
                 set_transient('taipb_mcp_cache_' . $me, $done, 300);
-                self::notify(true, 'The page\'s cache was cleared (see what was observed at the top of the review queue).');
+                self::notify(true, 'The framework\'s cache invalidation ran for the page. What was actually observed is at the top of the review queue.');
             }
             wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG));
             exit;
@@ -287,7 +287,7 @@ final class McpAdmin
         'pattern_prepared' => 'Pattern change prepared', 'pattern_created' => 'Pattern created (draft)', 'pattern_changed' => 'Pattern changed', 'pattern_restored' => 'Pattern restored from a revision', 'pattern_available' => 'Pattern made available',
     ];
     /** Events whose subject is a post (a page or pattern), not a person. */
-    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
+    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'cache_cleared', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
 
     public static function render(): void
     {
@@ -493,7 +493,7 @@ final class McpAdmin
                 $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');
             }
             if ($r['status'] === 'approved' && in_array($r['kind'] ?? '', ['revision', 'publish'], true) && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
-                $o .= self::requestForm('cache_clear', $r['request_id'], '<button type="submit" class="button">Clear this page\'s cache</button> <span class="description">Uses the framework\'s own invalidation for this page. It also makes every stored page copy on the site cold, so the next visits render again. A CDN or host cache is not touched.</span>');
+                $o .= self::requestForm('cache_clear', $r['request_id'], '<button type="submit" class="button">Clear this page\'s cache</button> <span class="description">Uses the framework\'s own invalidation for this page. The framework normally also makes every stored page copy on the site cold (the result says whether that was seen). A CDN or host cache is not touched.</span>');
             }
             if ($r['status'] === 'pending' && $r['requester_id'] === $me) {
                 $o .= self::requestForm('review_withdraw', $r['request_id'], '<button type="submit" class="button">Withdraw my request</button>');
@@ -517,7 +517,9 @@ final class McpAdmin
             return '';
         }
         delete_transient('taipb_mcp_cache_' . $me);
-        $o = '<div class="taipb-cache notice notice-info inline"><p><strong>Cache cleared for page #' . (int) ($r['cleared_for'] ?? 0) . '</strong></p>';
+        $any = [] !== array_filter((array) ($r['layers'] ?? []), static fn($l): bool => is_array($l) && ($l['result'] ?? '') === 'cleared');
+        $o = '<div class="taipb-cache notice notice-info inline"><p><strong>The framework\'s cache invalidation ran for page #' . (int) ($r['cleared_for'] ?? 0) . ': '
+            . ($any ? 'at least one layer was seen to be cleared.' : 'no layer was seen to change (nothing was stored, or it was still stored afterwards).') . '</strong></p>';
         foreach ((array) ($r['layers'] ?? []) as $l) {
             $l = (array) $l;
             $o .= '<p>' . esc_html((string) ($l['layer'] ?? '')) . ': ' . (int) ($l['before'] ?? 0) . ' &rarr; ' . (int) ($l['after'] ?? 0) . ' (' . esc_html((string) ($l['result'] ?? '')) . ')</p>';
