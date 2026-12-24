@@ -54,7 +54,15 @@ if (!$extended) {
     echo "ALL OK\n";
     return;
 }
-update_option('timberland_extended_revisions', array_merge((array) get_option('timberland_extended_revisions', []), ['enabled' => true]));
+// ---- Matrix: Extended present but its revision drafts off, then our switch off.
+$extOpt = (array) get_option('timberland_extended_revisions', []);
+update_option('timberland_extended_revisions', array_merge($extOpt, ['enabled' => false]));
+$r = call('POST', '/mcp/revisions/' . $live . '/request-publish');
+ok(code($r) === 'taipb_mcp_revisions_unavailable' && !in_array('request_publish_revision', call('GET', '/mcp/site')->get_data()['tools'], true) && get_post($live)->post_content === $para('Live text'), 'with Extended\'s revision drafts off the request is refused, the tool is not offered and nothing changes');
+wp_set_current_user($admin); McpRevisions::set(false, $admin); $as($ed, 'pub_editor', $s1);
+ok(code(call('POST', '/mcp/revisions/' . $live . '/request-publish')) === 'taipb_mcp_revisions_off', 'with our switch off the request is refused');
+wp_set_current_user($admin); McpRevisions::set(true, $admin); $as($ed, 'pub_editor', $s1);
+update_option('timberland_extended_revisions', array_merge($extOpt, ['enabled' => true]));
 
 $open = function (int $page) use ($as, $ed, $s1): int { $as($ed, 'pub_editor', $s1); return (int) call('POST', '/mcp/revisions/prepare', ['page_id' => $page])->get_data()['revision_id']; };
 $fpOf = fn(int $id): string => (string) call('GET', '/mcp/revisions/' . $id)->get_data()['page_fingerprint'];

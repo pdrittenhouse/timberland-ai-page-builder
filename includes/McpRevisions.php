@@ -442,6 +442,9 @@ final class McpRevisions
         if ($off) {
             return $off;
         }
+        if (!function_exists('wp_check_post_lock') && defined('ABSPATH')) {
+            require_once ABSPATH . 'wp-admin/includes/post.php'; // Extended's apply checks the editing lock with this; it is not loaded outside wp-admin
+        }
         $record = @unserialize((string) $row['record'], ['allowed_classes' => false]);
         $candidateId = is_array($record) ? (int) ($record['candidate'] ?? 0) : 0;
         $original = is_array($record) ? (int) ($record['original'] ?? 0) : 0;
