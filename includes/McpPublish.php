@@ -79,6 +79,10 @@ final class McpPublish
                 $warnings[] = 'The parent page is not published, so this page will not appear at the address shown in menus until it is.';
             }
         }
+        $gmt = (string) $post->post_date_gmt;
+        if ($gmt !== '' && $gmt !== '0000-00-00 00:00:00') {
+            $warnings[] = 'The draft carries the date ' . $gmt . ' (UTC), and will be published with that date.';
+        }
         if ((string) $post->post_password !== '') {
             $warnings[] = 'The page is password protected.';
         }

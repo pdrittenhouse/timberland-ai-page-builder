@@ -58,7 +58,7 @@ $hand = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_t
 $live = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Already live', 'post_content' => $para('x')]);
 $as($ed, 'pd_editor', $sEd);
 ok(code(call('POST', "/mcp/drafts/$hand/request-publish")) === 'taipb_mcp_not_touched', 'a draft nobody wrote over MCP cannot be put up from here');
-ok(code(call('POST', "/mcp/drafts/$live/request-publish")) === 'taipb_mcp_not_touched' || code(call('POST', "/mcp/drafts/$live/request-publish")) === 'taipb_mcp_already_live', 'a live page is refused');
+ok(code(call('POST', "/mcp/drafts/$live/request-publish")) === 'taipb_mcp_not_touched', 'a live page nobody wrote over MCP is refused');
 ok(code(call('POST', '/mcp/drafts/999999/request-publish')) === 'taipb_mcp_page_missing', 'a missing page is refused');
 
 // ---- Scheduling is refused.
@@ -149,6 +149,6 @@ ok(code(call('POST', "/mcp/drafts/$pid/request-publish")) === 'taipb_mcp_already
 // ---- MCP off or the person no longer allowed: nothing.
 wp_set_current_user($admin); McpRuntime::setEnabled(false, $admin);
 $as($ed, 'pd_editor', $sEd);
-ok(code(call('POST', "/mcp/drafts/$clash/request-publish")) !== '' , 'with MCP off the route refuses');
+ok(code(call('POST', "/mcp/drafts/$clash/request-publish")) === 'taipb_mcp_disabled', 'with MCP off the route refuses');
 wp_set_current_user($admin); McpRuntime::setEnabled(true, $admin);
 echo "ALL OK\n";

@@ -34,6 +34,7 @@ class Plugin
         add_action('init', [McpRuntime::class, 'boot'], 99);
         McpGate::register();
         McpAdmin::register();
+        add_action('deleted_post', static fn($id) => delete_option('taipb_mcp_made_' . (int) $id)); // the mark that MCP wrote a draft must not outlive it (an id can be reused)
         McpRevisionGovernance::register(); // Extended's governance contract: inert unless Timberland Extended asks
         add_action('deleted_user', static function ($id): void {
             if (!is_multisite() || false === get_userdata((int) $id)) {

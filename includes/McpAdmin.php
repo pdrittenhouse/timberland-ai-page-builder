@@ -455,7 +455,7 @@ final class McpAdmin
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the revision draft</a>' : '') . '</p>';
             }
             if (($r['kind'] ?? '') === 'publish' && $open) {
-                $o .= '<p><strong>This makes a page LIVE</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving publishes exactly the draft shown here, as you; if it changed since it was requested, nothing is published.'
+                $o .= '<p><strong>This makes a page LIVE</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested (the text above is only a short excerpt: use the preview to see all of it).'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
             }
             if ($open && $r['can_decide']) {
