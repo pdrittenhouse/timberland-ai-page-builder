@@ -403,11 +403,16 @@ final class McpRestController
         return $response;
     }
 
+    /** Other people's requests reach a client without who asked or who decided: it can't act on that and it is not the client's to know. */
+    private static function forClient(array $r, int $me): array
+    {
+        return $r['requester_id'] === $me ? $r : array_merge($r, ['requester' => '', 'requester_id' => 0, 'decided_by' => 0]);
+    }
+
     public function handle_reviews(\WP_REST_Request $request): \WP_REST_Response
     {
         $me = get_current_user_id();
-        // Other people's requests are shown without who asked: the client can't act on that, and it is not its to know.
-        $rows = array_map(static fn(array $r): array => $r['requester_id'] === $me ? $r : array_merge($r, ['requester' => '', 'requester_id' => 0]), McpReview::listFor($me, 50));
+        $rows = array_map(static fn(array $r): array => self::forClient($r, $me), McpReview::listFor($me, 50));
         return $this->respond(['note' => self::DATA_NOTE, 'review_required' => McpReview::required(), 'requests' => $rows,
             'scope' => 'your own requests, and requests from others that your account could approve on the site']);
     }
@@ -415,7 +420,7 @@ final class McpRestController
     public function handle_review(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
         $out = McpReview::get((string) $request->get_param('id'), get_current_user_id());
-        return is_wp_error($out) ? $out : $this->respond($out);
+        return is_wp_error($out) ? $out : $this->respond(self::forClient($out, get_current_user_id()));
     }
 
     /** Replaces a synced pattern's references in a DRAFT page with its own blocks; goes through the same prepare step as any page-draft change. */

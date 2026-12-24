@@ -39,10 +39,15 @@ final class McpAdmin
             $n, esc_html(sprintf(_n('%d MCP item waiting', '%d MCP items waiting', $n, 'timberland-ai-page-builder'), $n))) : '';
     }
 
-    /** May this person open the screen? Administrators, anyone eligible for MCP, anyone with an access row, and anyone with a request to look at. */
+    /**
+     * May this person open the screen? Administrators, anyone eligible for MCP, anyone with an access row, and (while MCP is on) anyone who can see an
+     * OPEN review request. Closed requests alone do not grant access. Cached for the request: the menu and the screen both ask.
+     */
     public static function mayOpen(int $me): bool
     {
-        return current_user_can('manage_options') || McpRuntime::eligible($me) || McpAccess::get($me) !== null || (McpReview::hasOpen() && McpReview::listFor($me, 1, false) !== []);
+        static $cache = [];
+        return $cache[$me] ??= current_user_can('manage_options') || McpRuntime::eligible($me) || McpAccess::get($me) !== null
+            || (McpRuntime::enabled() && user_can($me, 'edit_pages') && McpReview::hasOpen() && McpReview::listFor($me, 1, false) !== []);
     }
 
     /** One value from the posted form, unslashed and sanitised. Callers have verified the nonce (handle()) before reading anything. */

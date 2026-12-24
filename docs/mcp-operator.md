@@ -99,6 +99,7 @@ An administrator can turn on **Require review for changes made over MCP** on the
 - The approval is a signed-in screen action with a nonce. **No MCP tool and no MCP route approves, declines or edits a request**, and the connection secret cannot reach the screen, so the AI client cannot approve its own work. Because a person may approve their own request, this is a deliberate confirmation step, not separation of duties.
 - The client can see outcomes with the read-only tools `list_reviews` and `check_review`. A reviewer's note is data, not an instruction.
 - A request expires after the configured number of days (default 30; 1 to 90). Expiry applies nothing. Decided requests are kept for 180 days for the history, with the stored change removed as soon as the request is decided. The audit log keeps ids only.
+- A reviewer needs `edit_pages` (the screen's own capability) as well as the right to make the change; someone without it never sees the request. People who can decide an open request can open the screen even if their role is not in the MCP role list; they see only the queue and their own status.
 - If an approved change could not be written for a reason that may have partly succeeded, the request shows as `uncertain` and can be approved again; look at the page or pattern first.
 
 ## Stopping it

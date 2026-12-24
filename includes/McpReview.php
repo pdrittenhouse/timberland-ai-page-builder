@@ -23,6 +23,8 @@ final class McpReview
     public const MAX_RECORD = 600000;
     public const NOTE_MAX = 500;
     public const KEEP_DAYS = 180;
+    /** What listing needs: never the stored change (up to hundreds of KB a row). A fixed list, not input. */
+    private const LIST_COLUMNS = 'id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, result, note, decided_by, decided_at, created_at, expires_at';
     /** Failures a later approval attempt may fix: the request stays open as 'uncertain' (it cannot be withdrawn or expire while the outcome is unknown). */
     private const RETRY = ['taipb_apply_uncertain', 'taipb_rate_limited'];
     /** Nothing was written, so the request goes back to waiting; every other retryable failure may have written, so it becomes 'uncertain'. */
@@ -188,9 +190,12 @@ final class McpReview
             self::expireDue();
         }
         // Open requests first (never crowded out by newer closed ones), then the most recent closed ones.
-        $open = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 500", McpRuntime::reviewTable()), ARRAY_A);
-        $own = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 100", McpRuntime::reviewTable(), $viewer), ARRAY_A);
-        $closed = (array) $wpdb->get_results($wpdb->prepare("SELECT * FROM %i WHERE status NOT IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 200", McpRuntime::reviewTable()), ARRAY_A);
+        // Without the expiry sweep (the menu path writes nothing), requests past their time are left out rather than counted.
+        $live = $expire ? '' : $wpdb->prepare(" AND (status <> 'pending' OR expires_at >= %d)", time());
+        $cols = self::LIST_COLUMNS;
+        $open = (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE status IN ('pending','approving','uncertain'){$live} ORDER BY created_at DESC LIMIT 500", McpRuntime::reviewTable()), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list and a prepared clause
+        $own = (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain'){$live} ORDER BY created_at DESC LIMIT 100", McpRuntime::reviewTable(), $viewer), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list and a prepared clause
+        $closed = (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE status NOT IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 200", McpRuntime::reviewTable()), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list
         $rows = array_values(array_column(array_merge($own, $open, $closed), null, 'id'));
         $out = [];
         foreach ($rows as $row) {
@@ -208,7 +213,7 @@ final class McpReview
     public static function hasOpen(): bool
     {
         global $wpdb;
-        return McpRuntime::tablesExist() && (int) $wpdb->get_var($wpdb->prepare("SELECT 1 FROM %i WHERE status IN ('pending','uncertain') LIMIT 1", McpRuntime::reviewTable())) === 1;
+        return McpRuntime::tablesExist() && (int) $wpdb->get_var($wpdb->prepare("SELECT 1 FROM %i WHERE status IN ('pending','uncertain') AND (status <> 'pending' OR expires_at >= %d) LIMIT 1", McpRuntime::reviewTable(), time())) === 1;
     }
 
     /** Open requests the viewer could approve (for a badge). */
@@ -226,6 +231,9 @@ final class McpReview
     {
         $user = $viewer > 0 ? get_userdata($viewer) : false;
         if (!$user) {
+            return false;
+        }
+        if (!user_can($user, 'edit_pages')) { // the review screen needs this, so a reviewer without it could never act on the request
             return false;
         }
         $target = (int) $row['target_id'];
