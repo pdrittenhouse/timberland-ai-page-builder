@@ -137,9 +137,12 @@ $origSettings === false ? delete_option('taipb_settings') : update_option('taipb
 $as($ed2, 'rr_editor2', $secret2);
 $theirs = array_values(array_filter(call('GET', '/mcp/reviews')->get_data()['requests'], fn($r) => $r['request_id'] === $rid2));
 ok(count($theirs) === 1 && $theirs[0]['requester'] === '' && $theirs[0]['requester_id'] === 0, 'list_reviews leaves out who asked for other people\'s requests');
+$wpdb->update(McpRuntime::reviewTable(), ['decided_by' => $admin], ['id' => $rid2]); // so the redaction below has something to hide
 $other = call('GET', '/mcp/reviews/' . $rid2)->get_data();
 ok($other['requester'] === '' && $other['requester_id'] === 0 && $other['decided_by'] === 0, 'check_review leaves out who asked, and who decided, for other people\'s requests too');
 $as($ed, 'rr_editor', $secret);
+ok(call('GET', '/mcp/reviews/' . $rid2)->get_data()['decided_by'] === $admin, 'the requester sees who decided their own request');
+$wpdb->update(McpRuntime::reviewTable(), ['decided_by' => 0], ['id' => $rid2]);
 $mine = array_values(array_filter(call('GET', '/mcp/reviews')->get_data()['requests'], fn($r) => $r['request_id'] === $rid2));
 ok($mine[0]['requester_id'] === $ed, 'and keeps it for their own');
 ok(call('GET', '/mcp/reviews/' . strtoupper($rid2))->get_status() === 200 && is_array(McpReview::get(strtoupper($rid2), $ed)), 'a request id in capitals still finds the request');

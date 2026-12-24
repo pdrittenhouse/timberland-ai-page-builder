@@ -259,6 +259,15 @@ ok(code(McpReview::decide($other['request_id'], true, '', $lim)) === 'taipb_mcp_
 ok(in_array($other['request_id'], array_column(McpReview::listFor($ed2, 500), 'request_id'), true), 'an editor still sees it');
 McpReview::decide($other['request_id'], false, '', $ed2);
 
+// ...but handles its own: it sees, can decide and counts its own open request.
+$ownId = wp_generate_uuid4();
+$wpdb->insert(McpRuntime::reviewTable(), ['id' => $ownId, 'requester_id' => $lim, 'kind' => 'draft', 'op' => 'create-draft', 'target_id' => 0, 'prepared_id' => wp_generate_uuid4(), 'status' => 'pending', 'detail' => '{}', 'record' => '', 'result' => '', 'created_at' => time(), 'expires_at' => time() + 1000]);
+$mineRow = array_values(array_filter(McpReview::listFor($lim, 500), fn($x) => $x['request_id'] === $ownId));
+ok(count($mineRow) === 1 && $mineRow[0]['can_decide'] === true && is_array(McpReview::get($ownId, $lim)), 'a role without the edit-others right sees and may decide its own request');
+$as(); $d = $prepDraft('Not theirs', 'y'); $notTheirs = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+ok(McpReview::pendingFor($lim) === 1, 'and the count holds only its own open request, not someone else\'s');
+McpReview::decide($notTheirs['request_id'], false, '', $ed2); $wpdb->delete(McpRuntime::reviewTable(), ['id' => $ownId]);
+
 // Audit.
 $ev = $wpdb->get_col("SELECT event FROM " . McpRuntime::auditTable() . " WHERE event LIKE 'review_%'");
 ok(count(array_diff(['review_on', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'], $ev)) === 0, 'review events are audited');

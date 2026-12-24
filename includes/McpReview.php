@@ -183,7 +183,7 @@ final class McpReview
      *
      * @return list<array<string,mixed>>
      */
-    public static function listFor(int $viewer, int $limit = 50, bool $expire = true): array
+    public static function listFor(int $viewer, int $limit = 50, bool $expire = true, bool $openOnly = false): array
     {
         global $wpdb;
         if ($expire) {
@@ -195,7 +195,7 @@ final class McpReview
         $cols = self::LIST_COLUMNS;
         $open = (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE status IN ('pending','approving','uncertain'){$live} ORDER BY created_at DESC LIMIT 500", McpRuntime::reviewTable()), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list and a prepared clause
         $own = (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain'){$live} ORDER BY created_at DESC LIMIT 100", McpRuntime::reviewTable(), $viewer), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list and a prepared clause
-        $closed = (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE status NOT IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 200", McpRuntime::reviewTable()), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list
+        $closed = $openOnly ? [] : (array) $wpdb->get_results($wpdb->prepare("SELECT {$cols} FROM %i WHERE status NOT IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 200", McpRuntime::reviewTable()), ARRAY_A); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- fixed column list
         $rows = array_values(array_column(array_merge($own, $open, $closed), null, 'id'));
         $out = [];
         foreach ($rows as $row) {
@@ -219,7 +219,7 @@ final class McpReview
     /** Open requests the viewer could approve (for a badge). */
     public static function pendingFor(int $viewer): int
     {
-        return count(array_filter(self::listFor($viewer, 200, false), static fn(array $r): bool => $r['can_decide'] === true)); // no writes: this runs for the menu on page loads
+        return count(array_filter(self::listFor($viewer, 200, false, true), static fn(array $r): bool => $r['can_decide'] === true)); // no writes: this runs for the menu on page loads
     }
 
     /**

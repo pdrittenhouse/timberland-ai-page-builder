@@ -47,7 +47,7 @@ final class McpAdmin
     {
         static $cache = [];
         return $cache[$me] ??= current_user_can('manage_options') || McpRuntime::eligible($me) || McpAccess::get($me) !== null
-            || (McpRuntime::enabled() && user_can($me, 'edit_pages') && McpReview::hasOpen() && McpReview::listFor($me, 1, false) !== []);
+            || (McpRuntime::enabled() && user_can($me, 'edit_pages') && McpReview::hasOpen() && McpReview::listFor($me, 1, false, true) !== []);
     }
 
     /** One value from the posted form, unslashed and sanitised. Callers have verified the nonce (handle()) before reading anything. */
