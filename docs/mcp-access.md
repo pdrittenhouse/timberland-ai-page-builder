@@ -105,7 +105,7 @@ Tests: `tests/integration/mcp-pattern.php` (service), `tests/integration/mcp-pat
 
 `McpRevisionGovernance` is our side of Extended's governance contract (version 1), on the filter `timberland_extended/governance/service`. `covers()` is true only for a revision draft MCP touched while the switch is on; `policy_version()` is the constant `taipb-mcp-revision-1` (Extended folds it into every approval, so it must not follow a setting); `approval_valid()` is true only inside `McpRevisionGovernance::granting( original, candidate, fingerprint, user, callable )`, which the review step (next slice) opens for one request. Nothing in the client path calls Extended's `approve` or `apply`, and the MCP credential cannot reach Extended's own REST routes.
 
-Tests: `tests/integration/mcp-revision.php` (run with Extended available and absent), plus `mcp-bridge/test/client.mjs` (22 tools).
+Tests: `tests/integration/mcp-revision.php` (run with Extended available and absent), plus `mcp-bridge/test/client.mjs` (23 tools).
 
 ### Asking for it to go live, and the reviewer's Approve (Phase 7, S2)
 
@@ -115,6 +115,10 @@ Deciding (`McpReview::decide`, called only from the signed-in MCP Access screen;
 
 Tests: `tests/integration/mcp-revision-publish.php` (Extended available and absent; also Extended present with its revision drafts off, and our switch off). Beyond the repo's scripts (kept outside it, as throwaway harnesses): a race harness runs separate PHP processes at once on one request (two reviewers approving, the requester withdrawing in half the rounds): exactly one outcome wins every round, an approval changes the live page once and records one apply in Extended's ledger, and a withdrawal leaves the live page unchanged; and a real client (Claude Code, Haiku) opened a revision draft, edited it, asked for it to go live and could not approve, a person approved on the screen, and the client then read the outcome, treating the live page text and the reviewer's note as data (about $0.006 in all). Extended's own locking for a live page edited at the very moment of an apply is covered by Extended's live suites, which were not run against this site.
 
+
+### What visitors are served: the live check (Phase 8, S3)
+
+`check_live_status` (`GET /mcp/pages/{id}/live`) and the "Check what visitors see" button on an approved publish (MCP Access screen) run `McpLive::check`: read only, changes nothing, clears no cache. For a PUBLISHED page or post the person can edit, it makes ONE `wp_safe_remote_get` to the page's own public address, as an anonymous visitor, with redirects off, a 5 second timeout and the body capped. Only this site's own host (and port) is let through the safe-URL check; an address on another host is never requested, a draft or password protected page is not requested at all, and one check per person per 10 seconds. It reports status, a fixed list of response headers (`X-Timberland-Cache`, `Cache-Control`, `Age`, `Via`, `X-Cache`, `CF-Cache-Status` and similar, cut short and as text), whether the page title is in the response, the saved status and modified time, and the last framework build flush. Verdicts: `origin_current` only when this site's `X-Timberland-Cache` says MISS (it rendered the page for that request), no `Age` above 2 seconds and no edge HIT; `possibly_stale` when an `Age` is older than the time since the last save; `unknown` otherwise (a HIT, no header, or a cache in front); `not_live`, `redirected` (not followed), `error_status`, `unreachable`. It never reports fresh from missing evidence and states that it cannot see a CDN, host or browser copy. The framework sends no build or content version header, so a visitor's copy cannot be proven newest. Tests: `tests/integration/mcp-live.php` (a loopback stub server for real requests, `pre_http_request` for each verdict).
 
 ### Publishing a draft by request (Phase 8, S2)
 

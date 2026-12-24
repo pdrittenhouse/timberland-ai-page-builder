@@ -74,6 +74,7 @@ final class McpRestController
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/revisions/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_request'], 'permission_callback' => $gate]);
         register_rest_route(self::NAMESPACE, '/mcp/drafts/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_publish_request'], 'permission_callback' => $pageGate]);
+        $get('/mcp/pages/(?P<id>\d+)/live', 'handle_live');
         $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');
         $get('/mcp/reviews/(?P<id>[0-9a-fA-F-]{36})', 'handle_review');
@@ -118,7 +119,7 @@ final class McpRestController
         $add('application passwords', wp_is_application_passwords_available_for_user(get_current_user_id()), 'your connection is an application password; this says whether WordPress offers them for your account');
         return $this->respond([
             'site' => (string) get_bloginfo('name'), 'plugin' => defined('TAIPB_VERSION') ? (string) constant('TAIPB_VERSION') : '', 'user' => (int) get_current_user_id(),
-            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : [], McpRevisions::usable() ? ['prepare_revision', 'read_revision', 'request_publish_revision'] : [], ['request_publish_draft']),
+            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : [], McpRevisions::usable() ? ['prepare_revision', 'read_revision', 'request_publish_revision'] : [], ['request_publish_draft', 'check_live_status']),
             'writes' => (McpReview::required() ? 'REVIEW IS REQUIRED: apply_draft and apply_pattern save nothing; they file a request that a person approves on the site (use check_review). ' : '') . 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published by you (request_publish_draft asks a person to publish a draft you wrote, always reviewed) and published pages are never changed directly' . (McpRevisions::usable() ? ' (see published_pages for revision drafts)' : '')
                 . (McpRuntime::patternWritesEnabled() ? '. Saved patterns: prepare_pattern then apply_pattern create (as drafts), change, restore or make available a saved pattern; a change to a synced pattern is shared by every page that uses it' : ''),
             'review_required' => McpReview::required(),
@@ -415,6 +416,12 @@ final class McpRestController
         $response = $this->respond($out);
         $response->set_status($waiting ? 202 : 200);
         return $response;
+    }
+
+    public function handle_live(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpLive::check((int) $request->get_param('id'), get_current_user_id());
+        return is_wp_error($out) ? $out : $this->respond($out);
     }
 
     public function handle_revision(\WP_REST_Request $request): \WP_REST_Response|\WP_Error

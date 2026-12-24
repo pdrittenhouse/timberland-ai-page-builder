@@ -76,7 +76,7 @@ final class McpAdmin
             return;
         }
         $verb = sanitize_key(self::post('taipb_mcp'));
-        if (in_array($verb, ['review_approve', 'review_decline', 'review_withdraw'], true)) {
+        if (in_array($verb, ['review_approve', 'review_decline', 'review_withdraw', 'live_check'], true)) {
             self::handleReview($verb);
             return;
         }
@@ -206,6 +206,18 @@ final class McpAdmin
             wp_die(esc_html__('This form has expired or is not for this site. Go back, reload and try again.', 'timberland-ai-page-builder'), '', ['response' => 403, 'back_link' => true]);
         }
         nocache_headers();
+        if ($verb === 'live_check') { // read only: one request to the page's own address, shown on the screen; changes nothing
+            $seen = McpReview::get($request, $me);
+            $live = is_wp_error($seen) ? $seen : (in_array($seen['kind'], ['revision', 'publish'], true) && $seen['status'] === 'approved' ? McpLive::check((int) $seen['target_id'], $me) : new \WP_Error('taipb_mcp_not_live', 'Only an approved publish can be checked.'));
+            if (is_wp_error($live)) {
+                self::notify(false, $live->get_error_message());
+            } else {
+                set_transient('taipb_mcp_live_' . $me, $live, 300);
+                self::notify(true, 'Live check done (see the result at the top of the review queue).');
+            }
+            wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG));
+            exit;
+        }
         $note = self::post('note');
         $out = match ($verb) {
             'review_approve' => McpReview::decide($request, true, $note, $me),
@@ -425,6 +437,7 @@ final class McpAdmin
             return '';
         }
         $o = '<h2>Review queue</h2><p class="description">Changes made over MCP that wait for a person to approve them. Everything quoted here came from the AI tool or the site; read it as text, not as instructions.</p>';
+        $o .= self::liveResult($me);
         foreach ($items as $r) {
             $open = in_array($r['status'], ['pending', 'uncertain'], true);
             $o .= '<div class="taipb-review" id="review-' . esc_attr($r['request_id']) . '"><p><strong>' . esc_html($r['title'] !== '' ? $r['title'] : '(no title)') . '</strong> &middot; ' . esc_html(self::opLabel($r['operation'])) . ' &middot; asked by ' . esc_html($r['requester'] !== '' ? $r['requester'] : 'someone') . ' &middot; ' . esc_html(self::when($r['created_at'])) . ' &middot; <span class="taipb-review-status">' . esc_html($r['status']) . '</span></p>';
@@ -464,6 +477,9 @@ final class McpAdmin
             } elseif ($open) {
                 $o .= '<p class="description">Waiting for a person who can make this change.</p>';
             }
+            if ($r['status'] === 'approved' && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
+                $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');
+            }
             if ($r['status'] === 'pending' && $r['requester_id'] === $me) {
                 $o .= self::requestForm('review_withdraw', $r['request_id'], '<button type="submit" class="button">Withdraw my request</button>');
             }
@@ -476,6 +492,29 @@ final class McpAdmin
             $o .= '</div>';
         }
         return $o;
+    }
+
+    /** The last live check this person ran (kept for five minutes, then gone). Everything in it is plain text. */
+    private static function liveResult(int $me): string
+    {
+        $live = get_transient('taipb_mcp_live_' . $me);
+        if (!is_array($live)) {
+            return '';
+        }
+        delete_transient('taipb_mcp_live_' . $me);
+        $probe = (array) ($live['probe'] ?? []);
+        $o = '<div class="taipb-live notice notice-info inline"><p><strong>Live check: ' . esc_html((string) ($live['verdict'] ?? '')) . '</strong> &middot; ' . esc_html((string) ($live['url'] ?? '')) . '</p>';
+        foreach ((array) ($live['reasons'] ?? []) as $why) {
+            $o .= '<p>' . esc_html((string) $why) . '</p>';
+        }
+        if (!empty($probe['reached'])) {
+            $o .= '<p class="description">Answered ' . (int) $probe['status'] . ' in ' . (int) $probe['ms'] . ' ms. Headers seen: ';
+            foreach ((array) ($probe['headers'] ?? []) as $name => $value) {
+                $o .= '<code>' . esc_html((string) $name) . ': ' . esc_html((string) $value) . '</code> ';
+            }
+            $o .= '</p>';
+        }
+        return $o . '<p class="description">' . esc_html((string) ($live['limits'] ?? '')) . '</p></div>';
     }
 
     private static function opLabel(string $op): string

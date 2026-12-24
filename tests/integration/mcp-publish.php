@@ -141,6 +141,10 @@ ok(McpReview::get($rid5, $ed2)['request_id'] === $rid5 && McpReview::get($rid5, 
 $out = McpReview::decide($rid5, true, '', $ed2);
 ok(!is_wp_error($out) && $out['status'] === 'approved' && get_post($pid)->post_status === 'publish' && get_post($pid)->post_name === 'fresh-launch-page' && ($out['result']['published'] ?? false) === true, 'a person who can publish approves; the page is live at the shown address: ' . json_encode($out['result'] ?? $out));
 ok(str_contains((string) ($out['result']['live_url'] ?? ''), 'fresh-launch-page'), 'the result carries the live address');
+wp_set_current_user($admin);
+ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen2 = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screen2, 'Check what visitors see') && str_contains($screen2, 'live_check'), 'an approved publish offers the read-only live check on the screen');
+wp_set_current_user($ed2);
 $again = McpReview::decide($rid5, true, '', $ed2);
 ok(is_wp_error($again) && get_post($pid)->post_status === 'publish', 'approving twice does nothing more');
 $as($ed, 'pd_editor', $sEd);
