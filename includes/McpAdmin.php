@@ -219,11 +219,11 @@ final class McpAdmin
             self::notify(false, match ($out['status']) {
                 'pending' => 'Not applied yet, and still waiting: ' . $msg,
                 'uncertain' => 'The outcome is unknown: the change may or may not have been saved. Check the page or pattern, then approve again if needed. ' . $msg,
-                default => ($out['kind'] ?? '') === 'revision' ? 'Not published: ' . $msg . ' The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Approved, but the change was not applied: ' . $msg,
+                default => in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Nothing was published.') . '' : 'Approved, but the change was not applied: ' . $msg,
             });
         } else {
             self::notify(true, match ($verb) {
-                'review_approve' => $out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.',
+                'review_approve' => $out['kind'] === 'publish' ? 'Approved and published. The page is now live.' : ($out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.'),
                 'review_decline' => $out['kind'] === 'revision' ? 'Declined. The live page was not changed and the revision draft was sent back for changes.' : 'Declined. Nothing was changed.',
                 default => 'The request was withdrawn.',
             });
@@ -454,8 +454,12 @@ final class McpAdmin
                 $o .= '<p><strong>This replaces a LIVE page.</strong> Approving publishes exactly the version shown here, as you.'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the revision draft</a>' : '') . '</p>';
             }
+            if (($r['kind'] ?? '') === 'publish' && $open) {
+                $o .= '<p><strong>This makes a page LIVE</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving publishes exactly the draft shown here, as you; if it changed since it was requested, nothing is published.'
+                    . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
+            }
             if ($open && $r['can_decide']) {
-                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (($r['kind'] ?? '') === 'revision' ? 'Approve and publish' : 'Approve and apply') . '</button>')
+                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply') . '</button>')
                     . ($r['status'] === 'pending' ? self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>') : '');
             } elseif ($open) {
                 $o .= '<p class="description">Waiting for a person who can make this change.</p>';
@@ -476,7 +480,7 @@ final class McpAdmin
 
     private static function opLabel(string $op): string
     {
-        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available', 'publish' => 'make a revision draft the live page'][$op] ?? $op;
+        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available', 'publish' => 'publish (revision draft or draft page)'][$op] ?? $op;
     }
 
     private static function requestForm(string $verb, string $request, string $inner): string

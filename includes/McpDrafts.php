@@ -241,6 +241,9 @@ final class McpDrafts
         $waiting = self::pending($uid);
         unset($waiting[$id]);
         set_transient(self::indexKey($uid), $waiting, self::TTL);
+        if ((int) $result['post_id'] > 0 && !McpRevisions::isCandidate((int) $result['post_id'])) {
+            McpPublish::mark((int) $result['post_id'], $uid); // a plain draft MCP wrote: the only kind request_publish_draft accepts
+        }
         if (!$result['replayed']) {
             self::countWrite($uid);
             McpAccess::audit('draft_created', (int) $result['post_id'], $uid, 'digest ' . substr($proposal->digest(), 0, 12) . ($target > 0 ? ' update' : ' create'));

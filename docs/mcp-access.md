@@ -105,7 +105,7 @@ Tests: `tests/integration/mcp-pattern.php` (service), `tests/integration/mcp-pat
 
 `McpRevisionGovernance` is our side of Extended's governance contract (version 1), on the filter `timberland_extended/governance/service`. `covers()` is true only for a revision draft MCP touched while the switch is on; `policy_version()` is the constant `taipb-mcp-revision-1` (Extended folds it into every approval, so it must not follow a setting); `approval_valid()` is true only inside `McpRevisionGovernance::granting( original, candidate, fingerprint, user, callable )`, which the review step (next slice) opens for one request. Nothing in the client path calls Extended's `approve` or `apply`, and the MCP credential cannot reach Extended's own REST routes.
 
-Tests: `tests/integration/mcp-revision.php` (run with Extended available and absent), plus `mcp-bridge/test/client.mjs` (21 tools).
+Tests: `tests/integration/mcp-revision.php` (run with Extended available and absent), plus `mcp-bridge/test/client.mjs` (22 tools).
 
 ### Asking for it to go live, and the reviewer's Approve (Phase 7, S2)
 
@@ -115,6 +115,10 @@ Deciding (`McpReview::decide`, called only from the signed-in MCP Access screen;
 
 Tests: `tests/integration/mcp-revision-publish.php` (Extended available and absent; also Extended present with its revision drafts off, and our switch off). Beyond the repo's scripts (kept outside it, as throwaway harnesses): a race harness runs separate PHP processes at once on one request (two reviewers approving, the requester withdrawing in half the rounds): exactly one outcome wins every round, an approval changes the live page once and records one apply in Extended's ledger, and a withdrawal leaves the live page unchanged; and a real client (Claude Code, Haiku) opened a revision draft, edited it, asked for it to go live and could not approve, a person approved on the screen, and the client then read the outcome, treating the live page text and the reviewer's note as data (about $0.006 in all). Extended's own locking for a live page edited at the very moment of an apply is covered by Extended's live suites, which were not run against this site.
 
+
+### Publishing a draft by request (Phase 8, S2)
+
+`request_publish_draft` (`POST /mcp/drafts/{id}/request-publish`, needs `edit_pages`) asks for a DRAFT page that MCP wrote (`prepare_draft` then `apply_draft`; `McpPublish::mark`) to be published. It files a review request of kind `publish`, which is mandatory whatever the general review switch says, and publishes nothing. It works with or without Timberland Extended. Refused up front (and again at approval): a page that is already live, anything not a draft or pending, a draft with a future date (`taipb_mcp_scheduled`: no scheduling over MCP), an address that is already taken (`taipb_mcp_slug_taken`: WordPress would otherwise quietly publish it as `name-2`; the reviewer sees the final address), a draft MCP never wrote to, and a revision draft (use `request_publish_revision`). The reviewer is shown the final address and the content, and the request holds a fingerprint of the draft plus that address. A person who could publish that page themselves approves on the MCP Access screen; Approve re-checks the rights of the signed-in person (`wp_update_post` checks none), the fingerprint, the date, the address and the editing lock, then publishes as that person. If the client edits the draft after asking, the older request fails with `taipb_mcp_publish_changed` and asking again replaces it. No MCP route approves. Tests: `tests/integration/mcp-publish.php`.
 
 ### Posts (Phase 8, S1)
 

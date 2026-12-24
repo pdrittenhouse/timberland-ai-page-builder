@@ -73,6 +73,7 @@ final class McpRestController
         register_rest_route(self::NAMESPACE, '/mcp/revisions/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_prepare'], 'permission_callback' => $gate, 'args' => [
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/revisions/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_request'], 'permission_callback' => $gate]);
+        register_rest_route(self::NAMESPACE, '/mcp/drafts/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_publish_request'], 'permission_callback' => $pageGate]);
         $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');
         $get('/mcp/reviews/(?P<id>[0-9a-fA-F-]{36})', 'handle_review');
@@ -117,8 +118,8 @@ final class McpRestController
         $add('application passwords', wp_is_application_passwords_available_for_user(get_current_user_id()), 'your connection is an application password; this says whether WordPress offers them for your account');
         return $this->respond([
             'site' => (string) get_bloginfo('name'), 'plugin' => defined('TAIPB_VERSION') ? (string) constant('TAIPB_VERSION') : '', 'user' => (int) get_current_user_id(),
-            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : [], McpRevisions::usable() ? ['prepare_revision', 'read_revision', 'request_publish_revision'] : []),
-            'writes' => (McpReview::required() ? 'REVIEW IS REQUIRED: apply_draft and apply_pattern save nothing; they file a request that a person approves on the site (use check_review). ' : '') . 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published and published pages are never changed directly' . (McpRevisions::usable() ? ' (see published_pages for revision drafts)' : '')
+            'tools' => array_merge(['read_page', 'find_pages', 'list_blocks', 'describe_block', 'block_fields', 'list_patterns', 'read_pattern', 'find_media', 'inspect_figma_frame', 'validate_markup', 'prepare_draft', 'apply_draft', 'site_info', 'list_reviews', 'check_review'], McpRuntime::patternWritesEnabled() ? ['prepare_pattern', 'apply_pattern', 'detach_pattern_in_draft'] : [], McpRevisions::usable() ? ['prepare_revision', 'read_revision', 'request_publish_revision'] : [], ['request_publish_draft']),
+            'writes' => (McpReview::required() ? 'REVIEW IS REQUIRED: apply_draft and apply_pattern save nothing; they file a request that a person approves on the site (use check_review). ' : '') . 'drafts only: prepare_draft then apply_draft make or update a DRAFT page; nothing is published by you (request_publish_draft asks a person to publish a draft you wrote, always reviewed) and published pages are never changed directly' . (McpRevisions::usable() ? ' (see published_pages for revision drafts)' : '')
                 . (McpRuntime::patternWritesEnabled() ? '. Saved patterns: prepare_pattern then apply_pattern create (as drafts), change, restore or make available a saved pattern; a change to a synced pattern is shared by every page that uses it' : ''),
             'review_required' => McpReview::required(),
             'published_pages' => McpRevisions::enabled() ? (McpRevisions::extendedReady()['ok'] ? 'prepare_revision opens a revision draft (a draft copy) of a published page; edit it with prepare_draft and apply_draft using page_id = revision_id. The live page is never changed by you: when the person agrees it is ready, request_publish_revision asks for a review, and a person who can publish the page approves it on the site.' : McpRevisions::extendedReady()['reason']) : 'read-only: published pages cannot be changed over MCP on this site.',
@@ -393,6 +394,23 @@ final class McpRestController
         $out['pending_review'] = $waiting;
         $out['next'] = $waiting
             ? 'Nothing is live. A person who can publish this page must approve this request on the site (AI Page Builder > MCP Access). Tell the person it is waiting and ask them to have it reviewed; do not try to approve it yourself, and do not suggest approving it without a review. Use check_review to see the outcome.'
+            : 'This request is ' . $out['status'] . '; see result and reviewer_note.';
+        $response = $this->respond($out);
+        $response->set_status($waiting ? 202 : 200);
+        return $response;
+    }
+
+    public function handle_publish_request(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpPublish::request((int) $request->get_param('id'));
+        if (is_wp_error($out)) {
+            return $out;
+        }
+        unset($out['preview_url']);
+        $waiting = in_array($out['status'], ['pending', 'approving', 'uncertain'], true);
+        $out['pending_review'] = $waiting;
+        $out['next'] = $waiting
+            ? 'Nothing is published. A person who can publish this page must approve this request on the site (AI Page Builder > MCP Access). Tell the person it is waiting and ask them to have it reviewed; do not try to approve it yourself. Use check_review to see the outcome.'
             : 'This request is ' . $out['status'] . '; see result and reviewer_note.';
         $response = $this->respond($out);
         $response->set_status($waiting ? 202 : 200);
