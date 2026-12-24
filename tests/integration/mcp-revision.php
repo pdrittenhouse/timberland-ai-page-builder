@@ -62,6 +62,7 @@ ok($formPost($form(wp_create_nonce('taipb_mcp_pattern_switch_0'), $blog)) === 'd
 $_POST = []; unset($_GET['page']); $_SERVER['REQUEST_METHOD'] = 'GET'; $GLOBALS['current_screen'] = null; remove_all_filters('wp_die_handler');
 ob_start(); TimberlandAIPageBuilder\McpAdmin::render(); $screen = (string) ob_get_clean();
 ok(str_contains($screen, 'Allow editing published pages over MCP'), 'the screen offers the switch');
+$pagesBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'page'");
 $as($ed, 'rev_editor', $s1);
 
 // ---- Off by default, whatever else is installed.
@@ -78,8 +79,8 @@ if (!$extended) {
     ok(str_contains((string) call('GET', '/mcp/site')->get_data()['published_pages'], 'Timberland Extended is not active'), 'site_info explains why');
     ok(get_post($live)->post_content === $para('Live text') && get_post($live)->post_status === 'publish', 'the live page is untouched');
     $svc = apply_filters('timberland_extended/governance/service', null);
-    ok($svc instanceof McpRevisionGovernance && $svc->covers(['candidate_id' => 1]) === false, 'our governance service is registered but covers nothing without Extended');
-    ok($wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'page'") >= 2, 'no extra posts appeared');
+    ok($svc instanceof McpRevisionGovernance, 'our governance service is registered (and is only ever called by Extended)');
+    ok((int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'page'") === $pagesBefore, 'no extra posts appeared');
     wp_set_current_user($admin); remove_role('rv_limited'); McpRevisions::set(false, $admin); $origSettings === false ? delete_option('taipb_settings') : update_option('taipb_settings', $origSettings);
     echo "ALL OK\n";
     return;
@@ -149,6 +150,44 @@ $ext = '\\TimberlandExtended\\Revisions\\Service';
 $sub = $ext::submit($cid); ok(!is_wp_error($sub), 'the draft is submitted for review in Extended (a person\'s step)');
 ok(code(call('POST', '/mcp/drafts/prepare', ['title' => 'Live page', 'markup' => $para('x'), 'page_id' => $cid, 'fingerprint' => $fpOf($cid)])) === 'taipb_mcp_revision_state', 'while it is in review it cannot be edited over MCP');
 ok(call('GET', '/mcp/revisions/' . $cid)->get_data()['editable'] === false, 'read_revision says it is not editable');
+
+// ---- Review 59: marks are set only after every check, never on a bare resume, and the flag cannot outlive the revision draft.
+wp_set_current_user($admin);
+$handLive = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Hand page', 'post_content' => $para('Hand live')]);
+$handCid = (int) $ext::create_or_resume($handLive)['candidate'];
+$as($ed, 'rev_editor', $s1);
+$res = call('POST', '/mcp/revisions/prepare', ['page_id' => $handLive])->get_data();
+ok($res['created'] === false && $res['revision_id'] === $handCid && McpRevisions::touchedBy($handCid) === 0, 'resuming someone else\'s revision draft over MCP does not mark it');
+$hp = call('POST', '/mcp/drafts/prepare', ['title' => 'Hand page', 'markup' => $para('By MCP'), 'page_id' => $handCid, 'fingerprint' => $fpOf($handCid)])->get_data();
+ok(McpRevisions::touchedBy($handCid) === 0, 'preparing a change does not mark it either');
+ok(code(call('POST', '/mcp/drafts/apply', ['prepared_id' => $hp['prepared_id'], 'token' => str_repeat('0', 64)])) === 'taipb_mcp_token' && McpRevisions::touchedBy($handCid) === 0 && get_post($handCid)->post_content === $para('Hand live'), 'an apply with a wrong token neither writes nor marks');
+ok(call('POST', '/mcp/drafts/apply', ['prepared_id' => $hp['prepared_id'], 'token' => $hp['token']])->get_status() === 200 && McpRevisions::touchedBy($handCid) === $ed, 'a real apply writes and then marks it');
+// a stored revision flag on something that is no longer a revision draft is refused at apply
+$hp2 = call('POST', '/mcp/drafts/prepare', ['title' => 'Hand page', 'markup' => $para('Again'), 'page_id' => $handCid, 'fingerprint' => $fpOf($handCid)])->get_data();
+$savedOrig = get_post_meta($handCid, '_tlx_rev_original', true);
+delete_post_meta($handCid, '_tlx_rev_original');
+$stale = call('POST', '/mcp/drafts/apply', ['prepared_id' => $hp2['prepared_id'], 'token' => $hp2['token']]);
+ok(in_array(code($stale), ['taipb_mcp_stale', 'taipb_mcp_refused'], true) && get_post($handCid)->post_content === $para('By MCP'), 'a prepared revision change is refused once the post is no longer a revision draft');
+update_post_meta($handCid, '_tlx_rev_original', $savedOrig);
+// reading needs the live page too
+$block = fn($caps, $cap, $user, $args) => ($cap === 'edit_post' && (int) ($args[0] ?? 0) === $live && $user === $ed) ? ['do_not_allow'] : $caps;
+add_filter('map_meta_cap', function ($caps, $cap, $user, $args) use ($live, $ed) { return ($cap === 'edit_post' && (int) ($args[0] ?? 0) === $live && (int) $user === $ed) ? ['do_not_allow'] : $caps; }, 10, 4);
+$as($ed, 'rev_editor', $s1);
+ok(code(call('GET', '/mcp/revisions/' . $cid)) === 'taipb_mcp_page_missing' && code(call('POST', '/mcp/revisions/prepare', ['page_id' => $live])) === 'taipb_mcp_page_missing', 'someone who can still edit the copy but lost the live page cannot read it or reopen it');
+remove_all_filters('map_meta_cap');
+$as($ed, 'rev_editor', $s1);
+// odd values are shown as text, not as errors
+update_post_meta($cid, 'weird', ['a' => ['b' => 1]]);
+ok(is_array(call('GET', '/mcp/revisions/' . $cid)->get_data()['changes']), 'a revision draft with array-valued data still reads');
+delete_post_meta($cid, 'weird');
+// the clean-up query removes the marks and nothing else
+update_option('taipb_mcp_rev_777', 1, false);
+$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%'));
+$left = fn(string $like): int => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", $like));
+ok($left($wpdb->esc_like('taipb_mcp_rev_') . '%') === 0 && $left('taipb_mcp_revision_writes') === 1, 'the uninstall query removes the marks and leaves the switch alone');
+wp_cache_flush();
+McpRevisions::touch($cid, $ed);
+wp_set_current_user($admin);
 
 // ---- The governance service.
 $svc = apply_filters('timberland_extended/governance/service', null);

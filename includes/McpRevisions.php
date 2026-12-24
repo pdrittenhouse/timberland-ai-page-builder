@@ -71,8 +71,13 @@ final class McpRevisions
      */
     public static function extendedReady(): array
     {
-        if (!class_exists(self::SERVICE) || !class_exists(self::SETTINGS)) {
+        if (!class_exists(self::SERVICE) || !class_exists(self::SETTINGS) || !class_exists(self::CANDIDATES)) {
             return ['ok' => false, 'reason' => 'Timberland Extended is not active on this site, so published pages are read-only here.'];
+        }
+        foreach ([[self::SERVICE, 'create_or_resume'], [self::SERVICE, 'get'], [self::SERVICE, 'lock_unsupported'], [self::SETTINGS, 'enabled'], [self::CANDIDATES, 'is_candidate'], [self::CANDIDATES, 'original_id'], [self::CANDIDATES, 'state']] as $method) {
+            if (!method_exists($method[0], $method[1])) {
+                return ['ok' => false, 'reason' => 'The installed Timberland Extended is too old for editing published pages over MCP. Update it, and published pages stay read-only until then.'];
+            }
         }
         if (true !== call_user_func([self::SETTINGS, 'enabled'])) {
             return ['ok' => false, 'reason' => 'Revision drafts are turned off in Timberland Extended (Timberland Extended > Revision Drafts), so published pages are read-only here.'];
@@ -105,12 +110,12 @@ final class McpRevisions
     /** One small row per revision draft (not one shared list), so two requests at once cannot lose each other's mark. */
     public static function touch(int $candidateId, int $userId): void
     {
-        if ($candidateId > 0 && $userId > 0 && self::touchedBy($candidateId) === 0) {
+        if ($candidateId > 0 && $userId > 0 && self::touchedBy($candidateId) === 0) { // the first person; later edits do not change it
             update_option(self::TOUCHED . $candidateId, $userId, false);
         }
     }
 
-    /** The person MCP last worked for on this revision draft; 0 when MCP never touched it. */
+    /** The person MCP first worked for on this revision draft; 0 when MCP never wrote to it. */
     public static function touchedBy(int $candidateId): int
     {
         return $candidateId > 0 ? (int) get_option(self::TOUCHED . $candidateId, 0) : 0;
@@ -179,7 +184,9 @@ final class McpRevisions
         if ($candidate < 1) {
             return new \WP_Error('taipb_mcp_failed', 'The revision draft could not be opened.', ['status' => 502]);
         }
-        self::touch($candidate, get_current_user_id());
+        if (!empty($made['created'])) {
+            self::touch($candidate, get_current_user_id()); // only a copy this flow made; resuming someone else's is not marked until MCP writes to it
+        }
         McpAccess::audit('revision_prepared', $candidate, get_current_user_id(), 'original ' . $pageId . (!empty($made['created']) ? ' created' : ' resumed'));
         $view = self::read($candidate);
         return is_wp_error($view) ? $view : ['created' => !empty($made['created'])] + $view;
@@ -196,7 +203,8 @@ final class McpRevisions
         if ($off) {
             return $off;
         }
-        if (!self::isCandidate($candidateId) || !current_user_can('edit_post', $candidateId)) {
+        $original = self::isCandidate($candidateId) ? (int) call_user_func([self::CANDIDATES, 'original_id'], $candidateId) : 0;
+        if ($original < 1 || !current_user_can('edit_post', $candidateId) || !current_user_can('edit_post', $original)) { // both: losing the live page ends the view
             return new \WP_Error('taipb_mcp_page_missing', 'No such revision draft that you can edit.', ['status' => 404]);
         }
         $got = call_user_func([self::SERVICE, 'get'], $candidateId);
@@ -220,18 +228,19 @@ final class McpRevisions
             'needs_recovery' => (bool) ($got['needs_recovery'] ?? false),
             'page_fingerprint' => $candidate ? McpRestController::fingerprint($candidate) : '', 'changes' => $rows, 'changes_truncated' => count((array) ($got['changes'] ?? [])) > self::SHOWN_ROWS,
             'preview_url' => (string) ($got['preview_url'] ?? ''), 'live_url' => (string) ($got['original_url'] ?? ''),
-            'history' => array_map(static fn(array $e): array => ['event' => (string) ($e['event'] ?? ''), 'at' => (string) ($e['at'] ?? ''), 'comment' => self::shown($e['comment'] ?? '')], array_slice((array) ($got['ledger'] ?? []), -20)),
+            'history' => array_values(array_map(static fn(array $e): array => ['event' => (string) ($e['event'] ?? ''), 'at' => (string) ($e['at'] ?? ''), 'comment' => self::shown($e['comment'] ?? '')], array_filter(array_slice((array) ($got['ledger'] ?? []), -20), 'is_array'))),
             'next' => 'Edit this draft with read_page (page_id = revision_id) then prepare_draft and apply_draft (page_id = revision_id, fingerprint = page_fingerprint). The live page is not changed. Making it live is a person\'s decision on the site; you cannot do it.',
         ];
     }
 
-    /** @param mixed $value */
+    /** A value from the site as bounded text. Field values can be arrays or objects (serialized meta), so anything that is not text is encoded. @param mixed $value */
     private static function shown($value): string
     {
-        $text = is_array($value) ? (string) ($value['value'] ?? '') : (string) $value;
-        if (!($value === null) && is_array($value) && empty($value['present']) && array_key_exists('present', $value)) {
+        if (is_array($value) && array_key_exists('present', $value) && empty($value['present'])) {
             return '(not set)';
         }
+        $inner = is_array($value) && array_key_exists('value', $value) ? $value['value'] : $value;
+        $text = is_scalar($inner) || $inner === null ? (string) $inner : (string) wp_json_encode($inner);
         return mb_strlen($text) > self::SHOWN_VALUE ? mb_substr($text, 0, self::SHOWN_VALUE) . ' [cut]' : $text;
     }
 

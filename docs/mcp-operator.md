@@ -130,7 +130,7 @@ What an approved person's assistant can then do:
 - `read_revision` (revision_id) shows the copy's state, its differences from the live page, a preview address and the fingerprint to edit with.
 - The assistant edits the copy with the ordinary `read_page`, `prepare_draft` and `apply_draft`, using the revision draft's id as `page_id`.
 
-What it cannot do: make the copy live. That is a person's decision on the site (coming in the next step of this feature). Only pages, not posts, are covered for now.
+What it cannot do: make the copy live. That is a person's decision on the site, and the approval step for it is a later part of this feature: until it exists, a copy that an assistant wrote to cannot be applied while this switch is on (turn the switch off to hand it back to Extended's own review, which any Extended reviewer can approve). Only pages, not posts, are covered for now.
 
 If Timberland Extended and the AI page builder are both active, Extended asks the AI page builder, right before it changes a live page, whether a review policy covers the change. The AI page builder answers "covered" only for revision drafts an assistant worked on over MCP and only while this switch is on; revision drafts people make by hand keep Extended's own review.
 

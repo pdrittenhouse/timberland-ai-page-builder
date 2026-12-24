@@ -342,7 +342,7 @@ final class McpAdmin
         } else {
             $ready = McpRevisions::extendedReady();
             $o .= self::form('revision_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRevisions::configured() ? ' checked' : '') . '> Allow editing published pages over MCP</label></p>'
-                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; making it live always needs a person to approve it on this screen.'
+                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; MCP can never make it live. Until the approval step arrives, a copy that MCP wrote to waits for a person; turning this switch off hands it back to Extended\'s own review.'
                 . ($ready['ok'] ? '' : ' <strong>Not available yet: ' . esc_html($ready['reason']) . '</strong>') . '</p>'
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }

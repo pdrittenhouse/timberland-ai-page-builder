@@ -43,6 +43,10 @@ final class DraftProposal
                 || !current_user_can('edit_post', $target) || (!$revisionDraft && get_post_meta($target, '_tlx_rev_original', true))) { // a revision draft only through the MCP path that has checked it
                 throw new \RuntimeException('Only ordinary editable page drafts are supported.');
             }
+            // The flag is honoured only for a real revision draft that MCP may edit right now (this also runs again under the write lock).
+            if ($revisionDraft && McpRevisions::mayEdit($target) !== null) {
+                throw new \RuntimeException('Only ordinary editable page drafts are supported.');
+            }
             // Even a lock held by this account can be another tab with unsaved work.
             $lock = (int) get_post_meta($target, '_edit_lock', true);
             if ($lock && $lock >= time() - (int) apply_filters('wp_check_post_lock_window', 150)) {

@@ -170,11 +170,15 @@ final class McpDrafts
             if (!$page || $page->post_type !== 'page' || !current_user_can('edit_post', $target) || !hash_equals(McpRestController::fingerprint($page), (string) $stored['fingerprint'])) {
                 return new \WP_Error('taipb_mcp_stale', 'The page changed since this change was prepared. Read it again and prepare a new one.', ['status' => 409]);
             }
-            if (McpRevisions::isCandidate($target)) { // a revision draft: the switch and Extended may have changed since it was prepared
+            // A revision draft: the switch and Extended may have changed since it was prepared. A stored revision flag on something that is no longer one is refused too.
+            $revision = McpRevisions::isCandidate($target);
+            if ($revision || !empty($stored['context']['revision'])) {
+                if (!$revision) {
+                    return new \WP_Error('taipb_mcp_stale', 'The page changed since this change was prepared. Read it again and prepare a new one.', ['status' => 409]);
+                }
                 if ($no = McpRevisions::mayEdit($target)) {
                     return $no;
                 }
-                McpRevisions::touch($target, $uid); // marked before the write, so a crash after it cannot leave an MCP-edited draft unmarked
             }
         }
         try {
@@ -195,6 +199,9 @@ final class McpDrafts
         $still = McpGate::authorize();
         if (is_wp_error($still)) {
             return $still;
+        }
+        if ($target > 0 && McpRevisions::isCandidate($target)) {
+            McpRevisions::touch($target, $uid); // every check has passed; marked before the write so a crash after it cannot leave an MCP-edited draft unmarked
         }
         try {
             $result = DraftService::apply($proposal, $token, $id);
