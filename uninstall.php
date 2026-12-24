@@ -35,8 +35,18 @@ delete_option('taipb_mcp_settings');
 delete_option('taipb_mcp_enabled');
 delete_option('taipb_mcp_pattern_writes');
 delete_option('taipb_mcp_revision_writes');
-if (is_array($taipbDeclaration = get_option('timberland_governance_declaration', null)) && ($taipbDeclaration['by'] ?? '') === 'timberland-ai-page-builder') {
-    delete_option('timberland_governance_declaration'); // only our own record
+// Our governance record, on every site of a network (a record left switched on would make Timberland Extended refuse revision applies there). Only our own record.
+$taipbSites = function_exists('is_multisite') && is_multisite() ? get_sites(['fields' => 'ids', 'number' => 0]) : [0];
+foreach ($taipbSites as $taipbSite) {
+    if ($taipbSite) {
+        switch_to_blog((int) $taipbSite);
+    }
+    if (is_array($taipbDeclaration = get_option('timberland_governance_declaration', null)) && ($taipbDeclaration['by'] ?? '') === 'timberland-ai-page-builder') {
+        delete_option('timberland_governance_declaration');
+    }
+    if ($taipbSite) {
+        restore_current_blog();
+    }
 }
 delete_option('taipb_mcp_review');
 delete_option('taipb_mcp_review_days');

@@ -68,6 +68,16 @@ final class McpRevisions
      * Deactivating this plugin leaves the record as it was (a policy that was on stays unverifiable until it is turned off or an administrator
      * uses Extended's break-glass override); uninstalling removes it.
      */
+    public static function syncDeclarationOnInit(): void
+    {
+        // A request missing a dependency (ACF, the framework, an old WordPress: a theme preview, wp --skip-plugins, an update in progress)
+        // reads as "MCP off" without anyone having turned a policy off. It must not rewrite the durable record. Explicit changes still sync.
+        if (ConversationRuntime::missing() !== []) {
+            return;
+        }
+        self::syncDeclaration();
+    }
+
     public static function syncDeclaration(): void
     {
         $want = self::enabled();

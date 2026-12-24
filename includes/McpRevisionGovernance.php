@@ -29,7 +29,7 @@ final class McpRevisionGovernance
     public static function register(): void
     {
         add_filter('timberland_extended/governance/service', static fn($existing = null) => $existing ?? new self());
-        add_action('init', [McpRevisions::class, 'syncDeclaration'], 100); // also covers a switch set by a wp-config constant, or MCP turned off
+        add_action('init', [McpRevisions::class, 'syncDeclarationOnInit'], 100); // also covers a switch set by a wp-config constant, or MCP turned off
         add_action('delete_post', static function ($postId): void {
             McpRevisions::forget((int) $postId);
         });
