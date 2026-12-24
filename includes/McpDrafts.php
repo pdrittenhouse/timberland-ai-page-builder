@@ -200,13 +200,19 @@ final class McpDrafts
         if (is_wp_error($still)) {
             return $still;
         }
+        $newMark = false;
         if ($target > 0 && McpRevisions::isCandidate($target)) {
+            $newMark = McpRevisions::touchedBy($target) === 0;
             McpRevisions::touch($target, $uid); // every check has passed; marked before the write so a crash after it cannot leave an MCP-edited draft unmarked
         }
         try {
             $result = DraftService::apply($proposal, $token, $id);
         } catch (\Throwable $e) {
             $text = $e->getMessage();
+            // A refusal made under the write lock, before anything was written, must not leave a mark that this call added.
+            if ($newMark && (in_array($text, self::SHOWN, true) || str_starts_with($text, 'Request key unavailable') || str_starts_with($text, 'Proposal changed') || str_starts_with($text, 'Development is pending'))) {
+                McpRevisions::forget($target);
+            }
             $outcome = DraftService::outcome($id);
             if ($outcome['exists'] && hash_equals($outcome['digest'], $proposal->digest()) && $outcome['post_id'] > 0) {
                 return self::result($outcome['post_id'], $outcome['receipt'], true);

@@ -170,11 +170,11 @@ $stale = call('POST', '/mcp/drafts/apply', ['prepared_id' => $hp2['prepared_id']
 ok(in_array(code($stale), ['taipb_mcp_stale', 'taipb_mcp_refused'], true) && get_post($handCid)->post_content === $para('By MCP'), 'a prepared revision change is refused once the post is no longer a revision draft');
 update_post_meta($handCid, '_tlx_rev_original', $savedOrig);
 // reading needs the live page too
-$block = fn($caps, $cap, $user, $args) => ($cap === 'edit_post' && (int) ($args[0] ?? 0) === $live && $user === $ed) ? ['do_not_allow'] : $caps;
-add_filter('map_meta_cap', function ($caps, $cap, $user, $args) use ($live, $ed) { return ($cap === 'edit_post' && (int) ($args[0] ?? 0) === $live && (int) $user === $ed) ? ['do_not_allow'] : $caps; }, 10, 4);
+$block = function ($caps, $cap, $user, $args) use ($live, $ed) { return ($cap === 'edit_post' && (int) ($args[0] ?? 0) === $live && (int) $user === $ed) ? ['do_not_allow'] : $caps; };
+add_filter('map_meta_cap', $block, 10, 4);
 $as($ed, 'rev_editor', $s1);
 ok(code(call('GET', '/mcp/revisions/' . $cid)) === 'taipb_mcp_page_missing' && code(call('POST', '/mcp/revisions/prepare', ['page_id' => $live])) === 'taipb_mcp_page_missing', 'someone who can still edit the copy but lost the live page cannot read it or reopen it');
-remove_all_filters('map_meta_cap');
+remove_filter('map_meta_cap', $block, 10);
 $as($ed, 'rev_editor', $s1);
 // odd values are shown as text, not as errors
 update_post_meta($cid, 'weird', ['a' => ['b' => 1]]);
@@ -183,11 +183,38 @@ delete_post_meta($cid, 'weird');
 // the clean-up query removes the marks and nothing else
 update_option('taipb_mcp_rev_777', 1, false);
 $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%'));
+ok(str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/uninstall.php'), "esc_like('taipb_mcp_rev_')"), 'the real uninstall file uses the same query');
 $left = fn(string $like): int => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", $like));
 ok($left($wpdb->esc_like('taipb_mcp_rev_') . '%') === 0 && $left('taipb_mcp_revision_writes') === 1, 'the uninstall query removes the marks and leaves the switch alone');
 wp_cache_flush();
 McpRevisions::touch($cid, $ed);
 wp_set_current_user($admin);
+
+// A refusal under the write lock leaves no mark that this call added.
+wp_set_current_user($admin);
+$fresh = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Fresh page', 'post_content' => $para('Fresh live')]);
+$freshC = (int) $ext::create_or_resume($fresh)['candidate'];
+$as($ed, 'rev_editor', $s1);
+$fp3 = $fpOf($freshC);
+$pp = call('POST', '/mcp/drafts/prepare', ['title' => 'Fresh page', 'markup' => $para('Fresh new'), 'page_id' => $freshC, 'fingerprint' => $fp3])->get_data();
+$wpdb->insert(TimberlandAIPageBuilder\ConversationStore::draftTable(), ['request_key' => hash('sha256', $ed . ':' . strtolower($pp['prepared_id'])), 'digest' => 'someone-elses-digest', 'created_at' => time()]);
+$rj = call('POST', '/mcp/drafts/apply', ['prepared_id' => $pp['prepared_id'], 'token' => $pp['token']]);
+ok(code($rj) === 'taipb_request_reused' && McpRevisions::touchedBy($freshC) === 0 && get_post($freshC)->post_content === $para('Fresh live'), 'a refusal under the write lock leaves no mark and no change');
+// the state changing between prepare and apply
+$pq = call('POST', '/mcp/drafts/prepare', ['title' => 'Fresh page', 'markup' => $para('Fresh newer'), 'page_id' => $freshC, 'fingerprint' => $fp3])->get_data();
+$ext::submit($freshC);
+ok(code(call('POST', '/mcp/drafts/apply', ['prepared_id' => $pq['prepared_id'], 'token' => $pq['token']])) === 'taipb_mcp_revision_state' && McpRevisions::touchedBy($freshC) === 0 && get_post($freshC)->post_content === $para('Fresh live'), 'a draft sent to review after it was prepared is refused at apply, unmarked and unchanged');
+// through the review queue, with the switch turned off before a person decides
+wp_set_current_user($admin); ok(!is_wp_error($ext::request_changes($freshC, 'back to draft')), 'a reviewer sends it back for changes');
+$as($ed, 'rev_editor', $s1);
+$pr = call('POST', '/mcp/drafts/prepare', ['title' => 'Fresh page', 'markup' => $para('Fresh queued'), 'page_id' => $freshC, 'fingerprint' => $fpOf($freshC)])->get_data();
+wp_set_current_user($admin); TimberlandAIPageBuilder\McpReview::setRequired(true, $admin); $as($ed, 'rev_editor', $s1);
+$filed = call('POST', '/mcp/drafts/apply', ['prepared_id' => $pr['prepared_id'], 'token' => $pr['token']]);
+ok($filed->get_status() === 202 && get_post($freshC)->post_content === $para('Fresh live'), 'with review required a revision change is filed, not written');
+wp_set_current_user($admin); McpRevisions::set(false, $admin);
+$decided = TimberlandAIPageBuilder\McpReview::decide((string) $filed->get_data()['request_id'], true, '', $admin);
+ok(!is_wp_error($decided) && $decided['status'] === 'failed' && get_post($freshC)->post_content === $para('Fresh live') && McpRevisions::touchedBy($freshC) === 0, 'approving it after the switch went off fails safely: nothing written, nothing marked');
+McpRevisions::set(true, $admin); TimberlandAIPageBuilder\McpReview::setRequired(false, $admin); $as($ed, 'rev_editor', $s1);
 
 // ---- The governance service.
 $svc = apply_filters('timberland_extended/governance/service', null);
