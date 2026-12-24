@@ -414,7 +414,7 @@ final class McpRestController
         $me = get_current_user_id();
         $rows = array_map(static fn(array $r): array => self::forClient($r, $me), McpReview::listFor($me, 50));
         return $this->respond(['note' => self::DATA_NOTE, 'review_required' => McpReview::required(), 'requests' => $rows,
-            'scope' => 'your own requests, and requests from others that your account could approve on the site']);
+            'scope' => 'your own requests; editors and administrators also see requests from other people, as WordPress roles allow']);
     }
 
     public function handle_review(\WP_REST_Request $request): \WP_REST_Response|\WP_Error

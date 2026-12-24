@@ -179,7 +179,7 @@ final class McpReview
     }
 
     /**
-     * The viewer's own requests, and other people's that the viewer could approve.
+     * The viewer's own requests, and other people's if the viewer holds the edit-others right and could make the change.
      *
      * @return list<array<string,mixed>>
      */
@@ -235,6 +235,13 @@ final class McpReview
         }
         if (!user_can($user, 'edit_pages')) { // the review screen needs this, so a reviewer without it could never act on the request
             return false;
+        }
+        // WordPress's own split: everyone may decide their own request; deciding someone else's needs the "edit others" right (editors, administrators).
+        if ((int) $row['requester_id'] !== $viewer) {
+            $type = get_post_type_object($row['kind'] === 'draft' ? 'page' : 'wp_block');
+            if (!$type || !user_can($user, (string) $type->cap->edit_others_posts)) {
+                return false;
+            }
         }
         $target = (int) $row['target_id'];
         if ($row['kind'] === 'draft') {

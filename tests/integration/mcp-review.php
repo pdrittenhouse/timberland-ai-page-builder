@@ -252,6 +252,13 @@ ok(in_array($oldPending['request_id'], array_column(McpReview::listFor($ed2, 500
 $wpdb->update(McpRuntime::reviewTable(), ['created_at' => time() - 200 * DAY_IN_SECONDS], ['status' => 'declined']); McpReview::expireDue();
 ok((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE status = 'declined' AND created_at < %d", McpRuntime::reviewTable(), time() - 180 * DAY_IN_SECONDS)) === 0, 'closed requests are removed after the retention period');
 
+// WordPress's own split: a role that can edit pages but not other people's sees and decides only its own requests.
+$as(); $d = $prepDraft('Others only', 'x'); $other = McpReview::submit('draft', $d['prepared_id'], $d['token']);
+ok(!in_array($other['request_id'], array_column(McpReview::listFor($lim, 500), 'request_id'), true) && code(McpReview::get($other['request_id'], $lim)) === 'taipb_mcp_review_missing', 'a role without the edit-others right cannot see someone else\'s request');
+ok(code(McpReview::decide($other['request_id'], true, '', $lim)) === 'taipb_mcp_review_missing', 'and cannot decide it');
+ok(in_array($other['request_id'], array_column(McpReview::listFor($ed2, 500), 'request_id'), true), 'an editor still sees it');
+McpReview::decide($other['request_id'], false, '', $ed2);
+
 // Audit.
 $ev = $wpdb->get_col("SELECT event FROM " . McpRuntime::auditTable() . " WHERE event LIKE 'review_%'");
 ok(count(array_diff(['review_on', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'], $ev)) === 0, 'review events are audited');
