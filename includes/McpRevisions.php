@@ -220,7 +220,7 @@ final class McpRevisions
         if ($last === null || $last['status'] !== 'expired') {
             return false;
         }
-        $mine = json_decode((string) $last['result'], true);
+        $mine = json_decode((string) $last['detail'], true);
         $submittedId = is_array($mine) ? (int) ($mine['submitted_ledger_id'] ?? 0) : 0;
         $got = call_user_func([self::SERVICE, 'get'], $candidateId);
         if ($submittedId < 1 || is_wp_error($got)) {
@@ -355,6 +355,10 @@ final class McpRevisions
         if ($page->post_status !== 'publish') {
             return new \WP_Error('taipb_mcp_not_published', 'The live page is not published any more, so there is nothing to replace.', ['status' => 409]);
         }
+        $room = McpReview::mayFileRevision($uid);
+        if ($room !== null) {
+            return $room;
+        }
         if (self::touchedBy($candidateId) < 1) {
             return new \WP_Error('taipb_mcp_not_touched', 'Edit this revision draft with prepare_draft and apply_draft first. A copy that nothing was written to over MCP is not put up for review from here.', ['status' => 422]);
         }
@@ -409,11 +413,14 @@ final class McpRevisions
             'diff' => $diff, 'diff_truncated' => count($changes) > self::SHOWN_ROWS, 'warnings' => array_slice($warnings, 0, 10), 'blocks' => [], 'impact' => null];
         $got = call_user_func([self::SERVICE, 'get'], $candidateId);
         $ledgerId = 0;
+        $byUs = false;
         foreach ((array) (is_array($got) ? ($got['ledger'] ?? []) : []) as $entry) {
-            if (is_array($entry) && ($entry['event'] ?? '') === 'submitted') {
-                $ledgerId = max($ledgerId, (int) ($entry['id'] ?? 0));
+            if (is_array($entry) && ($entry['event'] ?? '') === 'submitted' && (int) ($entry['id'] ?? 0) > $ledgerId) {
+                $ledgerId = (int) $entry['id'];
+                $byUs = (int) ($entry['actor'] ?? 0) === $uid; // the latest submission must be ours; if a person's slipped in, we record none and fail safe
             }
         }
+        $ledgerId = !empty($byUs) ? $ledgerId : 0;
         $filed = McpReview::fileRevision($uid, $original, $candidateId, $fingerprint, $detail, $ledgerId);
         if (is_wp_error($filed)) {
             self::release($candidateId, 'The request could not be filed; sent back.');

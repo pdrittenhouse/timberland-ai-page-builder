@@ -476,12 +476,12 @@ final class McpReview
         if ($candidateId < 1 || !McpRuntime::tablesExist()) {
             return null;
         }
-        // The latest is the one with the highest Extended ledger id (kept in result when it was filed); created_at alone can tie within a second.
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT id, status, result, created_at FROM %i WHERE kind = 'revision' AND impact_digest = %s ORDER BY created_at DESC LIMIT 20", McpRuntime::reviewTable(), (string) $candidateId), ARRAY_A);
+        // The latest is the one with the highest Extended ledger id (kept in detail when it was filed); created_at alone can tie within a second.
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT id, status, detail, created_at FROM %i WHERE kind = 'revision' AND impact_digest = %s ORDER BY created_at DESC LIMIT 20", McpRuntime::reviewTable(), (string) $candidateId), ARRAY_A);
         $best = null;
         $bestKey = [-1, -1];
         foreach ((array) $rows as $row) {
-            $mine = json_decode((string) $row['result'], true);
+            $mine = json_decode((string) $row['detail'], true);
             $key = [(int) $row['created_at'], is_array($mine) ? (int) ($mine['submitted_ledger_id'] ?? 0) : 0];
             if ($key > $bestKey) {
                 $best = $row;
@@ -496,6 +496,18 @@ final class McpReview
     {
         $row = self::byId($id);
         return $row !== null && $row['status'] === 'approving' && (int) $row['decided_by'] === $reviewer && $reviewer > 0;
+    }
+
+    /** Could a request be filed now? Checked BEFORE anything is submitted to Extended, so a refusal leaves nothing to undo. */
+    public static function mayFileRevision(int $uid): ?\WP_Error
+    {
+        global $wpdb;
+        if (!ConversationStore::ready() || !McpRuntime::tablesExist()) {
+            return new \WP_Error('taipb_mcp_unavailable', 'The review queue is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
+        }
+        self::expireDue();
+        $open = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE requester_id = %d AND status IN ('pending','approving','uncertain')", McpRuntime::reviewTable(), $uid));
+        return $open >= self::MAX_OPEN ? new \WP_Error('taipb_mcp_too_many', 'You have ' . self::MAX_OPEN . ' requests waiting for review. Wait for a decision or withdraw some.', ['status' => 429]) : null;
     }
 
     /**
@@ -519,8 +531,8 @@ final class McpReview
         $id = strtolower(wp_generate_uuid4());
         $inserted = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, 'revision', 'publish', %d, %s, 'pending', %s, %s, %s, %s, %d, %d)",
-            McpRuntime::reviewTable(), $id, $uid, $original, strtolower(wp_generate_uuid4()), (string) $candidate, (string) wp_json_encode($detail),
-            serialize(['candidate' => $candidate, 'original' => $original, 'fingerprint' => $fingerprint, 'requested_by' => $uid]), (string) wp_json_encode(['submitted_ledger_id' => $submittedLedgerId]), $now, $now + self::days() * DAY_IN_SECONDS
+            McpRuntime::reviewTable(), $id, $uid, $original, strtolower(wp_generate_uuid4()), (string) $candidate, (string) wp_json_encode($detail + ['submitted_ledger_id' => $submittedLedgerId]),
+            serialize(['candidate' => $candidate, 'original' => $original, 'fingerprint' => $fingerprint, 'requested_by' => $uid]), '', $now, $now + self::days() * DAY_IN_SECONDS
         ));
         if (!$inserted) {
             return new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
