@@ -140,7 +140,22 @@ update_option(McpRevisions::DECLARATION, 'broken', false);
 McpRevisions::syncDeclaration();
 ok(get_option(McpRevisions::DECLARATION)['enabled'] === true, 'a damaged record that is not another plugin\'s is replaced');
 $before = get_option(McpRevisions::DECLARATION);
-ok(get_option(McpRevisions::DECLARATION) === $before, 'a request that changes nothing leaves the record untouched');
+McpRevisions::syncDeclaration();
+ok(get_option(McpRevisions::DECLARATION) === $before, 'a sync that changes nothing leaves the record untouched, including its time');
+// A request missing a dependency must not rewrite the record on init; an explicit change still does.
+global $wp_version;
+$realVersion = $wp_version;
+$wp_version = '6.0';
+ok(\TimberlandAIPageBuilder\ConversationRuntime::missing() !== [], 'the degraded request is really degraded');
+McpRevisions::syncDeclarationOnInit();
+ok(get_option(McpRevisions::DECLARATION) === $before, 'a degraded request leaves the record as it was');
+$wp_version = $realVersion;
+// An unreadable record is left alone when our switch is off (Extended fails closed on it), and replaced when we turn the switch on.
+update_option(McpRevisions::DECLARATION, 'junk', false);
+update_option(McpRevisions::OPTION, '0', false);
+McpRevisions::syncDeclaration();
+ok(get_option(McpRevisions::DECLARATION) === 'junk', 'with the switch off, an unreadable record is not overwritten');
+update_option(McpRevisions::DECLARATION, $before, false);
 
 // ---- Housekeeping.
 McpRevisions::set(false, $admin);

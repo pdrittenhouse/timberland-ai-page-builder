@@ -85,6 +85,9 @@ final class McpRevisions
         if (is_array($have) && ($have['by'] ?? '') !== self::DECLARATION_BY) {
             return;
         }
+        if ($have !== null && !is_array($have) && !$want) {
+            return; // a record that is not ours to read stays as it is: Extended treats an unreadable record as a policy that is on (fails closed)
+        }
         $haveEnabled = is_array($have) && true === ($have['enabled'] ?? false);
         if ($have === null && !$want) {
             return;
