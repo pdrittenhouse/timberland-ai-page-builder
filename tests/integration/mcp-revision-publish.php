@@ -138,7 +138,7 @@ $ridA = (string) call('POST', '/mcp/revisions/' . $cidA . '/request-publish')->g
 $wpdb->update(McpRuntime::reviewTable(), ['requester_id' => $admin], ['id' => $ridA]); // the administrator is the requester here
 wp_set_current_user($admin);
 $self = McpReview::decide($ridA, true, '', $admin);
-ok(!is_wp_error($self) && in_array($self['status'], ['approved', 'failed'], true), 'an administrator can decide a request they filed themselves: ' . json_encode($self['result'] ?? $self));
+ok(!is_wp_error($self) && $self['status'] === 'approved' && get_post($live)->post_content === $para('Admin change'), 'an administrator can approve a request they filed themselves, and it goes live: ' . json_encode($self['result'] ?? $self));
 wp_update_post(['ID' => $live, 'post_content' => $para('Published by review')]);
 $cid2 = $open($live);
 
@@ -176,8 +176,38 @@ ok(call('GET', '/mcp/revisions/' . $cid3)->get_data()['editable'] === true, 'but
 $again = call('POST', '/mcp/revisions/' . $cid3 . '/request-publish');
 ok($again->get_status() === 202 && $again->get_data()['request_id'] !== $rid6, 'and it can be requested again');
 $rid7 = (string) $again->get_data()['request_id'];
+ok(!array_key_exists('preview_url', $again->get_data()) && !str_contains(json_encode(call('GET', '/mcp/reviews')->get_data()), '_tlxp'), 'the signed preview link is never sent to the AI client');
+
+// ---- A copy a person submitted in Extended is theirs: not ours to edit, send back or request over.
+$as($ed, 'pub_editor', $s1);
+$rid8 = call('POST', '/mcp/revisions/' . $cid3 . '/request-publish')->get_data(); $ridE = (string) $rid8['request_id'];
+$wpdb->query($wpdb->prepare('UPDATE ' . McpRuntime::reviewTable() . ' SET status = %s, record = %s WHERE id = %s', 'expired', '', $ridE)); // our request ran out again
+wp_set_current_user($admin);
+TimberlandExtended\Revisions\Service::request_changes($cid3, 'human sends it back');
+$hs = TimberlandExtended\Revisions\Service::submit($cid3); // a person submits it themselves
+ok(!is_wp_error($hs) && $state($cid3) === 'in_review', 'setup: a person submitted the copy in Extended');
+$as($ed, 'pub_editor', $s1);
+$rv = call('GET', '/mcp/revisions/' . $cid3)->get_data();
+ok($rv['editable'] === false, 'a copy a person submitted is not editable over MCP, even though an earlier request of ours expired');
+ok(code(call('POST', '/mcp/revisions/' . $cid3 . '/request-publish')) === 'taipb_mcp_revision_state' && $state($cid3) === 'in_review', 'and asking does not send it back or take it over');
+wp_set_current_user($admin); TimberlandExtended\Revisions\Service::request_changes($cid3, 'back to draft for the next step'); $as($ed, 'pub_editor', $s1);
+// a copy that nothing was written to over MCP
+wp_set_current_user($admin);
+$other = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Other page', 'post_content' => $para('Other')]);
+$byHand = (int) TimberlandExtended\Revisions\Service::create_or_resume($other, ['request_id' => 'hand-made'])['candidate'];
+$as($ed, 'pub_editor', $s1);
+ok($byHand > 0 && McpRevisions::touchedBy($byHand) === 0 && code(call('POST', '/mcp/revisions/' . $byHand . '/request-publish')) === 'taipb_mcp_not_touched', 'a copy MCP never wrote to is not put up for review from here');
 
 // ---- Switches pulled after the request.
+$as($ed, 'pub_editor', $s1);
+$edit($cid3, 'Switch test', 'Live page');
+$rid7 = (string) call('POST', '/mcp/revisions/' . $cid3 . '/request-publish')->get_data()['request_id'];
+add_role('pub_nopublish', 'No publish', ['read' => true, 'edit_posts' => true, 'edit_pages' => true, 'edit_others_pages' => true, 'edit_published_pages' => true]);
+$np = $mk('pub_nopublish_user', 'pub_nopublish');
+ok(user_can($np, 'edit_post', $live) && !user_can($np, 'publish_pages'), 'setup: a role that can edit others\' published pages but not publish');
+wp_set_current_user($np);
+ok(is_wp_error(McpReview::decide($rid7, true, '', $np)) && McpReview::get($rid7, $np) instanceof WP_Error && $row($rid7)['status'] === 'pending', 'someone who can edit the page but not publish it cannot approve, or even see the request');
+wp_set_current_user($ed2);
 wp_set_current_user($admin); McpRevisions::set(false, $admin); wp_set_current_user($ed2);
 $out = McpReview::decide($rid7, true, '', $ed2);
 ok(!is_wp_error($out) && $out['status'] === 'failed' && str_contains(json_encode($out['result']), 'taipb_mcp_revisions_off') && get_post($live)->post_content === $para('Published by review'), 'with the switch turned off a waiting request cannot make anything live');
@@ -188,5 +218,5 @@ $audit = (string) $wpdb->get_var('SELECT GROUP_CONCAT(detail) FROM ' . McpRuntim
 ok(!str_contains($audit, 'Published by review') && !str_contains($audit, 'Live text'), 'the audit log holds no page content');
 
 // ---- Housekeeping.
-wp_set_current_user($admin); McpRevisions::set(false, $admin);
+wp_set_current_user($admin); McpRevisions::set(false, $admin); remove_role('pub_nopublish');
 echo "ALL OK\n";

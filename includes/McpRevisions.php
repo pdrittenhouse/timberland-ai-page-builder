@@ -195,15 +195,44 @@ final class McpRevisions
     }
 
     /**
-     * A draft or a sent-back copy can be edited. A copy still "in review" because of a request of ours that is no longer open (withdrawn, declined or
-     * expired) can too, but not one a person submitted in Extended themselves: editing it changes its fingerprint, so Extended will not approve what was shown, and it must be requested again.
+     * A draft or a sent-back copy can be edited. A copy still "in review" can be too, but ONLY when that is the leftover of our own request that
+     * expired (the one case where nobody was signed in to send it back): see ownInReview(). Never one a person submitted in Extended.
      */
     private static function editableState(string $state, int $candidateId): bool
     {
         if (in_array($state, ['draft', 'changes_requested'], true)) {
             return true;
         }
-        return $state === 'in_review' && McpReview::openRevisionRequest($candidateId) === null && McpReview::hadRevisionRequest($candidateId);
+        return $state === 'in_review' && self::ownInReview($candidateId);
+    }
+
+    /**
+     * Is this copy "in review" only because of our own request that expired? True when there is no open request, the latest request of ours for
+     * it expired, and Extended's latest "submitted" entry is the very one we made then (its ledger id was kept on the request). A later
+     * submission by a person is a different entry, so it is theirs and not ours to touch.
+     */
+    private static function ownInReview(int $candidateId): bool
+    {
+        if (McpReview::openRevisionRequest($candidateId) !== null) {
+            return false;
+        }
+        $last = McpReview::lastRevisionRequest($candidateId);
+        if ($last === null || $last['status'] !== 'expired') {
+            return false;
+        }
+        $mine = json_decode((string) $last['result'], true);
+        $submittedId = is_array($mine) ? (int) ($mine['submitted_ledger_id'] ?? 0) : 0;
+        $got = call_user_func([self::SERVICE, 'get'], $candidateId);
+        if ($submittedId < 1 || is_wp_error($got)) {
+            return false;
+        }
+        $latest = 0;
+        foreach ((array) ($got['ledger'] ?? []) as $entry) {
+            if (is_array($entry) && ($entry['event'] ?? '') === 'submitted') {
+                $latest = max($latest, (int) ($entry['id'] ?? 0));
+            }
+        }
+        return $latest === $submittedId;
     }
 
     // ------------------------------------------------------------------ open and read
@@ -326,47 +355,70 @@ final class McpRevisions
         if ($page->post_status !== 'publish') {
             return new \WP_Error('taipb_mcp_not_published', 'The live page is not published any more, so there is nothing to replace.', ['status' => 409]);
         }
+        if (self::touchedBy($candidateId) < 1) {
+            return new \WP_Error('taipb_mcp_not_touched', 'Edit this revision draft with prepare_draft and apply_draft first. A copy that nothing was written to over MCP is not put up for review from here.', ['status' => 422]);
+        }
         $state = (string) call_user_func([self::CANDIDATES, 'state'], $candidateId);
-        if ($state === 'in_review' || $state === 'approved') { // left over from a request that was withdrawn, declined or expired: send it back, then submit what it is now
+        if ($state === 'in_review' && self::ownInReview($candidateId)) { // the leftover of our own expired request: send it back, then submit what it is now
             $back = call_user_func([self::SERVICE, 'request_changes'], $candidateId, 'Returned so it can be requested again.');
             if (is_wp_error($back)) {
                 return self::passOn($back);
             }
         } elseif (!in_array($state, ['draft', 'changes_requested'], true)) {
-            return new \WP_Error('taipb_mcp_revision_state', 'This revision draft is "' . $state . '", so it cannot be put up for review.', ['status' => 409]);
+            return new \WP_Error('taipb_mcp_revision_state', 'This revision draft is "' . $state . '"' . ($state === 'in_review' || $state === 'approved' ? ', which is a review step a person took in Timberland Extended' : '') . ', so it cannot be put up for review from here.', ['status' => 409]);
         }
-        $compare = call_user_func([self::SERVICE, 'compare'], $candidateId);
-        if (is_wp_error($compare)) {
-            return self::passOn($compare);
-        }
-        if (!empty($compare['original_changed'])) {
-            return new \WP_Error('taipb_mcp_live_changed', 'The live page changed after this revision draft was opened. Ask a person to rebase it or start over in Timberland Extended, then edit and request again.', ['status' => 409]);
-        }
-        $changes = array_values(array_filter((array) ($compare['changes'] ?? []), static fn($r): bool => is_array($r) && !empty($r['candidate_changed'])));
-        if ($changes === []) {
-            return new \WP_Error('taipb_mcp_no_changes', 'This revision draft does not differ from the live page, so there is nothing to publish.', ['status' => 422]);
+        $before = call_user_func([self::SERVICE, 'compare'], $candidateId); // an early, cheap refusal so nothing moves when there is nothing to ask for
+        if (is_array($before) && $state !== 'in_review') {
+            if (!empty($before['original_changed'])) {
+                return new \WP_Error('taipb_mcp_live_changed', 'The live page changed after this revision draft was opened. Ask a person to rebase it or start over in Timberland Extended, then edit and request again.', ['status' => 409]);
+            }
+            if ([] === array_filter((array) ($before['changes'] ?? []), static fn($r): bool => is_array($r) && !empty($r['candidate_changed']))) {
+                return new \WP_Error('taipb_mcp_no_changes', 'This revision draft does not differ from the live page, so there is nothing to publish.', ['status' => 422]);
+            }
         }
         $submitted = call_user_func([self::SERVICE, 'submit'], $candidateId);
         if (is_wp_error($submitted)) {
             return self::passOn($submitted);
         }
-        $after = call_user_func([self::SERVICE, 'compare'], $candidateId); // what the reviewer will be shown and approve: read after the submit
-        $fingerprint = is_array($after) ? (string) ($after['fingerprint'] ?? '') : ''; // a WP_Error is not an array
-        if ($fingerprint === '') {
-            return new \WP_Error('taipb_mcp_failed', 'The revision draft could not be read after it was submitted.', ['status' => 502]);
+        // Everything the reviewer is shown, and the fingerprint they approve, come from ONE read taken after the submit, so they cannot differ.
+        $after = call_user_func([self::SERVICE, 'compare'], $candidateId);
+        if (is_wp_error($after) || !is_array($after) || (string) ($after['fingerprint'] ?? '') === '') {
+            self::release($candidateId, 'Could not be read after it was submitted; sent back.');
+            return is_wp_error($after) ? self::passOn($after) : new \WP_Error('taipb_mcp_failed', 'The revision draft could not be read after it was submitted.', ['status' => 502]);
+        }
+        $fingerprint = (string) $after['fingerprint'];
+        $changes = array_values(array_filter((array) ($after['changes'] ?? []), static fn($r): bool => is_array($r) && !empty($r['candidate_changed'])));
+        if (!empty($after['original_changed'])) {
+            self::release($candidateId, 'The live page changed; sent back.');
+            return new \WP_Error('taipb_mcp_live_changed', 'The live page changed after this revision draft was opened. Ask a person to rebase it or start over in Timberland Extended, then edit and request again.', ['status' => 409]);
+        }
+        if ($changes === []) {
+            self::release($candidateId, 'Nothing differs from the live page; sent back.');
+            return new \WP_Error('taipb_mcp_no_changes', 'This revision draft does not differ from the live page, so there is nothing to publish.', ['status' => 422]);
         }
         $diff = [];
         foreach (array_slice($changes, 0, self::SHOWN_ROWS) as $row) {
             $diff[] = ['op' => !empty($row['conflict']) ? 'conflict' : 'change', 'block' => (string) ($row['label'] ?? $row['id'] ?? ''), 'before' => self::shown($row['original'] ?? null), 'after' => self::shown($row['candidate'] ?? null)];
         }
         $warnings = [];
-        foreach ((array) ($compare['not_covered']['seo'] ?? []) as $note) {
+        foreach ((array) ($after['not_covered']['seo'] ?? []) as $note) {
             $warnings[] = is_scalar($note) ? (string) $note : (string) wp_json_encode($note);
         }
         $title = trim((string) $page->post_title) !== '' ? (string) $page->post_title : 'Untitled page';
         $detail = ['title' => $title, 'summary' => 'Make the revision draft of "' . $title . '" the live page (' . count($changes) . ' field' . (count($changes) === 1 ? '' : 's') . ' changed). Until it is approved, the live page is not changed.',
             'diff' => $diff, 'diff_truncated' => count($changes) > self::SHOWN_ROWS, 'warnings' => array_slice($warnings, 0, 10), 'blocks' => [], 'impact' => null];
-        return McpReview::fileRevision($uid, $original, $candidateId, $fingerprint, $detail);
+        $got = call_user_func([self::SERVICE, 'get'], $candidateId);
+        $ledgerId = 0;
+        foreach ((array) (is_array($got) ? ($got['ledger'] ?? []) : []) as $entry) {
+            if (is_array($entry) && ($entry['event'] ?? '') === 'submitted') {
+                $ledgerId = max($ledgerId, (int) ($entry['id'] ?? 0));
+            }
+        }
+        $filed = McpReview::fileRevision($uid, $original, $candidateId, $fingerprint, $detail, $ledgerId);
+        if (is_wp_error($filed)) {
+            self::release($candidateId, 'The request could not be filed; sent back.');
+        }
+        return $filed;
     }
 
     /**

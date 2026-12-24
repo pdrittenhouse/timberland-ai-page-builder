@@ -469,12 +469,26 @@ final class McpReview
         return is_array($row) ? $row : null;
     }
 
-    /** Did MCP ever ask for this revision draft to go live (a request in any state, kept for a while)? Tells our submissions from a person's own in Extended. */
-    public static function hadRevisionRequest(int $candidateId): bool
+    /** @return array<string,mixed>|null The latest request of any state for this revision draft (kind revision only). */
+    public static function lastRevisionRequest(int $candidateId): ?array
     {
         global $wpdb;
-        return $candidateId > 0 && McpRuntime::tablesExist()
-            && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE kind = 'revision' AND impact_digest = %s", McpRuntime::reviewTable(), (string) $candidateId)) > 0;
+        if ($candidateId < 1 || !McpRuntime::tablesExist()) {
+            return null;
+        }
+        // The latest is the one with the highest Extended ledger id (kept in result when it was filed); created_at alone can tie within a second.
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT id, status, result, created_at FROM %i WHERE kind = 'revision' AND impact_digest = %s ORDER BY created_at DESC LIMIT 20", McpRuntime::reviewTable(), (string) $candidateId), ARRAY_A);
+        $best = null;
+        $bestKey = [-1, -1];
+        foreach ((array) $rows as $row) {
+            $mine = json_decode((string) $row['result'], true);
+            $key = [(int) $row['created_at'], is_array($mine) ? (int) ($mine['submitted_ledger_id'] ?? 0) : 0];
+            if ($key > $bestKey) {
+                $best = $row;
+                $bestKey = $key;
+            }
+        }
+        return $best;
     }
 
     /** Is this request claimed for approval by exactly this person, right now? Read fresh from the table. */
@@ -490,7 +504,7 @@ final class McpReview
      * @param array<string,mixed> $detail
      * @return array<string,mixed>|\WP_Error
      */
-    public static function fileRevision(int $uid, int $original, int $candidate, string $fingerprint, array $detail): array|\WP_Error
+    public static function fileRevision(int $uid, int $original, int $candidate, string $fingerprint, array $detail, int $submittedLedgerId = 0): array|\WP_Error
     {
         global $wpdb;
         if (!ConversationStore::ready() || !McpRuntime::tablesExist()) {
@@ -504,9 +518,9 @@ final class McpReview
         $now = time();
         $id = strtolower(wp_generate_uuid4());
         $inserted = $wpdb->query($wpdb->prepare(
-            "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, 'revision', 'publish', %d, %s, 'pending', %s, %s, %s, '', %d, %d)",
+            "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, 'revision', 'publish', %d, %s, 'pending', %s, %s, %s, %s, %d, %d)",
             McpRuntime::reviewTable(), $id, $uid, $original, strtolower(wp_generate_uuid4()), (string) $candidate, (string) wp_json_encode($detail),
-            serialize(['candidate' => $candidate, 'original' => $original, 'fingerprint' => $fingerprint, 'requested_by' => $uid]), $now, $now + self::days() * DAY_IN_SECONDS
+            serialize(['candidate' => $candidate, 'original' => $original, 'fingerprint' => $fingerprint, 'requested_by' => $uid]), (string) wp_json_encode(['submitted_ledger_id' => $submittedLedgerId]), $now, $now + self::days() * DAY_IN_SECONDS
         ));
         if (!$inserted) {
             return new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
