@@ -107,3 +107,7 @@ Tests: `tests/integration/mcp-pattern.php` (service), `tests/integration/mcp-pat
 
 Tests: `tests/integration/mcp-revision.php` (run with Extended available and absent), plus `mcp-bridge/test/client.mjs` (20 tools).
 
+### The recorded policy state (Phase 7, S1b)
+
+Timberland Extended no longer guesses from "is the AI page builder active?". `McpRevisions::syncDeclaration()` keeps the durable option `timberland_governance_declaration` (`contract` 1, `enabled`, `by` = `timberland-ai-page-builder`, `policy`, `at`) equal to `McpRevisions::enabled()`: written when the switch or MCP itself changes, on `init` for a constant-controlled switch, only when the value changes, never over another plugin's record, deleted (ours only) on uninstall. Extended reads it without this plugin loading. Consequences, all tested in `tests/integration/mcp-revision-declaration.php` (needs Extended): switch off means nothing is declared and Extended's own review applies even with no service answering; switch on with this plugin active means our service answers (`covers()` only for MCP-touched drafts); switch on with this plugin deactivated or broken means Extended refuses every apply until an administrator uses its recorded, time-limited break-glass override (a covered change with no approval is never lifted).
+

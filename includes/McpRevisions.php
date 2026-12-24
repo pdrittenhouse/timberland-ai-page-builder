@@ -21,6 +21,9 @@ if (!defined('ABSPATH')) {
 final class McpRevisions
 {
     public const OPTION = 'taipb_mcp_revision_writes';
+    /** The durable record Timberland Extended reads (without this plugin loading) to know a governance policy is on. */
+    public const DECLARATION = 'timberland_governance_declaration';
+    public const DECLARATION_BY = 'timberland-ai-page-builder';
     private const TOUCHED = 'taipb_mcp_rev_';
     private const SERVICE = '\\TimberlandExtended\\Revisions\\Service';
     private const CANDIDATES = '\\TimberlandExtended\\Revisions\\Candidates';
@@ -55,7 +58,31 @@ final class McpRevisions
         }
         update_option(self::OPTION, $on ? '1' : '0', false);
         McpAccess::audit($on ? 'revision_writes_on' : 'revision_writes_off', 0, $actor, '');
+        self::syncDeclaration();
         return true;
+    }
+
+    /**
+     * Keep Extended's durable "a governance policy is on" record in step with the switch, so Extended decides from the recorded policy and
+     * not from whether this plugin happens to be loaded. Written only when it changes; never touches another plugin's declaration.
+     * Deactivating this plugin leaves the record as it was (a policy that was on stays unverifiable until it is turned off or an administrator
+     * uses Extended's break-glass override); uninstalling removes it.
+     */
+    public static function syncDeclaration(): void
+    {
+        $want = self::enabled();
+        $have = get_option(self::DECLARATION, null);
+        if (is_array($have) && ($have['by'] ?? '') !== self::DECLARATION_BY) {
+            return;
+        }
+        $haveEnabled = is_array($have) && true === ($have['enabled'] ?? false);
+        if ($have === null && !$want) {
+            return;
+        }
+        if (is_array($have) && $haveEnabled === $want && (string) ($have['policy'] ?? '') === McpRevisionGovernance::POLICY) {
+            return;
+        }
+        update_option(self::DECLARATION, ['contract' => 1, 'enabled' => $want, 'by' => self::DECLARATION_BY, 'policy' => McpRevisionGovernance::POLICY, 'at' => time()], false);
     }
 
     /** The switch, with MCP itself on. The switch never turns MCP on. */

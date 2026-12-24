@@ -224,6 +224,7 @@ final class McpRuntime
             ConversationStore::install();
         }
         McpAccess::audit($on ? 'mcp_enabled' : 'mcp_disabled', 0, $actor, '');
+        McpRevisions::syncDeclaration();
         return true;
     }
 }

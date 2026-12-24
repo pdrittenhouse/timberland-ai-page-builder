@@ -35,6 +35,9 @@ delete_option('taipb_mcp_settings');
 delete_option('taipb_mcp_enabled');
 delete_option('taipb_mcp_pattern_writes');
 delete_option('taipb_mcp_revision_writes');
+if (is_array($taipbDeclaration = get_option('timberland_governance_declaration', null)) && ($taipbDeclaration['by'] ?? '') === 'timberland-ai-page-builder') {
+    delete_option('timberland_governance_declaration'); // only our own record
+}
 delete_option('taipb_mcp_review');
 delete_option('taipb_mcp_review_days');
 delete_option('taipb_mcp_schema');

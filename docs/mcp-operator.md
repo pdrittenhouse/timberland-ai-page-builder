@@ -134,3 +134,5 @@ What it cannot do: make the copy live. That is a person's decision on the site, 
 
 If Timberland Extended and the AI page builder are both active, Extended asks the AI page builder, right before it changes a live page, whether a review policy covers the change. The AI page builder answers "covered" only for revision drafts an assistant worked on over MCP and only while this switch is on; revision drafts people make by hand keep Extended's own review.
 
+If you deactivate the AI page builder while "Allow editing published pages over MCP" is on, Timberland Extended keeps treating a review policy as on but has nothing to check it, so it refuses to apply any revision draft. Turn the switch off first (that records that no policy is on), or, in an emergency, use the break-glass override on Extended's Revision Drafts screen (administrators only, time-limited, recorded).
+
