@@ -364,7 +364,7 @@ final class McpAdmin
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }
         if (McpRevisions::controlledByConstant()) {
-            $o .= '<p>The <code>TAIPB_MCP_REVISION_WRITES</code> setting in <code>wp-config.php</code> controls editing published pages: it is <strong>' . (McpRevisions::enabled() ? 'on' : 'off') . '</strong>.</p>';
+            $o .= '<p>The <code>TAIPB_MCP_REVISION_WRITES</code> setting in <code>wp-config.php</code> controls editing published pages (revision drafts, and asking for a live page to use another template): it is <strong>' . (McpRevisions::enabled() ? 'on' : 'off') . '</strong>.</p>';
         } else {
             $ready = McpRevisions::extendedReady();
             $o .= self::form('revision_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRevisions::configured() ? ' checked' : '') . '> Allow editing published pages over MCP</label></p>'

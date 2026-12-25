@@ -72,6 +72,8 @@ $ridOff = (string) $ask($live, 'tpl-centered.php')->get_data()['request_id']; $m
 wp_set_current_user($admin); McpRevisions::set(false, $admin); $outOff = McpReview::decide($ridOff, true, '', $admin);
 ok(!is_wp_error($outOff) && $outOff['status'] === 'failed' && str_contains(json_encode($outOff['result']), 'taipb_mcp_template_published_off') && get_page_template_slug($live) === '' && (string) get_post($live)->post_modified_gmt === $modOff, 'a live-page request approved after the switch was turned off is refused and nothing is written');
 McpRevisions::set(true, $admin); $as($ed, 'pd_editor', $sEd);
+$pp = (string) (call('GET', '/mcp/site')->get_data()['published_pages'] ?? '');
+ok(str_contains($pp, 'request_template_change') && (McpRevisions::extendedReady()['ok'] || !str_contains($pp, 'read-only')), 'site_info says live-page template requests are accepted, and does not call published pages read-only while they are');
 
 // ---- What the client can see and ask for.
 $rp = call('GET', '/mcp/pages/' . $live)->get_data();

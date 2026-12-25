@@ -113,15 +113,15 @@ final class McpRevisions
     public static function extendedReady(): array
     {
         if (!class_exists(self::SERVICE) || !class_exists(self::SETTINGS) || !class_exists(self::CANDIDATES)) {
-            return ['ok' => false, 'reason' => 'Timberland Extended is not active on this site, so published pages are read-only here.'];
+            return ['ok' => false, 'reason' => 'Timberland Extended is not active on this site, so revision drafts of published pages cannot be opened here.'];
         }
         foreach ([[self::SERVICE, 'create_or_resume'], [self::SERVICE, 'get'], [self::SERVICE, 'lock_unsupported'], [self::SETTINGS, 'enabled'], [self::CANDIDATES, 'is_candidate'], [self::CANDIDATES, 'original_id'], [self::CANDIDATES, 'state']] as $method) {
             if (!method_exists($method[0], $method[1])) {
-                return ['ok' => false, 'reason' => 'The installed Timberland Extended is too old for editing published pages over MCP. Update it, and published pages stay read-only until then.'];
+                return ['ok' => false, 'reason' => 'The installed Timberland Extended is too old for editing published pages over MCP. Update it, and revision drafts of published pages stay unavailable until then.'];
             }
         }
         if (true !== call_user_func([self::SETTINGS, 'enabled'])) {
-            return ['ok' => false, 'reason' => 'Revision drafts are turned off in Timberland Extended (Timberland Extended > Revision Drafts), so published pages are read-only here.'];
+            return ['ok' => false, 'reason' => 'Revision drafts are turned off in Timberland Extended (Timberland Extended > Revision Drafts), so revision drafts of published pages cannot be opened here.'];
         }
         $lock = call_user_func([self::SERVICE, 'lock_unsupported']);
         if (is_wp_error($lock)) {

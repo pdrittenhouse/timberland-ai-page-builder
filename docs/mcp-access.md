@@ -62,7 +62,7 @@ Tests: `tests/integration/mcp-read.php` covers the routes, and `mcp-bridge/test/
 
 ## Draft writes (Phase 5, slice 3)
 
-The only write is a **draft page**, through the same reviewed writer the conversations use (a transaction, a request key, a receipt, a re-check under lock). Published pages are never changed, and nothing is published or deleted.
+The only write is a **draft page**, through the same reviewed writer the conversations use (a transaction, a request key, a receipt, a re-check under lock). Published pages are never changed by the client itself, and nothing is published or deleted by it; later phases let a person approve requests (publishing a draft, a revision draft going live, a template change on a live page, see below).
 
 1. `prepare_draft` (`POST /mcp/drafts/prepare`): title and block markup; for an existing draft also `page_id` and the `fingerprint` from `read_page`. The markup is validated by the same rules as the dashboard. Nothing is saved. The answer holds a plain-language `summary`, a structured `diff` (added / changed / removed / kept top-level blocks, built from the validated markup only), a `prepared_id` and a `token`. Invalid markup gets reasons and no token. A fingerprint that no longer matches is refused (409) and the current one is returned.
 2. `apply_draft` (`POST /mcp/drafts/apply`): only `prepared_id` and `token`. The server uses what it stored at prepare time, never new input, and checks again that the page is unchanged. The `prepared_id` is the request key, so repeating the call returns the same draft (`replayed: true`) and creates nothing twice. The answer has the draft's edit and preview links (they open for signed-in people with access).
