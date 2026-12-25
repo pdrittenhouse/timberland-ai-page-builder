@@ -108,6 +108,8 @@ ok(is_wp_error(McpReview::decide($arid, true, '', $au2)) && McpReview::listFor($
 wp_set_current_user($au);
 ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
 ok(str_contains($screen, 'Approve and publish') && str_contains($screen, 'Author post new'), 'the author sees their own request on the screen with Approve and publish');
+ok(str_contains($screen, 'class="taipb-compare"') && substr_count($screen, '<iframe') === 2 && str_contains($screen, 'sandbox="allow-scripts"') && !str_contains($screen, 'allow-same-origin') && str_contains($screen, 'Live page (what visitors get now)') && str_contains($screen, 'Nothing here compares the two for you'), 'the screen offers the live page and the revision draft side by side, in sandboxed frames, saying nothing is compared for the person');
+ok(!isset($q->get_data()['live_url']) && !isset($q->get_data()['preview_url']) && !str_contains((string) json_encode(call('GET', '/mcp/reviews')->get_data()), 'tlx_revpreview'), 'and neither address reaches the AI client');
 $out = McpReview::decide($arid, true, 'self', $au);
 ok(!is_wp_error($out) && $out['status'] === 'approved' && get_post($auPost)->post_content === $para('Author post new'), 'an author may approve their own post (WordPress lets them publish it): ' . json_encode($out['result'] ?? $out));
 $m = (array) $wpdb->get_results('SELECT actor FROM ' . TimberlandExtended\Revisions\Ledger::table() . " WHERE candidate_id = $acid AND event = 'approved'", ARRAY_A);

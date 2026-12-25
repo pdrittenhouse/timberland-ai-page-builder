@@ -454,7 +454,7 @@ final class McpReview
             'created_at' => (int) ($row['created_at'] ?? 0), 'expires_at' => (int) ($row['expires_at'] ?? 0), 'decided_by' => (int) ($row['decided_by'] ?? 0), 'decided_at' => (int) ($row['decided_at'] ?? 0),
             'reviewer_note' => (string) ($row['note'] ?? ''), 'result' => is_array($result) ? $result : null,
             'can_decide' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && $row !== [] && self::canDecide($viewer, $row),
-        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : ''] : (($row['kind'] ?? '') === 'publish' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? (string) get_preview_post_link((int) ($row['target_id'] ?? 0)) : '', 'final_url' => (string) ($detail['url'] ?? '')] : []));
+        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : '', 'live_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && get_post_status((int) ($row['target_id'] ?? 0)) === 'publish' ? (string) get_permalink((int) $row['target_id']) : ''] : (($row['kind'] ?? '') === 'publish' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? (string) get_preview_post_link((int) ($row['target_id'] ?? 0)) : '', 'final_url' => (string) ($detail['url'] ?? '')] : []));
     }
 
     /** @param array<string,mixed> $row */

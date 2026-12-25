@@ -330,11 +330,13 @@ final class McpAdmin
     {
         $g = ['class' => true, 'id' => true, 'role' => true];
         return [
-            'div' => $g, 'h1' => $g, 'h2' => $g, 'p' => $g, 'strong' => [], 'em' => [], 'code' => [], 'br' => [], 'span' => $g,
+            'div' => $g + ['style' => true], 'a' => ['href' => true, 'target' => true, 'rel' => true], 'h1' => $g, 'h2' => $g, 'p' => $g, 'strong' => [], 'em' => [], 'code' => [], 'br' => [], 'span' => $g,
             'form' => ['method' => true, 'action' => true], 'fieldset' => [], 'legend' => ['class' => true],
             'label' => ['for' => true, 'class' => true],
             'input' => ['type' => true, 'name' => true, 'value' => true, 'id' => true, 'class' => true, 'checked' => true, 'disabled' => true, 'readonly' => true, 'maxlength' => true, 'placeholder' => true],
             'button' => ['type' => true, 'name' => true, 'value' => true, 'class' => true, 'disabled' => true],
+            'details' => ['class' => true], 'summary' => [], 'figure' => ['style' => true], 'figcaption' => [],
+            'iframe' => ['title' => true, 'src' => true, 'loading' => true, 'referrerpolicy' => true, 'sandbox' => true, 'style' => true],
             'table' => ['class' => true], 'caption' => ['class' => true], 'thead' => [], 'tbody' => [], 'tr' => [], 'th' => ['scope' => true], 'td' => [],
         ];
     }
@@ -479,6 +481,9 @@ final class McpAdmin
                 $o .= '<p><strong>This replaces a LIVE page.</strong> Approving publishes exactly the version shown here, as you.'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the revision draft</a>' : '') . '</p>';
             }
+            if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
+                $o .= self::compareBlock($r);
+            }
             if (($r['kind'] ?? '') === 'publish' && $open) {
                 $o .= '<p><strong>This makes a page LIVE</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested (the text above is only a short excerpt: use the preview to see all of it).'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
@@ -506,6 +511,28 @@ final class McpAdmin
             }
             $o .= '</div>';
         }
+        return $o;
+    }
+
+    /**
+     * Side by side for a person's eyes: the live page next to the revision draft (or just the draft, for a new page). Nothing is compared by machine and nothing is
+     * judged here. The frames run in a sandbox without the site's origin, so the page in a frame cannot reach this screen, its forms or the signed-in session.
+     * The preview address is signed for THIS signed-in session, so it opens only here; it is never put in a client response.
+     *
+     * @param array<string,mixed> $r
+     */
+    private static function compareBlock(array $r): string
+    {
+        $live = (string) ($r['live_url'] ?? '');
+        $prev = (string) ($r['preview_url'] ?? '');
+        if ($prev === '') {
+            return '';
+        }
+        $frame = static fn(string $title, string $src): string => '<figure style="flex:1 1 360px;margin:0;min-width:0"><figcaption><strong>' . esc_html($title) . '</strong></figcaption>'
+            . '<iframe title="' . esc_attr($title) . '" src="' . esc_url($src) . '" loading="lazy" referrerpolicy="no-referrer" sandbox="allow-scripts" style="width:100%;height:560px;border:1px solid #c3c4c7;background:#fff"></iframe></figure>';
+        $o = '<details class="taipb-compare"><summary>' . ($live !== '' ? 'Compare side by side (live page and revision draft)' : 'Look at the draft here') . '</summary><div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:8px">'
+            . ($live !== '' ? $frame('Live page (what visitors get now)', $live) : '') . $frame($live !== '' ? 'Revision draft (what approving publishes)' : 'Draft (what approving publishes)', $prev) . '</div>'
+            . '<p class="description">To look at with your own eyes. Nothing here compares the two for you or says the page is right. The preview shows a notice bar, so it is a little taller; the site\'s search-engine head, widgets and menus come from the live page; and a block that the site caches can look different in a preview. If the preview shows the live content, it did not open as a preview in your session: open it with the link above.</p></details>';
         return $o;
     }
 
