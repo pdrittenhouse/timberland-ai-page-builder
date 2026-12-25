@@ -106,6 +106,16 @@ ok(det.detached_references === 1, 'detach_pattern_in_draft prepares the replacem
 await c.callTool({ name: 'apply_draft', arguments: { prepared_id: det.prepared_id, token: det.token } });
 const ownAfter = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
 ok(!ownAfter.content.includes('"ref"') && ownAfter.content.includes('Edited by SDK'), 'after apply_draft the page holds its own copy of the pattern');
+// Scheduling crosses the bridge: the tool offers publish_at, a malformed time is refused, a good one files a request that carries it and publishes nothing.
+const pubTool = listed.find((x) => x.name === 'request_publish_draft');
+ok(pubTool && pubTool.inputSchema.properties.publish_at && !pubTool.inputSchema.required.includes('publish_at'), 'request_publish_draft offers an optional publish_at');
+const badWhen = await c.callTool({ name: 'request_publish_draft', arguments: { page_id: ownMade.post_id, publish_at: 'next tuesday please' } });
+ok(badWhen.isError === true && /publish_at/.test(text(badWhen)), 'a publish_at that is not a date and time with its zone is refused');
+const when = new Date(Date.now() + 2 * 86400000); when.setUTCSeconds(0, 0);
+const sched = JSON.parse(text(await c.callTool({ name: 'request_publish_draft', arguments: { page_id: ownMade.post_id, publish_at: when.toISOString().replace('.000Z', 'Z') } })));
+ok(sched.status === 'pending' && sched.publish_at === when.toISOString().replace('.000Z', 'Z') && sched.pending_review === true && /approve/i.test(sched.next), 'a good publish_at files a request that waits for a person and carries the time');
+const after = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
+ok(after.status === 'draft', 'and the page is still a draft');
 await c.close();
 ok(true, 'closed cleanly');
 console.log('ALL OK (' + n + ')');

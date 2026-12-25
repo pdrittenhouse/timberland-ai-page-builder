@@ -454,7 +454,7 @@ final class McpReview
             'created_at' => (int) ($row['created_at'] ?? 0), 'expires_at' => (int) ($row['expires_at'] ?? 0), 'decided_by' => (int) ($row['decided_by'] ?? 0), 'decided_at' => (int) ($row['decided_at'] ?? 0),
             'reviewer_note' => (string) ($row['note'] ?? ''), 'result' => is_array($result) ? $result : null,
             'can_decide' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && $row !== [] && self::canDecide($viewer, $row),
-        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : '', 'live_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && get_post_status((int) ($row['target_id'] ?? 0)) === 'publish' ? (string) get_permalink((int) $row['target_id']) : ''] : (($row['kind'] ?? '') === 'publish' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? (string) get_preview_post_link((int) ($row['target_id'] ?? 0)) : '', 'final_url' => (string) ($detail['url'] ?? '')] : []));
+        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : '', 'live_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && get_post_status((int) ($row['target_id'] ?? 0)) === 'publish' ? (string) get_permalink((int) $row['target_id']) : ''] : (($row['kind'] ?? '') === 'publish' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? (string) get_preview_post_link((int) ($row['target_id'] ?? 0)) : '', 'final_url' => (string) ($detail['url'] ?? '')] + (isset($detail['publish_at']) ? ['publish_at' => gmdate('Y-m-d\TH:i:s\Z', (int) $detail['publish_at']), 'publish_at_text' => (string) ($detail['publish_at_text'] ?? '')] : []) : []));
     }
 
     /** @param array<string,mixed> $row */
@@ -529,7 +529,7 @@ final class McpReview
      * @param array<string,mixed> $detail
      * @return array<string,mixed>|\WP_Error
      */
-    public static function filePublish(int $uid, int $postId, string $fingerprint, array $detail): array|\WP_Error
+    public static function filePublish(int $uid, int $postId, string $fingerprint, array $detail, ?int $publishAt = null): array|\WP_Error
     {
         global $wpdb;
         if (!ConversationStore::ready() || !McpRuntime::tablesExist()) {
@@ -539,12 +539,12 @@ final class McpReview
         $id = strtolower(wp_generate_uuid4());
         $inserted = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, 'publish', 'publish', %d, %s, 'pending', '', %s, %s, '', %d, %d)",
-            McpRuntime::reviewTable(), $id, $uid, $postId, strtolower(wp_generate_uuid4()), (string) wp_json_encode($detail), serialize(['post' => $postId, 'fingerprint' => $fingerprint, 'requested_by' => $uid]), $now, $now + self::days() * DAY_IN_SECONDS
+            McpRuntime::reviewTable(), $id, $uid, $postId, strtolower(wp_generate_uuid4()), (string) wp_json_encode($detail), serialize(['post' => $postId, 'fingerprint' => $fingerprint, 'requested_by' => $uid] + ($publishAt !== null ? ['publish_at' => $publishAt] : [])), $now, $now + self::days() * DAY_IN_SECONDS
         ));
         if (!$inserted) {
             return new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
         }
-        McpAccess::audit('review_requested', $postId, $uid, 'publish request ' . substr($id, 0, 8));
+        McpAccess::audit('review_requested', $postId, $uid, ($publishAt !== null ? 'schedule request ' : 'publish request ') . substr($id, 0, 8) . ($publishAt !== null ? ' for ' . gmdate('c', $publishAt) : ''));
         return self::view(self::byId($id) ?? [], $uid);
     }
 

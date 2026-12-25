@@ -119,7 +119,7 @@ The tool `site_info` lists what the connection can do, which checks ran, and whi
 - Multisite behaviour is written but has not been run on a network.
 - Real email delivery is not verified (only that WordPress accepted the message).
 - Production-site visual comparison is not offered.
-- Scheduling a page for a future date is not available over MCP (a draft with a future date is refused).
+- Scheduling is available only for a new draft page (`request_publish_draft` with `publish_at`). Scheduling a revision draft of a live page, and changing or cancelling a schedule, are not available over MCP. WordPress itself publishes at the time, so a site with WP-Cron switched off needs a real cron job. The time passing is checked at approval; whether WordPress then publishes was tested by running its own scheduled event, not by waiting for a real clock.
 - The live check and cache clear were tested against a stub server and the fixture, and the live check was not run against any real site. A model-backed client was tried on the fixture only (see the Phase 8 notes).
 
 ## Editing published pages (optional, off by default)
@@ -146,6 +146,8 @@ If you deactivate the AI page builder while "Allow editing published pages over 
 **Posts.** Where Timberland Extended covers posts, the editing-published-pages flow above works for posts too (`find_pages` takes `type` post). An author can ask for, and approve, a change to their own post; only an editor or administrator approves someone else's. An author can use MCP at all only if an administrator has allowed their role, and only for post revisions.
 
 **Publishing a draft page.** `request_publish_draft` (page_id) asks for a DRAFT page that the assistant wrote (`prepare_draft` then `apply_draft`) to be published. It is always reviewed, even if "Review required" is off, and it publishes nothing. The request shows the address the page will get. A person who could publish that page themselves approves it on the MCP Access screen; if the page changed after it was requested, or it now has a future date, or its address got taken, nothing is published and the request says why. The assistant can't approve it. It works with or without Timberland Extended. A draft someone made by hand in WordPress is not accepted here: publish it in WordPress.
+
+**Scheduling a draft page.** Add `publish_at` (a date and time with its zone, for example `2027-03-04T09:00:00+01:00`, between 5 minutes and 2 years ahead; agree it with the person first). The review screen then says "This SCHEDULES a page to go live on …" with the time in the site's zone and in UTC, and offers "Approve and schedule". Approving does not publish: the page gets WordPress's scheduled status and WordPress publishes it at that time. If the person approves after the time (or within a minute of it), nothing happens and you must ask again with a new time. A different time is a new request. You cannot change or cancel a schedule; a person does that in WordPress. The outcome says `scheduled`, not `published`, and the page is not live until the time comes.
 
 **What visitors are served.** `check_live_status` (page_id) and the "Check what visitors see" button make one anonymous request to the page's own address on this site and report what came back. "likely_current" means this site says it rendered the page for that request and no cache signal says otherwise; it never means "fresh", and a cache that repeats this site's headers, a CDN or a host cache cannot be seen. "possibly_stale", "unknown", "redirected" and "unreachable" are reported as they are.
 

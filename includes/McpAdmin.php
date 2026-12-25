@@ -247,7 +247,7 @@ final class McpAdmin
             });
         } else {
             self::notify(true, match ($verb) {
-                'review_approve' => $out['kind'] === 'publish' ? 'Approved and published. The page is now live.' : ($out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.'),
+                'review_approve' => $out['kind'] === 'publish' ? (!empty($out['result']['scheduled']) ? 'Approved and scheduled. The page is NOT live yet. ' . (string) ($out['result']['tail'] ?? '') : 'Approved and published. The page is now live.') : ($out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.'),
                 'review_decline' => $out['kind'] === 'revision' ? 'Declined. The live page was not changed and the revision draft was sent back for changes.' : 'Declined. Nothing was changed.',
                 default => 'The request was withdrawn.',
             });
@@ -283,11 +283,11 @@ final class McpAdmin
         'notify_sent' => 'Notification accepted for sending', 'notify_failed' => 'Notification failed', 'notify_requester_sent' => 'Requester notification accepted for sending',
         'notify_requester_failed' => 'Requester notification failed', 'notify_settings' => 'Notification settings changed',
         'revision_writes_on' => 'Editing published pages turned on', 'revision_writes_off' => 'Editing published pages turned off', 'revision_prepared' => 'Revision draft opened', 'pattern_writes_on' => 'Pattern writes turned on', 'pattern_writes_off' => 'Pattern writes turned off', 'draft_prepared' => 'Page draft prepared', 'draft_created' => 'Page draft saved',
-        'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn', 'cache_cleared' => 'Page cache clear run (see detail)', 'page_published' => 'Page published (draft made live)', 'review_outcome_lost' => 'Review outcome could not be saved',
+        'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn', 'cache_cleared' => 'Page cache clear run (see detail)', 'page_published' => 'Page published (draft made live)', 'page_scheduled' => 'Page scheduled (goes live at a set time)', 'review_outcome_lost' => 'Review outcome could not be saved',
         'pattern_prepared' => 'Pattern change prepared', 'pattern_created' => 'Pattern created (draft)', 'pattern_changed' => 'Pattern changed', 'pattern_restored' => 'Pattern restored from a revision', 'pattern_available' => 'Pattern made available',
     ];
     /** Events whose subject is a post (a page or pattern), not a person. */
-    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'cache_cleared', 'page_published', 'review_outcome_lost', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
+    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'cache_cleared', 'page_published', 'page_scheduled', 'review_outcome_lost', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
 
     public static function render(): void
     {
@@ -482,22 +482,29 @@ final class McpAdmin
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the revision draft</a>' : '') . '</p>';
             }
             if (($r['kind'] ?? '') === 'publish' && $open) {
-                $o .= '<p><strong>This makes a page LIVE</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested (the text above is only a short excerpt: use the preview to see all of it).'
+                $when = (string) ($r['publish_at_text'] ?? '');
+                $o .= '<p><strong>' . ($when !== '' ? 'This SCHEDULES a page to go live on ' . esc_html($when) : 'This makes a page LIVE') . '</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '')
+                    . ($when !== '' ? '. Approving does NOT publish it now: WordPress publishes it at that time, as you, if the draft has not changed since it was requested and the time has not passed (if it has, nothing happens and the request must be filed again). Until then the page stays unpublished' : '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested')
+                    . ' (the text above is only a short excerpt: use the preview to see all of it).'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
             }
             if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::compareBlock($r);
             }
             if ($open && $r['can_decide']) {
-                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply') . '</button>')
+                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (($r['kind'] ?? '') === 'publish' && (string) ($r['publish_at_text'] ?? '') !== '' ? 'Approve and schedule' : (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply')) . '</button>')
                     . ($r['status'] === 'pending' ? self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>') : '');
             } elseif ($open) {
                 $o .= '<p class="description">Waiting for a person who can make this change.</p>';
             }
-            if ($r['status'] === 'approved' && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
+            $scheduled = $r['status'] === 'approved' && !empty($r['result']['scheduled']);
+            if ($scheduled) {
+                $o .= '<p><strong>Scheduled, not live yet.</strong> ' . esc_html((string) ($r['result']['tail'] ?? '')) . '</p>';
+            }
+            if ($r['status'] === 'approved' && !$scheduled && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');
             }
-            if ($r['status'] === 'approved' && in_array($r['kind'] ?? '', ['revision', 'publish'], true) && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
+            if ($r['status'] === 'approved' && !$scheduled && in_array($r['kind'] ?? '', ['revision', 'publish'], true) && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
                 $o .= self::requestForm('cache_clear', $r['request_id'], '<button type="submit" class="button">Clear this page\'s cache</button> <span class="description">Uses the framework\'s own invalidation for this page. The framework normally also makes every stored page copy on the site cold (the result says whether that was seen). A CDN or host cache is not touched.</span>');
             }
             if ($r['status'] === 'pending' && $r['requester_id'] === $me) {

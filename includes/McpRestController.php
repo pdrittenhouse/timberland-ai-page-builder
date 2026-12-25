@@ -73,7 +73,7 @@ final class McpRestController
         register_rest_route(self::NAMESPACE, '/mcp/revisions/prepare', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_prepare'], 'permission_callback' => $gate, 'args' => [
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/revisions/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_request'], 'permission_callback' => $gate]);
-        register_rest_route(self::NAMESPACE, '/mcp/drafts/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_publish_request'], 'permission_callback' => $pageGate]);
+        register_rest_route(self::NAMESPACE, '/mcp/drafts/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_publish_request'], 'permission_callback' => $pageGate, 'args' => ['publish_at' => ['type' => 'string', 'required' => false, 'maxLength' => 40]]]);
         $get('/mcp/pages/(?P<id>\d+)/live', 'handle_live');
         $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');
@@ -128,7 +128,7 @@ final class McpRestController
             'not_run' => [
                 'rendered or visual comparison of a draft: no production-capable preview exists, so it is not offered',
                 'interpreting an image: needs a model call, which this connection never makes; use the client\'s own model on the image (find_media gives its address)',
-                'publishing, scheduling, deleting or directly changing a published page: not offered',
+                'publishing a page without a person approving it, deleting, or directly changing a published page: not offered (a draft can be put up for publishing, or for publishing at a set time, and a person approves that on the site)',
             ],
         ]);
     }
@@ -403,7 +403,8 @@ final class McpRestController
 
     public function handle_publish_request(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
     {
-        $out = McpPublish::request((int) $request->get_param('id'));
+        $at = $request->get_param('publish_at');
+        $out = McpPublish::request((int) $request->get_param('id'), is_string($at) ? $at : null);
         if (is_wp_error($out)) {
             return $out;
         }
