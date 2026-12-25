@@ -402,7 +402,7 @@ final class McpAdmin
         if ($waiting === []) {
             $o .= '<p>No requests are waiting.</p>';
         } else {
-            $o .= '<table class="widefat striped"><caption class="screen-reader-text">Waiting MCP access requests</caption><thead><tr><th scope="col">Person</th><th scope="col">Asked</th><th scope="col">Decision</th></tr></thead><tbody>';
+            $o .= '<div style="overflow:auto"><table class="widefat striped"><caption class="screen-reader-text">Waiting MCP access requests</caption><thead><tr><th scope="col">Person</th><th scope="col">Asked</th><th scope="col">Decision</th></tr></thead><tbody>';
             foreach ($waiting as $r) {
                 $uid = (int) $r['user_id'];
                 $eligible = McpRuntime::eligible($uid);
@@ -412,7 +412,7 @@ final class McpAdmin
                 $o .= '<tr><td>' . esc_html(self::name($uid)) . ($eligible ? '' : ' <em>(can no longer use the plugin)</em>') . '</td><td>' . esc_html(self::when((int) $r['requested_at'])) . '</td><td>' . self::form('decide', $uid, $inner)
                     . self::form('retry_notify', $uid, '<button type="submit" class="button-link">Send the notification again</button>') . '</td></tr>';
             }
-            $o .= '</tbody></table>';
+            $o .= '</tbody></table></div>';
         }
 
         $o .= self::approvedTable();
@@ -428,7 +428,7 @@ final class McpAdmin
         if ($approved === []) {
             $o .= '<p>Nobody has access yet.</p>';
         } else {
-            $o .= '<table class="widefat striped"><caption class="screen-reader-text">People with MCP access</caption><thead><tr><th scope="col">Person</th><th scope="col">Approved</th><th scope="col">Connection</th><th scope="col">Actions</th></tr></thead><tbody>';
+            $o .= '<div style="overflow:auto"><table class="widefat striped"><caption class="screen-reader-text">People with MCP access</caption><thead><tr><th scope="col">Person</th><th scope="col">Approved</th><th scope="col">Connection</th><th scope="col">Actions</th></tr></thead><tbody>';
             foreach ($approved as $r) {
                 $uid = (int) $r['user_id'];
                 $st = McpGate::status($uid);
@@ -439,7 +439,7 @@ final class McpAdmin
                 $o .= '<tr><td>' . esc_html(self::name($uid)) . '</td><td>' . esc_html(self::when((int) $r['decided_at'])) . ' by ' . esc_html(self::name((int) $r['decided_by'])) . '</td><td>' . $conn . '</td><td>'
                     . self::form('revoke', $uid, $inner) . ($c !== null ? self::form('remove_connection', $uid, '<button type="submit" class="button-link-delete">Delete only the connection</button>') : '') . '</td></tr>';
             }
-            $o .= '</tbody></table>';
+            $o .= '</tbody></table></div>';
         }
         return $o;
     }
@@ -652,12 +652,12 @@ final class McpAdmin
             $o .= '<p>Nothing yet.</p>';
             return $o;
         }
-        $o .= '<table class="widefat striped"><caption class="screen-reader-text">Recent MCP access events</caption><thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Person</th><th scope="col">By</th><th scope="col">Detail</th></tr></thead><tbody>';
+        $o .= '<div style="overflow:auto"><table class="widefat striped"><caption class="screen-reader-text">Recent MCP access events</caption><thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Person</th><th scope="col">By</th><th scope="col">Detail</th></tr></thead><tbody>';
         foreach ($rows as $r) {
             $o .= '<tr><td>' . esc_html(self::when((int) $r['at'])) . '</td><td>' . esc_html(self::EVENTS[$r['event']] ?? $r['event']) . '</td><td>' . ((int) $r['subject_id'] > 0 ? esc_html(in_array($r['event'], self::POST_EVENTS, true) ? 'post #' . (int) $r['subject_id'] : self::name((int) $r['subject_id'])) : '-')
                 . '</td><td>' . ((int) $r['actor_id'] > 0 ? esc_html(self::name((int) $r['actor_id'])) : '-') . '</td><td>' . esc_html((string) $r['detail']) . '</td></tr>';
         }
-        $o .= '</tbody></table>';
+        $o .= '</tbody></table></div>';
         return $o;
     }
 }
