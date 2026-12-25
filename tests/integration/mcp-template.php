@@ -60,6 +60,13 @@ $render = function () use ($admin): string { wp_set_current_user($admin); ob_sta
 $as($ed, 'pd_editor', $sEd);
 $modBefore = (string) get_post($live)->post_modified_gmt; $contentBefore = (string) get_post($live)->post_content;
 
+// ---- The operator's switch: a live page is read-only over MCP unless it is on.
+ok(code($ask($live, 'tpl-centered.php')) === 'taipb_mcp_template_published_off', 'with "Allow editing published pages" off, a live page cannot be given another template');
+$offDraft = $make('Draft with template', 'draft body');
+ok($ask($offDraft, 'tpl-centered.php')->get_status() === 202, 'a draft page can be, with the switch off');
+McpReview::withdraw((string) $ask($offDraft, 'tpl-centered.php')->get_data()['request_id'], $ed);
+wp_set_current_user($admin); McpRevisions::set(true, $admin); $as($ed, 'pd_editor', $sEd);
+
 // ---- What the client can see and ask for.
 $rp = call('GET', '/mcp/pages/' . $live)->get_data();
 ok(($rp['template_now'] ?? '') === 'default' && isset($rp['templates_offered']['tpl-centered.php']) && ($rp['templates_offered']['default'] ?? '') !== '', 'read_page says which template the page uses and which ones the theme offers');

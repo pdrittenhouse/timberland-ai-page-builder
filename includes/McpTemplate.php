@@ -62,6 +62,9 @@ final class McpTemplate
         if (!in_array($post->post_status, self::STATES, true)) {
             return new \WP_Error('taipb_mcp_template_state', 'The template of a page that is "' . $post->post_status . '" cannot be changed from here (a scheduled, private or trashed page is left alone).', ['status' => 409]);
         }
+        if ($post->post_status === 'publish' && !McpRevisions::enabled()) { // the operator's switch: a published page is read-only over MCP unless it is on (checked when asked and again at approval)
+            return new \WP_Error('taipb_mcp_template_published_off', 'Editing published pages over MCP is switched off on this site, so the template of a live page cannot be changed from here. A draft or pending page can be.', ['status' => 403]);
+        }
         $gmtDate = (string) $post->post_date_gmt;
         if ($gmtDate === '' || $gmtDate === '0000-00-00 00:00:00') {
             $gmtDate = (string) get_gmt_from_date((string) $post->post_date); // a published page with no GMT date gets one worked out from its local date on save
