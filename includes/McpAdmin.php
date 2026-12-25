@@ -484,22 +484,34 @@ final class McpAdmin
             if (($r['kind'] ?? '') === 'publish' && $open) {
                 $when = (string) ($r['publish_at_text'] ?? '');
                 $o .= '<p><strong>' . ($when !== '' ? 'This SCHEDULES a page to go live on ' . esc_html($when) : 'This makes a page LIVE') . '</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '')
-                    . ($when !== '' ? '. Approving does NOT publish it now: WordPress publishes it at that time, as you, if the draft has not changed since it was requested and the time has not passed (if it has, nothing happens and the request must be filed again). Until then the page stays unpublished' : '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested')
+                    . ($when !== '' ? '. Approving does NOT publish it now. The checks (the draft is unchanged since it was requested, the address is free, you may publish it) run when you approve, not again at that time; after that WordPress publishes the page as it is then, at that time, from its scheduled tasks. Until then the page stays unpublished' : '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested')
                     . ' (the text above is only a short excerpt: use the preview to see all of it).'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
             }
             if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::compareBlock($r);
             }
-            if ($open && $r['can_decide']) {
+            $stale = $open && !empty($r['schedule_passed']);
+            if ($stale) {
+                $o .= '<p><strong>This time has passed or is too close to schedule.</strong> Approving would do nothing. Decline this request and ask for a new time.</p>';
+            }
+            if ($open && $r['can_decide'] && !$stale) {
                 $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (($r['kind'] ?? '') === 'publish' && (string) ($r['publish_at_text'] ?? '') !== '' ? 'Approve and schedule' : (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply')) . '</button>')
                     . ($r['status'] === 'pending' ? self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>') : '');
+            } elseif ($open && $r['can_decide'] && $r['status'] === 'pending') {
+                $o .= self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>');
             } elseif ($open) {
                 $o .= '<p class="description">Waiting for a person who can make this change.</p>';
             }
-            $scheduled = $r['status'] === 'approved' && !empty($r['result']['scheduled']);
+            $wasScheduled = $r['status'] === 'approved' && !empty($r['result']['scheduled']);
+            $now = $wasScheduled ? get_post_status((int) $r['target_id']) : false; // the page decides, not the record: WordPress publishes it later, and a person can change the schedule
+            $scheduled = $wasScheduled && $now === 'future';
             if ($scheduled) {
                 $o .= '<p><strong>Scheduled, not live yet.</strong> ' . esc_html((string) ($r['result']['tail'] ?? '')) . '</p>';
+            } elseif ($wasScheduled && $now !== 'publish') {
+                $o .= '<p><strong>The schedule was changed in WordPress.</strong> The page is now ' . esc_html($now === false ? 'gone' : '"' . $now . '"') . '; it will not go live at the approved time unless a person schedules it again.</p>';
+            } elseif ($wasScheduled) {
+                $o .= '<p class="description">The scheduled time arrived and WordPress published the page.</p>';
             }
             if ($r['status'] === 'approved' && !$scheduled && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');

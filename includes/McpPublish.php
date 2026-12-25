@@ -22,7 +22,7 @@ final class McpPublish
     private const SHOWN = 400;
     /** A scheduled time must be at least this far ahead when the request is filed, and (a shorter margin) when it is approved. */
     private const MIN_LEAD = 300;
-    private const MIN_LEAD_AT_APPROVAL = 60;
+    private const MIN_LEAD_AT_APPROVAL = 120; // WordPress itself publishes at once when the date is under a minute away, so the margin is well above that
     private const MAX_LEAD = 2 * YEAR_IN_SECONDS;
 
     /** Remember that MCP wrote to this draft for this person (the first person only; one small row per draft so two writes cannot lose each other). */
@@ -71,6 +71,12 @@ final class McpPublish
             return new \WP_Error('taipb_mcp_bad_time', 'publish_at is not a real date and time.', ['status' => 422]);
         }
         return $ts - ($ts % 60); // to the minute
+    }
+
+    /** True when a requested time can no longer be approved (past, or too close for WordPress to schedule it reliably). */
+    public static function tooCloseToApprove(int $ts): bool
+    {
+        return $ts < time() + self::MIN_LEAD_AT_APPROVAL;
     }
 
     /** The lead-time rules for a time that is about to be requested. */
@@ -177,7 +183,7 @@ final class McpPublish
             return new \WP_Error('taipb_mcp_not_touched', 'Only a draft that was written over MCP (prepare_draft and apply_draft) can be put up for publishing from here.', ['status' => 422]);
         }
         $at = null;
-        if ($publishAt !== null && trim($publishAt) !== '') {
+        if ($publishAt !== null) { // present but blank is a mistake, not "publish now"
             $at = self::parseWhen($publishAt);
             $bad = is_wp_error($at) ? $at : self::checkLead($at);
             if ($bad !== null) {
@@ -248,8 +254,8 @@ final class McpPublish
         if (!user_can($reviewer, 'edit_post', $postId) || !user_can($reviewer, (string) $type->cap->publish_posts)) {
             return new \WP_Error('taipb_mcp_forbidden', 'You cannot publish this page.', ['status' => 403]);
         }
-        if ($at !== null && $at < time() + self::MIN_LEAD_AT_APPROVAL) {
-            return new \WP_Error('taipb_mcp_schedule_passed', 'The scheduled time (' . self::describeWhen($at) . ') has passed or is too close, so nothing was done. Ask for the request to be filed again with a new time.', ['status' => 409]);
+        if ($at !== null && self::tooCloseToApprove($at)) {
+            return new \WP_Error('taipb_mcp_schedule_passed', 'The scheduled time (' . self::describeWhen($at) . ') has passed or is too close to schedule safely, so nothing was done. Ask for the request to be filed again with a new time.', ['status' => 409]);
         }
         $plan = self::preflight($postId, $at);
         if (is_wp_error($plan)) {
@@ -298,6 +304,11 @@ final class McpPublish
         }
         clean_post_cache($postId);
         $after = get_post($postId);
+        if ($after && $after->post_status === 'publish') { // WordPress turns a date that is under a minute away into an immediate publish: say so, never "nothing was published"
+            McpAccess::audit('page_published', $postId, $reviewer, 'request ' . substr($requestId, 0, 8) . ' (time too close: published at once)');
+            return ['published' => true, 'scheduled' => false, 'early' => true, 'page_id' => $postId, 'live_url' => (string) get_permalink($postId), 'slug' => (string) $after->post_name,
+                'message' => 'The scheduled time was too close, so WordPress published the page immediately instead of scheduling it. It is live at ' . get_permalink($postId) . '.'];
+        }
         if (!$after || $after->post_status !== 'future' || strtotime((string) $after->post_date_gmt . ' UTC') !== $at) {
             return new \WP_Error('taipb_mcp_publish_failed', 'WordPress did not schedule the page as asked (it is "' . ($after ? $after->post_status : 'gone') . '"). Check its state before asking again.', ['status' => 502]);
         }

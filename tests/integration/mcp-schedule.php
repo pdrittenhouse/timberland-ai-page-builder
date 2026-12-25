@@ -61,9 +61,23 @@ $ask = fn(int $id, ?string $when) => call('POST', "/mcp/drafts/$id/request-publi
 foreach (['tomorrow', '2027-03-04 09:00', '2027-03-04T09:00:00', '2027-02-30T10:00:00Z', '2027-13-01T10:00:00Z', '2027-03-04T25:00:00Z', '2027-03-04T09:60:00Z'] as $bad) {
     ok(code($ask($page, $bad)) === 'taipb_mcp_bad_time', "publish_at \"$bad\" is refused (not a real date and time with its zone)");
 }
+ok(code($ask($page, '')) === 'taipb_mcp_bad_time' && code($ask($page, '   ')) === 'taipb_mcp_bad_time', 'a blank publish_at is refused, not read as "publish now"');
 ok(code($ask($page, gmdate('Y-m-d\TH:i:s\Z', time() + 90))) === 'taipb_mcp_time_soon', 'a time less than 5 minutes ahead is refused');
 ok(code($ask($page, gmdate('Y-m-d\TH:i:s\Z', time() + 3 * 365 * 86400))) === 'taipb_mcp_time_far', 'a time more than two years ahead is refused');
 ok(get_post($page)->post_status === 'draft' && (string) get_post($page)->post_date_gmt === $gmtBefore && McpReview::listFor($admin, 10) === [], 'refusals file nothing and write nothing');
+
+// ---- Fractions, seconds and offsets all land on the same minute, in UTC.
+$fr = $ask($page, gmdate('Y-m-d\TH:i', $at) . ':59.900Z');
+ok($fr->get_status() === 202 && $fr->get_data()['publish_at'] === gmdate('Y-m-d\TH:i:00\Z', $at), 'seconds and a fraction are floored to the minute');
+$in = $ask($page, $iso($at, '+05:30'));
+ok($in->get_status() === 202 && $in->get_data()['publish_at'] === gmdate('Y-m-d\TH:i:s\Z', $at) && $in->get_data()['request_id'] === $fr->get_data()['request_id'], 'a +05:30 offset names the same instant, so it is the same request');
+McpReview::withdraw((string) $in->get_data()['request_id'], $ed);
+// ---- How a time is shown: DST boundary and a plain offset.
+ok(str_contains(TimberlandAIPageBuilder\McpPublish::describeWhen(strtotime('2027-03-14T06:30:00Z')), '01:30') && str_contains(TimberlandAIPageBuilder\McpPublish::describeWhen(strtotime('2027-03-14T07:30:00Z')), '03:30'), 'across the US spring-forward the site time skips from 01:30 to 03:30 (06:30 and 07:30 UTC)');
+update_option('timezone_string', ''); update_option('gmt_offset', 5.5);
+$shown = TimberlandAIPageBuilder\McpPublish::describeWhen($at);
+ok(str_contains($shown, '+05:30') && str_contains($shown, gmdate('H:i', $at + 19800)) && str_contains($shown, gmdate('H:i', $at) . ' UTC'), 'a site on a plain +05:30 offset shows that local time and UTC');
+delete_option('gmt_offset'); update_option('timezone_string', 'America/New_York');
 
 // ---- Filing: the time is part of the request, the page is not touched.
 $r = $ask($page, $iso($at, '+02:00')); $d = $r->get_data();
@@ -95,14 +109,29 @@ $ro = $ask($own, gmdate('Y-m-d\TH:i:s\Z', $at));
 ok($ro->get_status() === 202 && str_contains((string) json_encode($ro->get_data()['warnings']), 'replaces it'), 'with a time it is accepted and a warning says the draft\'s own date is replaced');
 McpReview::withdraw((string) $ro->get_data()['request_id'], $ed);
 
+$old = $make('Has a past date', 'old');
+$oldGmt = gmdate('Y-m-d H:i:s', time() - 86400 * 20);
+wp_update_post(['ID' => $old, 'post_date' => get_date_from_gmt($oldGmt), 'post_date_gmt' => $oldGmt, 'post_status' => 'draft', 'edit_date' => true]);
+$as($ed, 'pd_editor', $sEd);
+$rold = $ask($old, gmdate('Y-m-d\TH:i:s\Z', $at));
+ok($rold->get_status() === 202 && str_contains((string) json_encode($rold->get_data()['warnings']), 'replaces it'), 'a draft that carries a date in the past can be scheduled; the warning says its date is replaced');
+McpReview::withdraw((string) $rold->get_data()['request_id'], $ed);
+
 // ---- A time that passes before approval: nothing is done.
 $as($ed, 'pd_editor', $sEd); $late = $make('Passes before approval', 'late');
 $rl = $ask($late, gmdate('Y-m-d\TH:i:s\Z', time() + 420)); $ridLate = (string) $rl->get_data()['request_id'];
 ok($rl->get_status() === 202, 'a request 7 minutes ahead is accepted');
 global $wpdb;
 $row = $wpdb->get_row($wpdb->prepare('SELECT record FROM %i WHERE id = %s', McpRuntime::reviewTable(), $ridLate), ARRAY_A);
-$rec = unserialize($row['record'], ['allowed_classes' => false]); $rec['publish_at'] = time() - 30;
-$wpdb->update(McpRuntime::reviewTable(), ['record' => serialize($rec)], ['id' => $ridLate]); // the clock moving on, as far as the approval can tell
+$rec = unserialize($row['record'], ['allowed_classes' => false]); $rec['publish_at'] = time() + 100; // inside the 2-minute margin
+$wpdb->update(McpRuntime::reviewTable(), ['record' => serialize($rec)], ['id' => $ridLate]);
+$det = json_decode((string) $wpdb->get_var($wpdb->prepare('SELECT detail FROM %i WHERE id = %s', McpRuntime::reviewTable(), $ridLate)), true); $det['publish_at'] = $rec['publish_at'];
+$wpdb->update(McpRuntime::reviewTable(), ['detail' => wp_json_encode($det)], ['id' => $ridLate]); // the clock moving on, as far as the approval and the screen can tell
+wp_set_current_user($admin);
+ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenLate = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screenLate, 'This time has passed or is too close to schedule') && str_contains($screenLate, 'Decline'), 'a pending request whose time is inside the margin says so on the screen');
+$bit = strpos($screenLate, 'id="review-' . $ridLate . '"'); $chunk = substr($screenLate, $bit, (int) (strpos($screenLate, 'class="taipb-review"', $bit + 10) ?: strlen($screenLate)) - $bit);
+ok(!str_contains($chunk, 'Approve and schedule') && str_contains($chunk, 'review_decline'), 'and offers no Approve button for it, only Decline');
 wp_set_current_user($admin);
 $out = McpReview::decide($ridLate, true, '', $admin);
 ok(!is_wp_error($out) && $out['status'] === 'failed' && str_contains(json_encode($out['result']), 'taipb_mcp_schedule_passed') && get_post($late)->post_status === 'draft', 'approving after the time has passed does nothing and says to file again');
@@ -139,12 +168,40 @@ $as($ed, 'pd_editor', $sEd);
 $view = McpReview::get($rid, $ed);
 ok(!is_wp_error($view) && ($view['result']['scheduled'] ?? false) === true && $view['publish_at'] === gmdate('Y-m-d\TH:i:s\Z', $at2), 'the client sees the outcome through check_review');
 
+$as($ed, 'pd_editor', $sEd);
+$rpS = call('GET', '/mcp/pages/' . $page)->get_data();
+$prepS = call('POST', '/mcp/drafts/prepare', ['title' => 'Spring campaign', 'markup' => $para('sneaky change after scheduling'), 'page_id' => $page, 'fingerprint' => (string) ($rpS['fingerprint'] ?? 'x')]);
+ok($prepS->get_status() >= 400 && get_post($page)->post_content !== $para('sneaky change after scheduling'), 'the client cannot change a page once it is scheduled (prepare_draft is refused)');
+// ---- A schedule that is changed in WordPress is not reported as scheduled any more.
+$cx = $make('Cancelled in WordPress', 'cx'); $ridc = (string) $ask($cx, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
+wp_set_current_user($ed2); McpReview::decide($ridc, true, '', $ed2);
+wp_update_post(['ID' => $cx, 'post_status' => 'draft']);
+wp_set_current_user($admin);
+ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenCx = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screenCx, 'The schedule was changed in WordPress') && str_contains($screenCx, '&quot;draft&quot;'), 'when a person cancels a schedule in WordPress the screen says so instead of still saying scheduled');
+// ---- Too close at the moment of approval: WordPress would publish at once, and the answer must say so.
+$as($ed, 'pd_editor', $sEd);
+$ea = $make('Published early by WordPress', 'early'); $ride = (string) $ask($ea, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
+$early = static function (array $d): array { if (($d['post_status'] ?? '') === 'future') { $d['post_status'] = 'publish'; } return $d; };
+add_filter('wp_insert_post_data', $early, 99);
+wp_set_current_user($ed2); $oute = McpReview::decide($ride, true, '', $ed2);
+remove_filter('wp_insert_post_data', $early, 99);
+ok(!is_wp_error($oute) && $oute['status'] === 'approved' && ($oute['result']['published'] ?? false) === true && ($oute['result']['early'] ?? false) === true && get_post($ea)->post_status === 'publish' && str_contains((string) $oute['result']['message'], 'immediately'), 'if WordPress publishes at once anyway the outcome says published immediately, never "nothing was published"');
+wp_set_current_user($admin);
+ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenEa = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screenEa, 'time too close: published at once') || str_contains($screenEa, 'Page published (draft made live)'), 'and the audit log records a publish');
+
 // ---- WordPress itself performs the publish when the time comes.
 $wpdb->update($wpdb->posts, ['post_date' => gmdate('Y-m-d H:i:s', time() - 120), 'post_date_gmt' => gmdate('Y-m-d H:i:s', time() - 120)], ['ID' => $page]); // the moment arrives
 clean_post_cache($page);
 do_action('publish_future_post', $page); // what WP-Cron runs at that moment
 clean_post_cache($page);
 ok(get_post($page)->post_status === 'publish', 'when the time arrives WordPress itself publishes the page (this plugin does nothing at that moment)');
+
+wp_set_current_user($admin);
+ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenPub = (string) ob_get_clean(); unset($_GET['page']);
+$bitp = strpos($screenPub, 'id="review-' . $rid . '"'); $chunkp = substr($screenPub, $bitp, (int) (strpos($screenPub, 'class="taipb-review"', $bitp + 10) ?: strlen($screenPub)) - $bitp);
+ok(str_contains($chunkp, 'The scheduled time arrived and WordPress published the page') && !str_contains($chunkp, 'Scheduled, not live yet') && str_contains($chunkp, 'live_check'), 'once WordPress has published it the screen stops saying "scheduled" and offers the live check');
 
 // ---- Plain publishing is unchanged.
 $as($ed, 'pd_editor', $sEd); $plainPage = $make('Plain publish still works', 'plain');
