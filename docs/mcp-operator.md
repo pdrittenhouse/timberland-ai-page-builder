@@ -129,7 +129,7 @@ By default a published page is read-only over MCP. An administrator can turn on 
 What an approved person's assistant can then do:
 
 - `prepare_revision` (page_id) opens, or resumes, a **revision draft**: a draft copy of the published page. The live page is not touched.
-- `read_revision` (revision_id) shows the copy's state, its differences from the live page, the live page's public address and the fingerprint (the signed preview address is only for the person, on the review screen) to edit with.
+- `read_revision` (revision_id) shows the copy's state, its differences from the live page, the live page's public address and the fingerprint to edit with. (The signed preview address is only for the person, on the review screen.)
 - The assistant edits the copy with the ordinary `read_page`, `prepare_draft` and `apply_draft`, using the revision draft's id as `page_id`.
 - When the person agrees it is ready, `request_publish_revision` (revision_id) **asks for a review**. Nothing on the live page changes.
 
