@@ -119,6 +119,8 @@ The tool `site_info` lists what the connection can do, which checks ran, and whi
 - Multisite behaviour is written but has not been run on a network.
 - Real email delivery is not verified (only that WordPress accepted the message).
 - Production-site visual comparison is not offered.
+- Scheduling a page for a future date is not available over MCP (a draft with a future date is refused).
+- The live check and cache clear were tested against a stub server and the fixture, and the live check was not run against any real site. A model-backed client was tried on the fixture only (see the Phase 8 notes).
 
 ## Editing published pages (optional, off by default)
 
@@ -139,3 +141,12 @@ If Timberland Extended and the AI page builder are both active, Extended asks th
 
 If you deactivate the AI page builder while "Allow editing published pages over MCP" is on, Timberland Extended keeps treating a review policy as on but has nothing to check it, so it refuses to apply any revision draft. Turn the switch off first (that records that no policy is on), or, in an emergency, use the break-glass override on Extended's Revision Drafts screen (administrators only, time-limited, recorded).
 
+## Publishing a new page, and seeing what is live (Phase 8)
+
+**Posts.** Where Timberland Extended covers posts, the editing-published-pages flow above works for posts too (`find_pages` takes `type` post). An author can ask for, and approve, a change to their own post; only an editor or administrator approves someone else's. An author can use MCP at all only if an administrator has allowed their role, and only for post revisions.
+
+**Publishing a draft page.** `request_publish_draft` (page_id) asks for a DRAFT page that the assistant wrote (`prepare_draft` then `apply_draft`) to be published. It is always reviewed, even if "Review required" is off, and it publishes nothing. The request shows the address the page will get. A person who could publish that page themselves approves it on the MCP Access screen; if the page changed after it was requested, or it now has a future date, or its address got taken, nothing is published and the request says why. The assistant can't approve it. It works with or without Timberland Extended. A draft someone made by hand in WordPress is not accepted here: publish it in WordPress.
+
+**What visitors are served.** `check_live_status` (page_id) and the "Check what visitors see" button make one anonymous request to the page's own address on this site and report what came back. "likely_current" means this site says it rendered the page for that request and no cache signal says otherwise; it never means "fresh", and a cache that repeats this site's headers, a CDN or a host cache cannot be seen. "possibly_stale", "unknown", "redirected" and "unreachable" are reported as they are.
+
+**Clearing a page's cache** is a button for people on the MCP Access screen (not an assistant tool) after a publish is approved. It uses the framework's own invalidation and shows what it saw before and after; it does not touch a CDN or host cache and says so.
