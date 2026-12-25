@@ -141,7 +141,23 @@ $as($ed, 'pd_editor', $sEd); $ridk = (string) $ask($live, 'tpl-centered.php')->g
 update_post_meta($live, '_edit_lock', time() . ':' . $ed);
 wp_set_current_user($admin); $outk = McpReview::decide($ridk, true, '', $admin);
 ok(!is_wp_error($outk) && $outk['status'] === 'pending' && get_page_template_slug($live) === '' && str_contains(json_encode($outk['result']), 'taipb_mcp_locked'), 'a page someone else is editing is not changed, and the request stays waiting');
-delete_post_meta($live, '_edit_lock'); McpReview::withdraw($ridk, $ed) instanceof WP_Error;
+delete_post_meta($live, '_edit_lock'); $wd = McpReview::withdraw($ridk, $ed);
+ok(!is_wp_error($wd), 'the waiting request can be withdrawn by its requester');
+// a person without the unfiltered_html right would have the page's HTML stripped by the save: refused, nothing written
+$as($ed, 'pd_editor', $sEd); $keepContent = (string) get_post($live)->post_content;
+wp_set_current_user($admin); wp_update_post(['ID' => $live, 'post_content' => $keepContent . '<script>window.keep=1</script>']);
+$as($ed, 'pd_editor', $sEd); $ridf = (string) $ask($live, 'tpl-centered.php')->get_data()['request_id'];
+$noRaw = static function (array $caps): array { $caps['unfiltered_html'] = false; return $caps; }; add_filter('user_has_cap', $noRaw, 99);
+wp_set_current_user($ed2); $outf = McpReview::decide($ridf, true, '', $ed2);
+remove_filter('user_has_cap', $noRaw, 99);
+ok(!is_wp_error($outf) && $outf['status'] === 'failed' && str_contains(json_encode($outf['result']), 'taipb_mcp_content_filtered') && get_page_template_slug($live) === '' && str_contains((string) get_post($live)->post_content, '<script>'), 'a reviewer who could not keep the page\'s HTML cannot approve a template change that would strip it');
+wp_set_current_user($admin); wp_update_post(['ID' => $live, 'post_content' => $keepContent]);
+// a published page that carries a future date would go offline on this write: refused
+global $wpdb; $dateGmt = (string) get_post($live)->post_date_gmt; $dateLoc = (string) get_post($live)->post_date;
+$wpdb->update($wpdb->posts, ['post_date_gmt' => gmdate('Y-m-d H:i:s', time() + 86400 * 3)], ['ID' => $live]); clean_post_cache($live);
+$as($ed, 'pd_editor', $sEd);
+ok(code($ask($live, 'tpl-centered.php')) === 'taipb_mcp_template_state', 'a published page with a future date is left alone, not taken offline');
+$wpdb->update($wpdb->posts, ['post_date_gmt' => $dateGmt, 'post_date' => $dateLoc], ['ID' => $live]); clean_post_cache($live);
 $as($ed, 'pd_editor', $sEd); $authorBefore = (int) get_post($live)->post_author; $dateBefore = (string) get_post($live)->post_date_gmt;
 
 // ---- Approval.

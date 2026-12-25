@@ -243,7 +243,7 @@ final class McpAdmin
             self::notify(false, match ($out['status']) {
                 'pending' => 'Not applied yet, and still waiting: ' . $msg,
                 'uncertain' => 'The outcome is unknown: the change may or may not have been saved. Check the page or pattern, then approve again if needed. ' . $msg,
-                default => ($out['kind'] ?? '') === 'template' ? 'Not changed: ' . $msg . (in_array((string) ($out['result']['error'] ?? ''), ['taipb_mcp_template_changed', 'taipb_mcp_template_unknown', 'taipb_mcp_template_same', 'taipb_mcp_template_state', 'taipb_mcp_template_candidate', 'taipb_mcp_forbidden', 'taipb_mcp_review_gone', 'taipb_mcp_page_missing'], true) ? ' Nothing was changed.' : ' Check the page before asking again.') : (in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Nothing was published.') . '' : 'Approved, but the change was not applied: ' . $msg),
+                default => ($out['kind'] ?? '') === 'template' ? 'Not changed: ' . $msg . (in_array((string) ($out['result']['error'] ?? ''), ['taipb_mcp_template_changed', 'taipb_mcp_template_unknown', 'taipb_mcp_template_same', 'taipb_mcp_template_state', 'taipb_mcp_template_candidate', 'taipb_mcp_content_filtered', 'taipb_mcp_locked', 'taipb_mcp_forbidden', 'taipb_mcp_review_gone', 'taipb_mcp_page_missing'], true) ? ' Nothing was changed.' : ' Check the page before asking again.') : (in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : (in_array((string) ($out['result']['error'] ?? ''), ['taipb_mcp_publish_changed', 'taipb_mcp_schedule_passed', 'taipb_mcp_content_filtered', 'taipb_mcp_locked', 'taipb_mcp_forbidden', 'taipb_mcp_slug_taken', 'taipb_mcp_already_live', 'taipb_mcp_already_scheduled', 'taipb_mcp_not_draft', 'taipb_mcp_scheduled', 'taipb_mcp_bad_time', 'taipb_mcp_time_soon', 'taipb_mcp_time_far', 'taipb_mcp_no_slug', 'taipb_mcp_review_gone', 'taipb_mcp_page_missing'], true) ? 'Nothing was published.' : 'Check the page before asking again: it may have been changed.')) . '' : 'Approved, but the change was not applied: ' . $msg),
             });
         } else {
             self::notify(true, match ($verb) {
@@ -514,11 +514,16 @@ final class McpAdmin
             $liveKind = in_array($r['kind'] ?? '', ['revision', 'publish'], true) || (($r['kind'] ?? '') === 'template' && !empty($r['result']['live']));
             $wasScheduled = $r['status'] === 'approved' && !empty($r['result']['scheduled']);
             $now = $wasScheduled ? get_post_status((int) $r['target_id']) : false; // the page decides, not the record: WordPress publishes it later, and a person can change the schedule
-            $scheduled = $wasScheduled && $now === 'future';
+            $approvedAt = $wasScheduled ? (int) strtotime((string) ($r['result']['publish_at'] ?? '')) : 0;
+            $nowAt = $wasScheduled ? (int) strtotime((string) get_post_field('post_date_gmt', (int) $r['target_id']) . ' UTC') : 0;
+            $moved = $wasScheduled && $now === 'future' && $approvedAt > 0 && $nowAt !== $approvedAt;
+            $scheduled = $wasScheduled && $now === 'future' && !$moved;
             if ($scheduled) {
                 $o .= '<p><strong>Scheduled, not live yet.</strong> ' . esc_html((string) ($r['result']['tail'] ?? '')) . '</p>';
+            } elseif ($moved) {
+                $o .= '<p><strong>The schedule was changed in WordPress.</strong> The page is still scheduled, but for a different time than was approved. Check the page in WordPress.</p>';
             } elseif ($wasScheduled && $now !== 'publish') {
-                $o .= '<p><strong>The schedule was changed in WordPress.</strong> The page is now ' . esc_html($now === false ? 'gone' : '"' . $now . '"') . '; it will not go live at the approved time unless a person schedules it again.</p>';
+                $o .= '<p><strong>The page was changed in WordPress after it was approved.</strong> It is now ' . esc_html($now === false ? 'gone' : '"' . $now . '"') . ', not scheduled; it will not go live at the approved time unless a person schedules it again.</p>';
             } elseif ($wasScheduled) {
                 $o .= '<p class="description">The scheduled time arrived and WordPress published the page.</p>';
             }

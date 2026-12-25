@@ -178,7 +178,14 @@ wp_set_current_user($ed2); McpReview::decide($ridc, true, '', $ed2);
 wp_update_post(['ID' => $cx, 'post_status' => 'draft']);
 wp_set_current_user($admin);
 ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenCx = (string) ob_get_clean(); unset($_GET['page']);
-ok(str_contains($screenCx, 'The schedule was changed in WordPress') && str_contains($screenCx, '&quot;draft&quot;'), 'when a person cancels a schedule in WordPress the screen says so instead of still saying scheduled');
+ok(str_contains($screenCx, 'The page was changed in WordPress after it was approved') && str_contains($screenCx, '&quot;draft&quot;'), 'when a person cancels a schedule in WordPress the screen says so instead of still saying scheduled');
+// ---- A page rescheduled to another time in WordPress is not reported as scheduled for the approved time.
+$as($ed, 'pd_editor', $sEd); $mv = $make('Moved in WordPress', 'mv'); $ridm = (string) $ask($mv, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
+wp_set_current_user($ed2); McpReview::decide($ridm, true, '', $ed2);
+$other = $at + 86400; wp_update_post(['ID' => $mv, 'post_status' => 'future', 'post_date' => get_date_from_gmt(gmdate('Y-m-d H:i:s', $other)), 'post_date_gmt' => gmdate('Y-m-d H:i:s', $other), 'edit_date' => true]);
+wp_set_current_user($admin);
+ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenMv = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screenMv, 'still scheduled, but for a different time than was approved'), 'a page rescheduled in WordPress is not shown as scheduled for the approved time');
 // ---- Too close at the moment of approval: WordPress would publish at once, and the answer must say so.
 $as($ed, 'pd_editor', $sEd);
 $ea = $make('Published early by WordPress', 'early'); $ride = (string) $ask($ea, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
@@ -189,7 +196,7 @@ remove_filter('wp_insert_post_data', $early, 99);
 ok(!is_wp_error($oute) && $oute['status'] === 'approved' && ($oute['result']['published'] ?? false) === true && ($oute['result']['early'] ?? false) === true && get_post($ea)->post_status === 'publish' && str_contains((string) $oute['result']['message'], 'immediately'), 'if WordPress publishes at once anyway the outcome says published immediately, never "nothing was published"');
 wp_set_current_user($admin);
 ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenEa = (string) ob_get_clean(); unset($_GET['page']);
-ok(str_contains($screenEa, 'time too close: published at once') || str_contains($screenEa, 'Page published (draft made live)'), 'and the audit log records a publish');
+ok(str_contains($screenEa, 'time too close: published at once'), 'and the audit log records a publish');
 
 // ---- WordPress itself performs the publish when the time comes.
 $wpdb->update($wpdb->posts, ['post_date' => gmdate('Y-m-d H:i:s', time() - 120), 'post_date_gmt' => gmdate('Y-m-d H:i:s', time() - 120)], ['ID' => $page]); // the moment arrives

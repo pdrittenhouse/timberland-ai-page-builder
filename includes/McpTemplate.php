@@ -62,6 +62,9 @@ final class McpTemplate
         if (!in_array($post->post_status, self::STATES, true)) {
             return new \WP_Error('taipb_mcp_template_state', 'The template of a page that is "' . $post->post_status . '" cannot be changed from here (a scheduled, private or trashed page is left alone).', ['status' => 409]);
         }
+        if ($post->post_status === 'publish' && McpPublish::isScheduled($post)) {
+            return new \WP_Error('taipb_mcp_template_state', 'This page is published but carries a future date; saving it would take it offline, so it is left alone. Fix its date in WordPress first.', ['status' => 409]);
+        }
         $wanted = trim($wanted);
         $offered = self::available($post);
         if ($wanted === '' || !array_key_exists($wanted, $offered)) {
@@ -189,6 +192,9 @@ final class McpTemplate
         if ($locker > 0 && $locker !== $reviewer) {
             return new \WP_Error('taipb_mcp_locked', 'Someone else is editing this page in WordPress right now, so nothing was changed. Try again when they are done.', ['status' => 409]);
         }
+        if (McpPublish::saveWouldFilter($plan['post'], $reviewer)) {
+            return new \WP_Error('taipb_mcp_content_filtered', 'Saving this page as you would strip some of its HTML (you do not have the unfiltered_html right), so nothing was changed. Ask a person who has that right to approve it.', ['status' => 403]);
+        }
         $done = wp_update_post(['ID' => $postId, 'page_template' => $wanted], true);
         if (is_wp_error($done) || (int) $done !== $postId) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress could not change the template. Check the page before asking again.', ['status' => 502]);
@@ -197,6 +203,9 @@ final class McpTemplate
         $after = get_post($postId);
         if (!$after || $after->post_status !== $plan['post']->post_status || $after->post_name !== $plan['post']->post_name) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed more than the template (the page is now "' . ($after ? $after->post_status : 'gone') . '"). Check the page before asking again.', ['status' => 502]);
+        }
+        if ($after->post_content !== $plan['post']->post_content || $after->post_title !== $plan['post']->post_title || $after->post_excerpt !== $plan['post']->post_excerpt) {
+            return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed the text of the page while saving the template. Check the page before asking again.', ['status' => 502]);
         }
         if (self::current($postId) !== $wanted) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress did not apply the template (the page uses "' . self::current($postId) . '"). Check the page before asking again.', ['status' => 502]);

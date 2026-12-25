@@ -43,6 +43,20 @@ final class McpPublish
         return in_array($type, self::TYPES, true);
     }
 
+    /**
+     * True when saving this post through wp_update_post as this person would change its text: a person without
+     * unfiltered_html has the content, title and excerpt run through kses on every save, even a save that only sets a status or template.
+     */
+    public static function saveWouldFilter(\WP_Post $post, int $reviewer): bool
+    {
+        if (user_can($reviewer, 'unfiltered_html')) {
+            return false;
+        }
+        return wp_kses_post((string) $post->post_content) !== (string) $post->post_content
+            || wp_kses_post((string) $post->post_title) !== (string) $post->post_title
+            || wp_kses_post((string) $post->post_excerpt) !== (string) $post->post_excerpt;
+    }
+
     /** True when the draft carries a date in the future (WordPress would schedule it instead of publishing it). */
     public static function isScheduled(\WP_Post $post): bool
     {
@@ -271,6 +285,9 @@ final class McpPublish
         if ($locker > 0 && $locker !== $reviewer) {
             return new \WP_Error('taipb_mcp_locked', 'Someone else is editing this page in WordPress right now, so nothing was published. Try again when they are done.', ['status' => 409]);
         }
+        if (self::saveWouldFilter($plan['post'], $reviewer)) {
+            return new \WP_Error('taipb_mcp_content_filtered', 'Saving this page as you would strip some of its HTML (you do not have the unfiltered_html right), so nothing was published. Ask a person who has that right to approve it.', ['status' => 403]);
+        }
         if ($at !== null) {
             return self::schedule($postId, $reviewer, $plan, $at, (string) $row['id']);
         }
@@ -306,8 +323,9 @@ final class McpPublish
         $after = get_post($postId);
         if ($after && $after->post_status === 'publish') { // WordPress turns a date that is under a minute away into an immediate publish: say so, never "nothing was published"
             McpAccess::audit('page_published', $postId, $reviewer, 'request ' . substr($requestId, 0, 8) . ' (time too close: published at once)');
+            $earlyDiffers = $after->post_name !== $plan['slug'];
             return ['published' => true, 'scheduled' => false, 'early' => true, 'page_id' => $postId, 'live_url' => (string) get_permalink($postId), 'slug' => (string) $after->post_name,
-                'message' => 'The scheduled time was too close, so WordPress published the page immediately instead of scheduling it. It is live at ' . get_permalink($postId) . '.'];
+                'message' => 'The scheduled time was too close, so WordPress published the page immediately instead of scheduling it. It is live at ' . get_permalink($postId) . '.' . ($earlyDiffers ? ' The address is "' . $after->post_name . '", a different address than was shown ("' . $plan['slug'] . '"). Check it.' : '')];
         }
         if (!$after || $after->post_status !== 'future' || strtotime((string) $after->post_date_gmt . ' UTC') !== $at) {
             return new \WP_Error('taipb_mcp_publish_failed', 'WordPress did not schedule the page as asked (it is "' . ($after ? $after->post_status : 'gone') . '"). Check its state before asking again.', ['status' => 502]);
