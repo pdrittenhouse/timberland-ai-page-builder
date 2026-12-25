@@ -1,6 +1,10 @@
 # timberland-ai-page-builder
 Generation and disposable verification contracts, limits and reproduction steps are documented in [Generation and verification contracts](docs/GENERATION-VERIFICATION.md).
 
+## Proposed Figma Design Sync
+
+See the [specification](docs/FIGMA-DESIGN-SYNC.md) and [Natural Rose implementation plan](docs/FIGMA-DESIGN-SYNC-PLAN.md) for per-post linking, change review and recovery.
+
 ## Isolated project matching
 
 See [effective-project catalogue and matching plans](docs/PROJECT-CATALOGUE.md) for on-demand runtime capture, bounded developer/editor retrieval and advisory region decisions. This workflow does not grant write permission or modify a real site.
