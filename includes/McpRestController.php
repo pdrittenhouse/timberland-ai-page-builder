@@ -74,7 +74,7 @@ final class McpRestController
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/revisions/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_request'], 'permission_callback' => $gate]);
         register_rest_route(self::NAMESPACE, '/mcp/drafts/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_publish_request'], 'permission_callback' => $pageGate, 'args' => ['publish_at' => ['type' => 'string', 'required' => false, 'maxLength' => 40]]]);
-        register_rest_route(self::NAMESPACE, '/mcp/pages/(?P<id>\d+)/request-template', ['methods' => 'POST', 'callback' => [$this, 'handle_template_request'], 'permission_callback' => $gate, 'args' => ['template' => ['type' => 'string', 'required' => true, 'minLength' => 1, 'maxLength' => 200]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/pages/(?P<id>\d+)/request-template', ['methods' => 'POST', 'callback' => [$this, 'handle_template_request'], 'permission_callback' => $pageGate, 'args' => ['template' => ['type' => 'string', 'required' => true, 'minLength' => 1, 'maxLength' => 200]]]);
         $get('/mcp/pages/(?P<id>\d+)/live', 'handle_live');
         $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');

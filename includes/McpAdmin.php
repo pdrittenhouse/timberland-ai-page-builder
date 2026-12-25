@@ -243,7 +243,7 @@ final class McpAdmin
             self::notify(false, match ($out['status']) {
                 'pending' => 'Not applied yet, and still waiting: ' . $msg,
                 'uncertain' => 'The outcome is unknown: the change may or may not have been saved. Check the page or pattern, then approve again if needed. ' . $msg,
-                default => ($out['kind'] ?? '') === 'template' ? 'Not changed: ' . $msg . ' Nothing was changed.' : (in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Nothing was published.') . '' : 'Approved, but the change was not applied: ' . $msg),
+                default => ($out['kind'] ?? '') === 'template' ? 'Not changed: ' . $msg . (in_array((string) ($out['result']['error'] ?? ''), ['taipb_mcp_template_changed', 'taipb_mcp_template_unknown', 'taipb_mcp_template_same', 'taipb_mcp_template_state', 'taipb_mcp_template_candidate', 'taipb_mcp_forbidden', 'taipb_mcp_review_gone', 'taipb_mcp_page_missing'], true) ? ' Nothing was changed.' : ' Check the page before asking again.') : (in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Nothing was published.') . '' : 'Approved, but the change was not applied: ' . $msg),
             });
         } else {
             self::notify(true, match ($verb) {
@@ -491,7 +491,7 @@ final class McpAdmin
             if (($r['kind'] ?? '') === 'template' && $open) {
                 $o .= '<p><strong>This CHANGES how a page is laid out</strong>: template ' . esc_html((string) ($r['template_before_name'] ?? '')) . ' (' . esc_html((string) ($r['template_before'] ?? '')) . ') &rarr; ' . esc_html((string) ($r['template_name'] ?? '')) . ' (' . esc_html((string) ($r['template'] ?? '')) . ')'
                     . ((string) ($r['page_status'] ?? '') === 'publish' ? ', on a page that is LIVE' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving applies it at once, as you, if the page has not changed since it was requested and the theme still offers the template' : '. The page is not live, so the new layout shows when it is published')
-                    . '. Nothing else about the page changes. There is no preview of the new layout here: look at the page after approving; to go back, ask for the old template.</p>';
+                    . '. Only the template is set (the content, status and address stay as they are; the modified time moves on). There is no preview of the new layout here: look at the page after approving; to go back, ask for the old template.</p>';
             }
             if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::compareBlock($r);

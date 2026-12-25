@@ -263,7 +263,7 @@ final class McpReview
         }
         if ($row['kind'] === 'template') { // changing how an existing page is laid out: only someone who could edit that page themselves
             $page = get_post($target);
-            return $page && McpPublish::supportsType($page->post_type) && user_can($user, 'edit_post', $target);
+            return $page && $page->post_type === 'page' && user_can($user, 'edit_post', $target);
         }
         if ($row['kind'] === 'draft') {
             $create = (string) get_post_type_object('page')->cap->create_posts;

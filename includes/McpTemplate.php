@@ -10,13 +10,15 @@ defined('ABSPATH') || exit;
  * Changing the page template of an existing page over MCP (Phase 10, S2). The client can only ask: a request is filed (always reviewed, whatever the
  * general review switch says) and a signed-in person who could edit that page themselves approves it on the MCP Access screen, seeing the template
  * the page has now and the one it would get. Approving checks, again and as that person, that the page is still exactly what was requested and that
- * the active theme still offers the template, and only then writes the one setting. Nothing else about the page changes.
+ * the active theme still offers the template, and only then writes the one setting. Only that setting is set; content, status and address stay as they are, and the modified time moves on.
  * Works with or without Timberland Extended: it does not use its revision drafts. A revision draft itself is refused (its template is part of the
  * revision), and an open revision draft for the page is named in a warning because changing the live page's template makes it stale.
  */
 final class McpTemplate
 {
-    private const STATES = ['publish', 'future', 'draft', 'pending'];
+    /** A scheduled page is left alone: WordPress would publish it on this write if its time had passed, and S1 does not change a schedule over MCP. */
+    private const STATES = ['publish', 'draft', 'pending'];
+    private const TYPE = 'page';
     private const DEFAULT = 'default';
 
     /**
@@ -51,14 +53,14 @@ final class McpTemplate
     public static function preflight(int $postId, string $wanted): array|\WP_Error
     {
         $post = $postId > 0 ? get_post($postId) : null;
-        if (!$post || !McpPublish::supportsType($post->post_type)) {
+        if (!$post || $post->post_type !== self::TYPE) {
             return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
         }
         if (McpRevisions::isCandidate($postId)) {
             return new \WP_Error('taipb_mcp_template_candidate', 'That is a revision draft; its template is part of the revision. Ask for the template change on the live page.', ['status' => 422]);
         }
         if (!in_array($post->post_status, self::STATES, true)) {
-            return new \WP_Error('taipb_mcp_template_state', 'The template of a page that is "' . $post->post_status . '" cannot be changed from here.', ['status' => 409]);
+            return new \WP_Error('taipb_mcp_template_state', 'The template of a page that is "' . $post->post_status . '" cannot be changed from here (a scheduled, private or trashed page is left alone).', ['status' => 409]);
         }
         $wanted = trim($wanted);
         $offered = self::available($post);
@@ -76,12 +78,15 @@ final class McpTemplate
         if ($post->post_status !== 'publish') {
             $warnings[] = 'The page is not live (it is "' . $post->post_status . '"); the new template shows when it is published.';
         }
+        if (McpReview::openRequest('publish', $postId) !== null) {
+            $warnings[] = 'There is an open request to publish or schedule this page. Changing the template moves the page\'s modified time, so that request will fail when approved and must be asked for again.';
+        }
         $open = self::openRevisions($postId);
         if ($open > 0) {
             $warnings[] = 'This page has ' . $open . ' open revision draft' . ($open === 1 ? '' : 's') . ' (Timberland Extended). Changing the live page\'s template makes ' . ($open === 1 ? 'it' : 'them') . ' stale: publishing ' . ($open === 1 ? 'it' : 'one') . ' will need the live page to be reviewed again.';
         }
         return ['post' => $post, 'current' => $current, 'wanted' => $wanted, 'current_name' => $offered[$current] ?? $current, 'wanted_name' => $offered[$wanted],
-            'fingerprint' => hash('sha256', McpRestController::fingerprint($post) . '|template|' . $current . '|' . $wanted), 'url' => (string) get_permalink($post), 'warnings' => $warnings];
+            'fingerprint' => hash('sha256', McpRestController::fingerprint($post) . '|template|' . get_stylesheet() . '|' . $current . '|' . $wanted . '|' . $offered[$wanted]), 'url' => (string) get_permalink($post), 'warnings' => $warnings];
     }
 
     /** How many revision drafts Timberland Extended holds open for this page (0 when it is not there). */
@@ -112,7 +117,7 @@ final class McpTemplate
         }
         $uid = get_current_user_id();
         $post = $postId > 0 ? get_post($postId) : null;
-        if (!$post || !current_user_can('edit_post', $postId) || !McpPublish::supportsType($post->post_type)) {
+        if (!$post || !current_user_can('edit_post', $postId) || $post->post_type !== self::TYPE) {
             return new \WP_Error('taipb_mcp_page_missing', 'No such page that you can edit.', ['status' => 404]);
         }
         $plan = self::preflight($postId, $template);
@@ -141,7 +146,7 @@ final class McpTemplate
             ['op' => 'template', 'block' => 'Page template', 'before' => $plan['current_name'] . ' (' . $plan['current'] . ')', 'after' => $plan['wanted_name'] . ' (' . $plan['wanted'] . ')'],
             ['op' => 'template', 'block' => 'Page', 'before' => '', 'after' => $post->post_type . ', ' . $post->post_status . ', ' . $plan['url']],
         ];
-        $detail = ['title' => $title, 'summary' => 'Change the page template of "' . $title . '" from "' . $plan['current_name'] . '" to "' . $plan['wanted_name'] . '". Nothing else about the page changes. Until it is approved, nothing is changed.',
+        $detail = ['title' => $title, 'summary' => 'Change the page template of "' . $title . '" from "' . $plan['current_name'] . '" to "' . $plan['wanted_name'] . '". Only the template is set; the page\'s modified time moves on and other open requests for this page will need asking again. Until it is approved, nothing is changed.',
             'diff' => $diff, 'diff_truncated' => false, 'warnings' => $plan['warnings'], 'blocks' => [], 'impact' => null, 'url' => $plan['url'],
             'template' => $plan['wanted'], 'template_before' => $plan['current'], 'template_name' => $plan['wanted_name'], 'template_before_name' => $plan['current_name'], 'page_status' => (string) $post->post_status];
         return McpReview::fileTemplate($uid, $postId, $plan['fingerprint'], $detail, $plan['wanted']);
@@ -163,7 +168,7 @@ final class McpTemplate
             return new \WP_Error('taipb_mcp_review_gone', 'The request is no longer available.', ['status' => 410]);
         }
         $post = get_post($postId);
-        if (!$post || !McpPublish::supportsType($post->post_type)) {
+        if (!$post || $post->post_type !== self::TYPE) {
             return new \WP_Error('taipb_mcp_page_missing', 'The page no longer exists.', ['status' => 410]);
         }
         // wp_update_post checks no capability, so the reviewer's rights are checked here, every time.
@@ -189,6 +194,10 @@ final class McpTemplate
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress could not change the template. Check the page before asking again.', ['status' => 502]);
         }
         clean_post_cache($postId);
+        $after = get_post($postId);
+        if (!$after || $after->post_status !== $plan['post']->post_status || $after->post_name !== $plan['post']->post_name) {
+            return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed more than the template (the page is now "' . ($after ? $after->post_status : 'gone') . '"). Check the page before asking again.', ['status' => 502]);
+        }
         if (self::current($postId) !== $wanted) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress did not apply the template (the page uses "' . self::current($postId) . '"). Check the page before asking again.', ['status' => 502]);
         }

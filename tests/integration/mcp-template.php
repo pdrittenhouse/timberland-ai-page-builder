@@ -83,14 +83,20 @@ $rid = (string) $q2->get_data()['request_id'];
 foreach (['/mcp/reviews/' . $rid . '/approve', '/mcp/reviews/' . $rid . '/decide'] as $route) { ok(in_array(call('POST', $route)->get_status(), [404, 405], true), "no MCP route approves ($route)"); }
 ok(is_wp_error(McpReview::decide($rid, true, '', $co)) && McpReview::listFor($co, 10) === [], 'a contributor cannot see or approve it');
 
-// ---- A plain publish request and a template request on the same page do not collide.
-$pubPage = $make('Both kinds', 'x'); wp_set_current_user($admin); wp_update_post(['ID' => $pubPage, 'post_status' => 'publish']); $as($ed, 'pd_editor', $sEd);
-ok($ask($pubPage, 'tpl-simple.php')->get_status() === 202, 'a template request can be filed for a page that MCP wrote and that is now live');
+// ---- A publish request and a template request for the same page are separate, and the warning says they interact.
+$pubPage = $make('Both kinds', 'x');
+$qp = call('POST', "/mcp/drafts/$pubPage/request-publish");
+ok($qp->get_status() === 202 && $qp->get_data()['kind'] === 'publish', 'a publish request is open for the page');
+$qt = $ask($pubPage, 'tpl-simple.php');
+ok($qt->get_status() === 202 && $qt->get_data()['kind'] === 'template' && $qt->get_data()['request_id'] !== $qp->get_data()['request_id'] && str_contains((string) json_encode($qt->get_data()['warnings']), 'open request to publish'), 'a template request is a separate request and warns that it will make the open publish request fail');
+$qp2 = call('POST', "/mcp/drafts/$pubPage/request-publish");
+ok($qp2->get_status() === 202 && $qp2->get_data()['request_id'] === $qp->get_data()['request_id'], 'and asking again to publish still returns the publish request (the kinds do not mix)');
 
 // ---- The screen.
 $screen = $render();
 ok(str_contains($screen, 'This CHANGES how a page is laid out') && str_contains($screen, 'Simple') && str_contains($screen, 'Default template') && str_contains($screen, 'on a page that is LIVE') && str_contains($screen, 'Approve and change template') && str_contains($screen, 'change a page&#39;s template'), 'the screen says it changes the layout of a live page, shows before and after, and offers Approve and change template');
-ok(!str_contains($screen, 'taipb-compare') || substr_count($screen, 'taipb-compare') === 0, 'a template change shows no side-by-side frames (there is nothing to compare before approving)');
+$bt = strpos($screen, 'id="review-' . $rid . '"'); $ct = substr($screen, $bt, (int) (strpos($screen, 'class="taipb-review"', $bt + 10) ?: strlen($screen)) - $bt);
+ok($ct !== '' && !str_contains($ct, 'taipb-compare') && !str_contains($ct, '<iframe'), 'a template request shows no side-by-side frames (there is nothing to compare before approving)');
 
 // ---- Changes between asking and approving: nothing is written.
 $as($ed, 'pd_editor', $sEd);
@@ -104,12 +110,46 @@ wp_set_current_user($admin); $out = McpReview::decide($rid, true, '', $admin);
 add_filter('theme_page_templates', $tpl);
 ok(!is_wp_error($out) && $out['status'] === 'failed' && str_contains(json_encode($out['result']), 'taipb_mcp_template_unknown') && get_page_template_slug($live) === '', 'a template the theme no longer offers is not applied');
 
+// ---- Values that are not a template of this theme, and pages that are left alone.
+$as($ed, 'pd_editor', $sEd);
+foreach (['../header.php', '/etc/passwd', 'tpl-centered.php/../../x.php'] as $bad) { ok(code($ask($live, $bad)) === 'taipb_mcp_template_unknown', 'the template "' . $bad . '" is refused: only a file the theme offers is accepted'); }
+ok($ask($live, str_repeat('a', 300))->get_status() === 400, 'a template name over 200 characters is refused by the route');
+wp_set_current_user($admin);
+$postObj = wp_insert_post(['post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'A post', 'post_content' => $para('x')]);
+$sched = wp_insert_post(['post_type' => 'page', 'post_status' => 'future', 'post_title' => 'Scheduled page', 'post_date' => gmdate('Y-m-d H:i:s', time() - 3600), 'post_date_gmt' => gmdate('Y-m-d H:i:s', time() - 3600), 'post_content' => $para('x')]);
+global $wpdb; $wpdb->update($wpdb->posts, ['post_status' => 'future'], ['ID' => $sched]); clean_post_cache($sched); // a schedule that was missed: still "future", date in the past
+$as($ed, 'pd_editor', $sEd);
+ok(code($ask($postObj, 'tpl-simple.php')) === 'taipb_mcp_page_missing', 'a post is not offered (pages only)');
+ok(get_post_status($sched) === 'future' && code($ask($sched, 'tpl-simple.php')) === 'taipb_mcp_template_state' && get_post_status($sched) === 'future', 'a scheduled page, even one whose time was missed, is left alone: asking is refused and it is not published');
+wp_set_current_user($admin); update_post_meta($live, '_wp_page_template', 'gone-from-theme.php'); $as($ed, 'pd_editor', $sEd);
+$qg = $ask($live, 'tpl-simple.php');
+ok($qg->get_status() === 202 && str_contains((string) json_encode($qg->get_data()['warnings']), 'not offered by the active theme any more'), 'a page whose current template the theme no longer offers can be moved to one it does, with a warning');
+McpReview::withdraw((string) $qg->get_data()['request_id'], $ed); wp_set_current_user($admin); update_post_meta($live, '_wp_page_template', 'default'); $as($ed, 'pd_editor', $sEd);
+// a second requester cannot file over an open request of someone else
+$sEd2 = $connect($ed2); $as($ed, 'pd_editor', $sEd);
+$first = $ask($live, 'tpl-centered.php'); $as($ed2, 'pd_editor2', $sEd2);
+ok($first->get_status() === 202 && code($ask($live, 'tpl-simple.php')) === 'taipb_mcp_request_open', 'another person cannot file a different template request over an open one');
+$as($ed, 'pd_editor', $sEd); McpReview::withdraw((string) $first->get_data()['request_id'], $ed);
+// the theme keeps the file name but changes its label (a different theme, say): the approval is not given on the old label
+$as($ed, 'pd_editor', $sEd); $ridl = (string) $ask($live, 'tpl-centered.php')->get_data()['request_id'];
+remove_filter('theme_page_templates', $tpl); $tpl2 = static fn(array $x): array => $x + ['tpl-centered.php' => 'Centered (other theme)', 'tpl-simple.php' => 'Simple']; add_filter('theme_page_templates', $tpl2);
+wp_set_current_user($admin); $outl = McpReview::decide($ridl, true, '', $admin);
+remove_filter('theme_page_templates', $tpl2); add_filter('theme_page_templates', $tpl);
+ok(!is_wp_error($outl) && $outl['status'] === 'failed' && str_contains(json_encode($outl['result']), 'taipb_mcp_template_changed') && get_page_template_slug($live) === '', 'a template whose label changed between asking and approving is not applied');
+// the editing lock: nothing written, the request stays waiting
+$as($ed, 'pd_editor', $sEd); $ridk = (string) $ask($live, 'tpl-centered.php')->get_data()['request_id'];
+update_post_meta($live, '_edit_lock', time() . ':' . $ed);
+wp_set_current_user($admin); $outk = McpReview::decide($ridk, true, '', $admin);
+ok(!is_wp_error($outk) && $outk['status'] === 'pending' && get_page_template_slug($live) === '' && str_contains(json_encode($outk['result']), 'taipb_mcp_locked'), 'a page someone else is editing is not changed, and the request stays waiting');
+delete_post_meta($live, '_edit_lock'); McpReview::withdraw($ridk, $ed) instanceof WP_Error;
+$as($ed, 'pd_editor', $sEd); $authorBefore = (int) get_post($live)->post_author; $dateBefore = (string) get_post($live)->post_date_gmt;
+
 // ---- Approval.
 $as($ed, 'pd_editor', $sEd); $rid = (string) $ask($live, 'tpl-simple.php')->get_data()['request_id'];
 $contentNow = (string) get_post($live)->post_content; $nameNow = (string) get_post($live)->post_name;
 wp_set_current_user($ed2); $out = McpReview::decide($rid, true, '', $ed2);
 ok(!is_wp_error($out) && $out['status'] === 'approved' && ($out['result']['changed'] ?? false) === true && $out['result']['template'] === 'tpl-simple.php' && $out['result']['previous'] === 'default' && ($out['result']['live'] ?? false) === true, 'a person who can edit the page approves; the outcome names the new and the previous template');
-ok(get_page_template_slug($live) === 'tpl-simple.php' && get_post($live)->post_status === 'publish' && (string) get_post($live)->post_content === $contentNow && get_post($live)->post_name === $nameNow, 'the page uses the template and nothing else about it changed (status, content, address)');
+ok(get_page_template_slug($live) === 'tpl-simple.php' && get_post($live)->post_status === 'publish' && (string) get_post($live)->post_content === $contentNow && get_post($live)->post_name === $nameNow && (int) get_post($live)->post_author === $authorBefore && (string) get_post($live)->post_date_gmt === $dateBefore, 'the page uses the template; its status, content, address, author and publish date are unchanged');
 $screen2 = $render();
 ok(str_contains($screen2, 'Template changed.') && str_contains($screen2, 'Check what visitors see') && str_contains($screen2, 'live_check') && str_contains($screen2, 'Page template changed') && str_contains($screen2, 'post #' . $live), 'afterwards the screen says so, offers the live check, and the audit log names the page');
 ok(is_wp_error(McpReview::decide($rid, true, '', $ed2)) && get_page_template_slug($live) === 'tpl-simple.php', 'approving twice does nothing more');
