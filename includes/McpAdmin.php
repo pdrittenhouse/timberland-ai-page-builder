@@ -524,6 +524,8 @@ final class McpAdmin
                 $o .= '<p><strong>The schedule was changed in WordPress.</strong> The page is still scheduled, but for a different time than was approved. Check the page in WordPress.</p>';
             } elseif ($wasScheduled && $now !== 'publish') {
                 $o .= '<p><strong>The page was changed in WordPress after it was approved.</strong> It is now ' . esc_html($now === false ? 'gone' : '"' . $now . '"') . ', not scheduled; it will not go live at the approved time unless a person schedules it again.</p>';
+            } elseif ($wasScheduled && $approvedAt > 0 && $nowAt !== $approvedAt) {
+                $o .= '<p class="description">The page was published in WordPress at a different time than was approved.</p>';
             } elseif ($wasScheduled) {
                 $o .= '<p class="description">The scheduled time arrived and WordPress published the page.</p>';
             }

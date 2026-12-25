@@ -193,7 +193,7 @@ final class McpTemplate
             return new \WP_Error('taipb_mcp_locked', 'Someone else is editing this page in WordPress right now, so nothing was changed. Try again when they are done.', ['status' => 409]);
         }
         if (McpPublish::saveWouldFilter($plan['post'], $reviewer)) {
-            return new \WP_Error('taipb_mcp_content_filtered', 'Saving this page as you would strip some of its HTML (you do not have the unfiltered_html right), so nothing was changed. Ask a person who has that right to approve it.', ['status' => 403]);
+            return new \WP_Error('taipb_mcp_content_filtered', 'Saving this page as you would change its text or HTML (you do not have the unfiltered_html right), so nothing was changed. The request stays waiting for a person who has that right.', ['status' => 403]);
         }
         $done = wp_update_post(['ID' => $postId, 'page_template' => $wanted], true);
         if (is_wp_error($done) || (int) $done !== $postId) {
@@ -204,7 +204,7 @@ final class McpTemplate
         if (!$after || $after->post_status !== $plan['post']->post_status || $after->post_name !== $plan['post']->post_name) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed more than the template (the page is now "' . ($after ? $after->post_status : 'gone') . '"). Check the page before asking again.', ['status' => 502]);
         }
-        if ($after->post_content !== $plan['post']->post_content || $after->post_title !== $plan['post']->post_title || $after->post_excerpt !== $plan['post']->post_excerpt) {
+        if (McpPublish::textChanged($plan['post'], $after)) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed the text of the page while saving the template. Check the page before asking again.', ['status' => 502]);
         }
         if (self::current($postId) !== $wanted) {

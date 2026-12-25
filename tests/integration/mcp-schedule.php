@@ -198,6 +198,19 @@ wp_set_current_user($admin);
 ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenEa = (string) ob_get_clean(); unset($_GET['page']);
 ok(str_contains($screenEa, 'time too close: published at once'), 'and the audit log records a publish');
 
+// ---- A reviewer who cannot keep the page's HTML (no unfiltered_html) cannot publish or schedule it: nothing written, request waits.
+$as($ed, 'pd_editor', $sEd);
+$kp = $make('Script page', 'kp'); $ks = $make('Script page scheduled', 'ks'); $kt = $make('Title tags', 'kt');
+wp_set_current_user($admin); wp_update_post(['ID' => $kp, 'post_content' => get_post($kp)->post_content . '<script>window.keep=1</script>']); wp_update_post(['ID' => $ks, 'post_content' => get_post($ks)->post_content . '<script>window.keep=2</script>']); wp_update_post(['ID' => $kt, 'post_title' => 'H<sub>2</sub>O guide']);
+$as($ed, 'pd_editor', $sEd);
+$rKp = (string) $ask($kp, null)->get_data()['request_id']; $rKs = (string) $ask($ks, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
+$rKt = (string) $ask($kt, null)->get_data()['request_id'];
+$noRaw = static function (array $caps): array { $caps['unfiltered_html'] = false; return $caps; }; add_filter('user_has_cap', $noRaw, 99);
+wp_set_current_user($ed2); $oKp = McpReview::decide($rKp, true, '', $ed2); $oKt = McpReview::decide($rKt, true, '', $ed2); $oKs = McpReview::decide($rKs, true, '', $ed2);
+remove_filter('user_has_cap', $noRaw, 99);
+ok(!is_wp_error($oKp) && $oKp['status'] === 'pending' && str_contains(json_encode($oKp['result']), 'taipb_mcp_content_filtered') && get_post($kp)->post_status === 'draft' && str_contains((string) get_post($kp)->post_content, '<script>'), 'publish by a reviewer who would strip the page\'s HTML is refused and the request waits');
+ok(!is_wp_error($oKs) && $oKs['status'] === 'pending' && get_post($ks)->post_status === 'draft' && str_contains(json_encode($oKs['result']), 'taipb_mcp_content_filtered'), 'scheduling by such a reviewer is refused too');
+ok(!is_wp_error($oKt) && $oKt['status'] === 'pending' && get_post($kt)->post_status === 'draft' && get_post($kt)->post_title === 'H<sub>2</sub>O guide', 'a title the save would change (tags kses removes from titles) is refused too');
 // ---- WordPress itself performs the publish when the time comes.
 $wpdb->update($wpdb->posts, ['post_date' => gmdate('Y-m-d H:i:s', time() - 120), 'post_date_gmt' => gmdate('Y-m-d H:i:s', time() - 120)], ['ID' => $page]); // the moment arrives
 clean_post_cache($page);
@@ -208,7 +221,8 @@ ok(get_post($page)->post_status === 'publish', 'when the time arrives WordPress 
 wp_set_current_user($admin);
 ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenPub = (string) ob_get_clean(); unset($_GET['page']);
 $bitp = strpos($screenPub, 'id="review-' . $rid . '"'); $chunkp = substr($screenPub, $bitp, (int) (strpos($screenPub, 'class="taipb-review"', $bitp + 10) ?: strlen($screenPub)) - $bitp);
-ok(str_contains($chunkp, 'The scheduled time arrived and WordPress published the page') && !str_contains($chunkp, 'Scheduled, not live yet') && str_contains($chunkp, 'live_check'), 'once WordPress has published it the screen stops saying "scheduled" and offers the live check');
+// the test backdates the page to simulate the clock, so its date differs from the approved time and the screen says so; a real run keeps the approved date
+ok(str_contains($chunkp, 'The page was published in WordPress at a different time than was approved') && !str_contains($chunkp, 'Scheduled, not live yet') && str_contains($chunkp, 'live_check'), 'once WordPress has published it the screen stops saying "scheduled" and offers the live check');
 
 // ---- Plain publishing is unchanged.
 $as($ed, 'pd_editor', $sEd); $plainPage = $make('Plain publish still works', 'plain');

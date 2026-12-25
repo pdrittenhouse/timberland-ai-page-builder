@@ -26,9 +26,9 @@ final class McpReview
     /** What listing needs: never the stored change (up to hundreds of KB a row). A fixed list, not input. */
     private const LIST_COLUMNS = 'id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, result, note, decided_by, decided_at, created_at, expires_at';
     /** Failures a later approval attempt may fix: the request stays open as 'uncertain' (it cannot be withdrawn or expire while the outcome is unknown). */
-    private const RETRY = ['taipb_apply_uncertain', 'taipb_rate_limited', 'taipb_mcp_locked'];
+    private const RETRY = ['taipb_apply_uncertain', 'taipb_rate_limited', 'taipb_mcp_locked', 'taipb_mcp_content_filtered'];
     /** Nothing was written, so the request goes back to waiting; every other retryable failure may have written, so it becomes 'uncertain'. */
-    private const NOTHING_WRITTEN = ['taipb_rate_limited', 'taipb_mcp_locked'];
+    private const NOTHING_WRITTEN = ['taipb_rate_limited', 'taipb_mcp_locked', 'taipb_mcp_content_filtered'];
 
     // ------------------------------------------------------------------ settings
 

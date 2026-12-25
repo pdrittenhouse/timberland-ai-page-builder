@@ -44,23 +44,41 @@ final class McpPublish
     }
 
     /**
-     * True when saving this post through wp_update_post as this person would change its text: a person without
-     * unfiltered_html has the content, title and excerpt run through kses on every save, even a save that only sets a status or template.
+     * True when saving this post through wp_update_post as this person would change its text. A person without
+     * unfiltered_html has content, title, excerpt and filtered content run through kses (each with its own allowed tags) on every save,
+     * even a save that only sets a status or template. The save filters themselves are run, as the current user, who is the reviewer.
      */
     public static function saveWouldFilter(\WP_Post $post, int $reviewer): bool
     {
         if (user_can($reviewer, 'unfiltered_html')) {
             return false;
         }
-        return wp_kses_post((string) $post->post_content) !== (string) $post->post_content
-            || wp_kses_post((string) $post->post_title) !== (string) $post->post_title
-            || wp_kses_post((string) $post->post_excerpt) !== (string) $post->post_excerpt;
+        if (get_current_user_id() !== $reviewer) {
+            return true; // the save would run as someone else: not predictable, so refuse
+        }
+        foreach (['post_content', 'post_title', 'post_excerpt', 'post_content_filtered'] as $field) {
+            $value = (string) $post->$field;
+            $saved = (string) wp_unslash(sanitize_post_field($field, wp_slash($value), (int) $post->ID, 'db'));
+            if (trim($saved) !== trim($value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the saved text of a post is not what it was before the write. */
+    public static function textChanged(\WP_Post $before, ?\WP_Post $after): bool
+    {
+        return !$after || $after->post_content !== $before->post_content || $after->post_title !== $before->post_title || $after->post_excerpt !== $before->post_excerpt;
     }
 
     /** True when the draft carries a date in the future (WordPress would schedule it instead of publishing it). */
     public static function isScheduled(\WP_Post $post): bool
     {
         $gmt = (string) $post->post_date_gmt;
+        if (($gmt === '' || $gmt === '0000-00-00 00:00:00') && (string) $post->post_date !== '' && (string) $post->post_date !== '0000-00-00 00:00:00') {
+            $gmt = (string) get_gmt_from_date((string) $post->post_date);
+        }
         return $gmt !== '' && $gmt !== '0000-00-00 00:00:00' && strtotime($gmt . ' UTC') > time();
     }
 
@@ -286,7 +304,7 @@ final class McpPublish
             return new \WP_Error('taipb_mcp_locked', 'Someone else is editing this page in WordPress right now, so nothing was published. Try again when they are done.', ['status' => 409]);
         }
         if (self::saveWouldFilter($plan['post'], $reviewer)) {
-            return new \WP_Error('taipb_mcp_content_filtered', 'Saving this page as you would strip some of its HTML (you do not have the unfiltered_html right), so nothing was published. Ask a person who has that right to approve it.', ['status' => 403]);
+            return new \WP_Error('taipb_mcp_content_filtered', 'Saving this page as you would change its text or HTML (you do not have the unfiltered_html right), so nothing was published. The request stays waiting for a person who has that right.', ['status' => 403]);
         }
         if ($at !== null) {
             return self::schedule($postId, $reviewer, $plan, $at, (string) $row['id']);
@@ -297,6 +315,9 @@ final class McpPublish
         }
         clean_post_cache($postId);
         $after = get_post($postId);
+        if (self::textChanged($plan['post'], $after)) {
+            return new \WP_Error('taipb_mcp_publish_failed', 'WordPress changed the text of the page while publishing it. Check the page before asking again.', ['status' => 502]);
+        }
         if (!$after || $after->post_status !== 'publish') {
             return new \WP_Error('taipb_mcp_publish_failed', 'WordPress did not publish the page (it is "' . ($after ? $after->post_status : 'gone') . '"). Check its state before asking again.', ['status' => 502]);
         }
@@ -321,6 +342,9 @@ final class McpPublish
         }
         clean_post_cache($postId);
         $after = get_post($postId);
+        if (self::textChanged($plan['post'], $after)) {
+            return new \WP_Error('taipb_mcp_publish_failed', 'WordPress changed the text of the page while saving the schedule. Check the page before asking again.', ['status' => 502]);
+        }
         if ($after && $after->post_status === 'publish') { // WordPress turns a date that is under a minute away into an immediate publish: say so, never "nothing was published"
             McpAccess::audit('page_published', $postId, $reviewer, 'request ' . substr($requestId, 0, 8) . ' (time too close: published at once)');
             $earlyDiffers = $after->post_name !== $plan['slug'];

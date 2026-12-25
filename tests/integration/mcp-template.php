@@ -150,8 +150,10 @@ $as($ed, 'pd_editor', $sEd); $ridf = (string) $ask($live, 'tpl-centered.php')->g
 $noRaw = static function (array $caps): array { $caps['unfiltered_html'] = false; return $caps; }; add_filter('user_has_cap', $noRaw, 99);
 wp_set_current_user($ed2); $outf = McpReview::decide($ridf, true, '', $ed2);
 remove_filter('user_has_cap', $noRaw, 99);
-ok(!is_wp_error($outf) && $outf['status'] === 'failed' && str_contains(json_encode($outf['result']), 'taipb_mcp_content_filtered') && get_page_template_slug($live) === '' && str_contains((string) get_post($live)->post_content, '<script>'), 'a reviewer who could not keep the page\'s HTML cannot approve a template change that would strip it');
-wp_set_current_user($admin); wp_update_post(['ID' => $live, 'post_content' => $keepContent]);
+ok(!is_wp_error($outf) && $outf['status'] === 'pending' && str_contains(json_encode($outf['result']), 'taipb_mcp_content_filtered') && get_page_template_slug($live) === '' && str_contains((string) get_post($live)->post_content, '<script>'), 'a reviewer who could not keep the page\'s HTML cannot approve a template change that would strip it');
+wp_set_current_user($admin); $outf2 = McpReview::decide($ridf, true, '', $admin);
+ok(!is_wp_error($outf2) && $outf2['status'] === 'approved' && get_page_template_slug($live) === 'tpl-centered.php' && str_contains((string) get_post($live)->post_content, '<script>'), 'the same request stays waiting and a person with the unfiltered_html right can approve it');
+update_post_meta($live, '_wp_page_template', 'default'); wp_update_post(['ID' => $live, 'post_content' => $keepContent]);
 // a published page that carries a future date would go offline on this write: refused
 global $wpdb; $dateGmt = (string) get_post($live)->post_date_gmt; $dateLoc = (string) get_post($live)->post_date;
 $wpdb->update($wpdb->posts, ['post_date_gmt' => gmdate('Y-m-d H:i:s', time() + 86400 * 3)], ['ID' => $live]); clean_post_cache($live);
