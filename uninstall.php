@@ -8,18 +8,6 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
-// Remove plugin options
-delete_option('taipb_settings');
-delete_option('taipb_manifest');
-delete_option('taipb_usage_notes');
-
-// Remove transient cache
-delete_transient('taipb_manifest_cache');
-
-// Conversation records are private per-site data. Ordinary deactivation retains them.
-wp_clear_scheduled_hook('taipb_expire_conversations');
-delete_option('taipb_conversation_schema');
-
 // MCP: the connections this plugin issued (they are only restricted while the plugin runs), its settings, tables and schema marker.
 // Application passwords people made themselves (any other app id) are not touched.
 if (class_exists('WP_Application_Passwords')) {
@@ -31,33 +19,48 @@ if (class_exists('WP_Application_Passwords')) {
         }
     }
 }
-delete_option('taipb_mcp_settings');
-delete_option('taipb_mcp_enabled');
-delete_option('taipb_mcp_pattern_writes');
-delete_option('taipb_mcp_revision_writes');
-// Our governance record, on every site of a network (a record left switched on would make Timberland Extended refuse revision applies there). Only our own record.
-$taipbSites = function_exists('is_multisite') && is_multisite() ? get_sites(['fields' => 'ids', 'number' => 0]) : [0];
-foreach ($taipbSites as $taipbSite) {
-    if ($taipbSite) {
-        switch_to_blog((int) $taipbSite);
-    }
+// Everything below is per site: on a network every site has its own options and tables, and WordPress runs this file once, so it visits each site.
+$taipbClean = static function (): void {
+    // Remove plugin options
+    delete_option('taipb_settings');
+    delete_option('taipb_manifest');
+    delete_option('taipb_usage_notes');
+
+    // Remove transient cache
+    delete_transient('taipb_manifest_cache');
+
+    // Conversation records are private per-site data. Ordinary deactivation retains them.
+    wp_clear_scheduled_hook('taipb_expire_conversations');
+    delete_option('taipb_conversation_schema');
+
+    delete_option('taipb_mcp_settings');
+    delete_option('taipb_mcp_enabled');
+    delete_option('taipb_mcp_pattern_writes');
+    delete_option('taipb_mcp_revision_writes');
+    // Our governance record (a record left switched on would make Timberland Extended refuse revision applies). Only our own record.
     if (is_array($taipbDeclaration = get_option('timberland_governance_declaration', null)) && ($taipbDeclaration['by'] ?? '') === 'timberland-ai-page-builder') {
         delete_option('timberland_governance_declaration');
     }
-    if ($taipbSite) {
+    delete_option('taipb_mcp_review');
+    delete_option('taipb_mcp_review_days');
+    delete_option('taipb_mcp_schema');
+
+    // Drop history table
+    global $wpdb;
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_made_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_live_wait_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_cache_wait_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
+    foreach (['taipb_history', 'taipb_conversations', 'taipb_draft_keys', 'taipb_receipts', 'taipb_mcp_access', 'taipb_mcp_audit', 'taipb_mcp_review'] as $suffix) {
+        $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', $wpdb->prefix . $suffix));
+    }
+};
+if (function_exists('is_multisite') && is_multisite()) {
+    foreach (get_sites(['fields' => 'ids', 'number' => 0]) as $taipbSite) {
+        switch_to_blog((int) $taipbSite);
+        $taipbClean();
         restore_current_blog();
     }
-}
-delete_option('taipb_mcp_review');
-delete_option('taipb_mcp_review_days');
-delete_option('taipb_mcp_schema');
-
-// Drop history table
-global $wpdb;
-$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
-$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_made_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
-$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_live_wait_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
-$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_cache_wait_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
-foreach (['taipb_history', 'taipb_conversations', 'taipb_draft_keys', 'taipb_receipts', 'taipb_mcp_access', 'taipb_mcp_audit', 'taipb_mcp_review'] as $suffix) {
-    $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', $wpdb->prefix . $suffix));
+} else {
+    $taipbClean();
 }
