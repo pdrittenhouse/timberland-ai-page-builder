@@ -65,6 +65,7 @@ $taipbClean = static function (): void {
     foreach (['taipb_live_wait_', 'taipb_cache_wait_'] as $taipbWait) { // now transients: the value row and its timeout row
         $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $wpdb->esc_like('_transient_' . $taipbWait) . '%', $wpdb->esc_like('_transient_timeout_' . $taipbWait) . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall
     }
+    wp_cache_flush(); // rows above were removed with raw SQL: do not leave copies (promotion transients live only in a persistent object cache) behind
     foreach (['taipb_history', 'taipb_conversations', 'taipb_draft_keys', 'taipb_receipts', 'taipb_mcp_access', 'taipb_mcp_audit', 'taipb_mcp_review'] as $suffix) {
         $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', $wpdb->prefix . $suffix));
     }
