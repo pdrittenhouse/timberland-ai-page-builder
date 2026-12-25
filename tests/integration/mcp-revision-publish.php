@@ -105,10 +105,14 @@ ok($state($cid) === 'changes_requested', 'and the revision draft is sent back fo
 
 // ---- Approved by a person who can publish: it goes live, as that person.
 $edit($cid, 'Published by review', 'Live page');
+wp_set_current_user($admin); wp_update_post(['ID' => $cid, 'post_title' => 'Live page<sub>x</sub>']); $as($ed, 'pub_editor', $s1); // a title the save filters would change for a reviewer without unfiltered_html
 $d = call('POST', '/mcp/revisions/' . $cid . '/request-publish')->get_data(); $rid = (string) $d['request_id'];
 ok($d['status'] === 'pending', 'asked again after the refusal');
 $fpAtRequest = (string) unserialize($row($rid)['record'], ['allowed_classes' => false])['fingerprint'];
 wp_set_current_user($ed2);
+$noRaw = static function (array $caps): array { $caps['unfiltered_html'] = false; return $caps; };
+add_filter('user_has_cap', $noRaw, 99); wp_set_current_user($admin); wp_set_current_user($ed2); /* kses filters are attached when the current user changes */ $outF = McpReview::decide($rid, true, '', $ed2); remove_filter('user_has_cap', $noRaw, 99); wp_set_current_user($admin); wp_set_current_user($ed2);
+ok(!is_wp_error($outF) && $outF['status'] === 'pending' && str_contains(json_encode($outF['result']), 'taipb_mcp_content_filtered') && get_post($live)->post_content === $para('Live text') && $state($cid) === 'in_review', 'a reviewer who would have the page\'s HTML changed cannot approve a revision publish; the request waits and nothing is written');
 $out = McpReview::decide($rid, true, '', $ed2);
 ok(!is_wp_error($out) && $out['status'] === 'approved' && $out['result']['published'] === true && $out['result']['page_id'] === $live, 'a different person who can publish approves: ' . json_encode($out['result'] ?? $out));
 ok(get_post($live)->post_content === $para('Published by review') && get_post($live)->post_status === 'publish' && $state($cid) === 'applied', 'the live page now carries the new text and Extended records it as applied');

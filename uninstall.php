@@ -51,6 +51,13 @@ $taipbClean = static function (): void {
 
     // Drop history table
     global $wpdb;
+    // Per-user hand-off records (stored per site, as user options) and the option families the design and promotion paths write.
+    foreach (['taipb_handoff_pending', 'taipb_handoff_abandoned'] as $taipbUserKey) {
+        delete_metadata('user', 0, $wpdb->get_blog_prefix() . $taipbUserKey, '', true);
+    }
+    foreach (['taipb_design_receipt_', 'taipb_promotion_nonce_', '_taipb_promotion_target_', 'taipb_edit_plan_', '_transient_taipb_edit_plan_', '_transient_timeout_taipb_edit_plan_', '_transient_taipb_promotion_', '_transient_timeout_taipb_promotion_'] as $taipbFamily) {
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like($taipbFamily) . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
+    }
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_made_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_live_wait_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one-time uninstall clean-up

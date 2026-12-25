@@ -509,6 +509,9 @@ final class McpRevisions
             self::release($candidateId, 'Changed after it was requested; it must be requested again.');
             return new \WP_Error('taipb_mcp_revision_changed', 'The revision draft changed after it was requested, so nothing was published. It has been sent back; ask for the request to be filed again so the new version is reviewed.', ['status' => 409]);
         }
+        if (McpPublish::saveWouldFilter(get_post($candidateId) ?: $page, $reviewer)) { // same guard as the other approval paths: a reviewer without unfiltered_html could have the live page's HTML stripped by the copy
+            return new \WP_Error('taipb_mcp_content_filtered', 'Publishing this revision as you would change its text or HTML (you do not have the unfiltered_html right), so nothing was published. The request stays waiting for a person who has that right.', ['status' => 403]);
+        }
         $approved = call_user_func([self::SERVICE, 'approve'], $candidateId, $note, $fingerprint);
         if (is_wp_error($approved)) {
             self::release($candidateId, 'Not approved (' . $approved->get_error_code() . '); sent back.'); // never left stuck "in review" with no open request
