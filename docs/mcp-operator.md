@@ -124,7 +124,7 @@ The tool `site_info` lists what the connection can do, which checks ran, and whi
 
 ## Editing published pages (optional, off by default)
 
-By default a published page is read-only over MCP. An administrator can turn on **Allow editing published pages over MCP** on the MCP Access screen (or set `TAIPB_MCP_REVISION_WRITES` in `wp-config.php`, which then decides alone). MCP itself must be on, and **Timberland Extended must be active with Revision Drafts turned on** (Timberland Extended > Revision Drafts). Without Extended, or with its revision drafts off, the tools say so and nothing else changes.
+By default a published page is read-only over MCP. An administrator can turn on **Allow editing published pages over MCP** on the MCP Access screen (or set `TAIPB_MCP_REVISION_WRITES` in `wp-config.php`, which then decides alone). MCP itself must be on, and **Timberland Extended must be active with Revision Drafts turned on** (Timberland Extended > Revision Drafts). Without Extended, or with its revision drafts off, the revision tools say so. The switch also covers `request_template_change` for a live page, which does not need Extended: with the switch on, a live page's template can be changed once a person approves it, whether or not Extended is active.
 
 What an approved person's assistant can then do:
 

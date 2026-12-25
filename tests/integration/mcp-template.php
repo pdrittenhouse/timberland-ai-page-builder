@@ -67,6 +67,12 @@ ok($ask($offDraft, 'tpl-centered.php')->get_status() === 202, 'a draft page can 
 McpReview::withdraw((string) $ask($offDraft, 'tpl-centered.php')->get_data()['request_id'], $ed);
 wp_set_current_user($admin); McpRevisions::set(true, $admin); $as($ed, 'pd_editor', $sEd);
 
+// filed while the switch is on, approved after it was turned off: refused at approval, nothing written
+$ridOff = (string) $ask($live, 'tpl-centered.php')->get_data()['request_id']; $modOff = (string) get_post($live)->post_modified_gmt;
+wp_set_current_user($admin); McpRevisions::set(false, $admin); $outOff = McpReview::decide($ridOff, true, '', $admin);
+ok(!is_wp_error($outOff) && $outOff['status'] === 'failed' && str_contains(json_encode($outOff['result']), 'taipb_mcp_template_published_off') && get_page_template_slug($live) === '' && (string) get_post($live)->post_modified_gmt === $modOff, 'a live-page request approved after the switch was turned off is refused and nothing is written');
+McpRevisions::set(true, $admin); $as($ed, 'pd_editor', $sEd);
+
 // ---- What the client can see and ask for.
 $rp = call('GET', '/mcp/pages/' . $live)->get_data();
 ok(($rp['template_now'] ?? '') === 'default' && isset($rp['templates_offered']['tpl-centered.php']) && ($rp['templates_offered']['default'] ?? '') !== '', 'read_page says which template the page uses and which ones the theme offers');

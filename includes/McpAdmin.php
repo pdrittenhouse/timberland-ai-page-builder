@@ -368,8 +368,8 @@ final class McpAdmin
         } else {
             $ready = McpRevisions::extendedReady();
             $o .= self::form('revision_switch', 0, '<input type="hidden" name="enabled" value="0"><p><label><input type="checkbox" name="enabled" value="1"' . (McpRevisions::configured() ? ' checked' : '') . '> Allow editing published pages over MCP</label></p>'
-                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; MCP can only ask for it to go live: a person who could publish that page approves on this screen, always, even if review is otherwise off. Turning this switch off hands a copy back to Extended\'s own review.'
-                . ($ready['ok'] ? '' : ' <strong>Not available yet: ' . esc_html($ready['reason']) . '</strong>') . '</p>'
+                . '<p class="description">Off by default. Uses Timberland Extended\'s revision drafts: a published page is never changed directly. An approved person can open a draft copy and edit it; MCP can only ask for it to go live: a person who could publish that page approves on this screen, always, even if review is otherwise off. Turning this switch off hands a copy back to Extended\'s own review. The switch also lets an AI client ask for a live page to use another page template (a person approves that on this screen); that works with or without Timberland Extended.'
+                . ($ready['ok'] ? '' : ' <strong>Revision drafts are not available yet: ' . esc_html($ready['reason']) . '</strong>') . '</p>'
                 . '<p><button type="submit" class="button button-primary">Save</button></p>');
         }
         if (McpReview::controlledByConstant()) {
