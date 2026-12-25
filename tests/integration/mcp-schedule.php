@@ -211,6 +211,8 @@ remove_filter('user_has_cap', $noRaw, 99);
 ok(!is_wp_error($oKp) && $oKp['status'] === 'pending' && str_contains(json_encode($oKp['result']), 'taipb_mcp_content_filtered') && get_post($kp)->post_status === 'draft' && str_contains((string) get_post($kp)->post_content, '<script>'), 'publish by a reviewer who would strip the page\'s HTML is refused and the request waits');
 ok(!is_wp_error($oKs) && $oKs['status'] === 'pending' && get_post($ks)->post_status === 'draft' && str_contains(json_encode($oKs['result']), 'taipb_mcp_content_filtered'), 'scheduling by such a reviewer is refused too');
 ok(!is_wp_error($oKt) && $oKt['status'] === 'pending' && get_post($kt)->post_status === 'draft' && get_post($kt)->post_title === 'H<sub>2</sub>O guide', 'a title the save would change (tags kses removes from titles) is refused too');
+wp_set_current_user($ed2); ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenKp = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screenKp, 'Last attempt:') && str_contains($screenKp, 'stays waiting for a person who has that right'), 'a waiting request shows why the last approval did not go through');
 // a reviewer who may keep the HTML approves the same script page: it publishes with the script intact
 wp_set_current_user($admin); $oKp2 = McpReview::decide($rKp, true, '', $admin);
 ok(!is_wp_error($oKp2) && $oKp2['status'] === 'approved' && get_post($kp)->post_status === 'publish' && str_contains((string) get_post($kp)->post_content, '<script>'), 'a person with the unfiltered_html right publishes the same page, script intact');

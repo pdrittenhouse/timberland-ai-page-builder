@@ -161,7 +161,7 @@ final class McpReview
         if ($row === null || (int) $row['requester_id'] !== $uid) {
             return self::missing();
         }
-        if (!self::move($id, 'pending', 'withdrawn', ['record' => ''])) {
+        if (!self::move($id, 'pending', 'withdrawn', ['record' => '', 'result' => ''])) {
             return self::notOpen(self::byId($id) ?? $row);
         }
         if ($row['kind'] === 'revision') {
@@ -300,7 +300,7 @@ final class McpReview
         }
         $note = mb_substr(trim(wp_strip_all_tags($note)), 0, self::NOTE_MAX);
         if (!$approve) {
-            if (!self::move($id, 'pending', 'declined', ['record' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()])) {
+            if (!self::move($id, 'pending', 'declined', ['record' => '', 'result' => '', 'note' => $note, 'decided_by' => $reviewer, 'decided_at' => time()])) {
                 return self::notOpen(self::byId($id) ?? $row);
             }
             if ($row['kind'] === 'revision') {
