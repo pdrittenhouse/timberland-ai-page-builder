@@ -34,7 +34,7 @@ Then activate the plugin in **Plugins**. Activation creates the history table (`
 
 ## Uninstalling
 
-Deleting the plugin from WordPress runs `uninstall.php`, which removes the `taipb_settings`, `taipb_manifest` and `taipb_usage_notes` options and drops the history table.
+Deleting the plugin from WordPress runs `uninstall.php`, which removes the plugin's options, waiting markers and tables (settings, conversations, MCP access, audit, review and history) and the connections it issued. On a network it cleans every site.
 
 ## Documentation site
 

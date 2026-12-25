@@ -101,7 +101,7 @@ The daily `taipb_expire_conversations` WP-Cron job deletes up to 50,000 expired 
 
 Only the author can resume a conversation through the service. Authorized WordPress personal data exports and erasure requests include conversation history. Conversations are stored as JSON in the site's database. Site operators with database access and backups may still have copies. Do not put credentials in prompts. This policy does not control provider retention, existing generation history, backups, development logs, pages or media.
 
-Draft retry records are stored separately. They contain a request fingerprint, proposal digest, draft ID, receipt ID and creation time. They remain until site-level plugin uninstall so repeating a request cannot silently create another page. Uninstall also removes the site's conversation table and cleanup schedule. On a network, handle uninstall on each affected site.
+Draft retry records are stored separately. They contain a request fingerprint, proposal digest, draft ID, receipt ID and creation time. They remain until site-level plugin uninstall so repeating a request cannot silently create another page. Uninstall also removes the site's conversation table and cleanup schedule. On a network, deleting the plugin cleans every site of the network.
 
 ### Phase 1 switch
 

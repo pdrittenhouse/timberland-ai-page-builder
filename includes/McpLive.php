@@ -89,15 +89,20 @@ final class McpLive
                 $headers[$name] = mb_substr(wp_strip_all_tags(is_array($value) ? implode(', ', $value) : (string) $value), 0, 200);
             }
         }
+        $dropped = 0;
         $all = wp_remote_retrieve_headers($response); // every header whose name mentions a cache is kept, whatever the host calls it (X-Kinsta-Cache, CDN-Cache, Cache-Status, ...)
         foreach ((is_object($all) && method_exists($all, 'getAll') ? $all->getAll() : (array) $all) as $name => $value) {
             $name = strtolower((string) $name);
-            if (str_contains($name, 'cache') && !isset($headers[$name]) && $name !== 'cache-control' && count($headers) < 30) {
-                $headers[$name] = mb_substr(wp_strip_all_tags(is_array($value) ? implode(', ', $value) : (string) $value), 0, 200);
+            if (str_contains($name, 'cache') && !isset($headers[$name]) && $name !== 'cache-control') {
+                if (count($headers) < 30) {
+                    $headers[$name] = mb_substr(wp_strip_all_tags(is_array($value) ? implode(', ', $value) : (string) $value), 0, 200);
+                } else {
+                    ++$dropped; // never read as "no cache signal"
+                }
             }
         }
         $body = (string) wp_remote_retrieve_body($response);
-        return ['reached' => true, 'status' => (int) wp_remote_retrieve_response_code($response), 'ms' => $ms, 'headers' => $headers, 'bytes' => strlen($body), 'body' => $body];
+        return ['reached' => true, 'status' => (int) wp_remote_retrieve_response_code($response), 'ms' => $ms, 'headers' => $headers, 'headers_dropped' => $dropped, 'bytes' => strlen($body), 'body' => $body];
     }
 
     /**
@@ -128,6 +133,9 @@ final class McpLive
         [$age, $ageClear] = self::readAge($h['age'] ?? null);
         $own = strtoupper($h['x-timberland-cache'] ?? '');
         $cached = self::cacheSignal($h);
+        if ($cached === '' && (int) ($probe['headers_dropped'] ?? 0) > 0) {
+            $cached = 'more cache headers than could be read';
+        }
         if ($age !== null && $modified > 0 && $age > $sinceSave + 5) {
             $reasons[] = 'A cache says its copy is ' . $age . ' seconds old, but the page was last saved ' . $sinceSave . ' seconds ago: visitors may be served a version from before the last save.';
             return ['possibly_stale', $reasons];

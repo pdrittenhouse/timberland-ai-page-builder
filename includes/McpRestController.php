@@ -477,7 +477,7 @@ final class McpRestController
     /** Other people's requests reach a client without who asked or who decided: it can't act on that and it is not the client's to know. */
     private static function forClient(array $r, int $me): array
     {
-        unset($r['preview_url'], $r['live_url']); // a signed link for a person's browser, not for an AI client
+        unset($r['preview_url'], $r['live_url']); // addresses for a person's screen: the preview is signed for their session; the live address is public but this route does not need to carry it
         return $r['requester_id'] === $me ? $r : array_merge($r, ['requester' => '', 'requester_id' => 0, 'decided_by' => 0]);
     }
 

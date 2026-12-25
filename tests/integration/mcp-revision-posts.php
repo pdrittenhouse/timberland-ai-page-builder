@@ -112,15 +112,15 @@ ok(str_contains($screen, 'class="taipb-compare"') && substr_count($screen, '<ifr
 $listed = call('GET', '/mcp/reviews')->get_data(); $one = call('GET', '/mcp/reviews/' . $arid)->get_data();
 $rows = (array) ($listed['requests'] ?? []);
 ok(str_contains($screen, '_tlxp') && str_contains($screen, 'tlx_revpreview'), 'positive control: the person\'s screen does carry the signed preview address');
-ok($rows !== [] && !isset($q->get_data()['live_url']) && !isset($q->get_data()['preview_url']) && !isset($rows[0]['preview_url']) && !isset($rows[0]['live_url']) && !isset($one['preview_url']) && !isset($one['live_url']) && !str_contains(json_encode([$q->get_data(), $listed, $one]), '_tlxp') && !str_contains(json_encode([$q->get_data(), $listed, $one]), 'tlx_revpreview'), 'and neither address reaches the AI client (request, list or single review)');
+ok($rows !== [] && ($one['request_id'] ?? '') === $arid && !isset($q->get_data()['live_url']) && !isset($q->get_data()['preview_url']) && !isset($rows[0]['preview_url']) && !isset($rows[0]['live_url']) && !isset($one['preview_url']) && !isset($one['live_url']) && !str_contains(json_encode([$q->get_data(), $listed, $one]), '_tlxp') && !str_contains(json_encode([$q->get_data(), $listed, $one]), 'tlx_revpreview'), 'and neither address reaches the AI client (request, list or single review)');
 $rv = call('GET', '/mcp/revisions/' . $acid)->get_data();
-ok(!array_key_exists('preview_url', $rv) && !str_contains(json_encode($rv), '_tlxp'), 'read_revision leaves the signed preview address out too');
-$tid = (int) McpReview::listFor($au, 5)[0]['target_id']; $was = get_post_status($tid); $fp0 = call('GET', '/mcp/revisions/' . $acid)->get_data()['page_fingerprint'];
+ok(($rv['revision_id'] ?? 0) === $acid && !array_key_exists('preview_url', $rv) && !str_contains(json_encode($rv), '_tlxp'), 'read_revision leaves the signed preview address out too');
+$tid = (int) McpReview::listFor($au, 5)[0]['target_id']; $was = get_post_status($tid); $fp0 = (string) (call('GET', '/mcp/revisions/' . $acid)->get_data()['page_fingerprint'] ?? '');
 wp_update_post(['ID' => $tid, 'post_status' => 'draft']); $v = McpReview::listFor($au, 5)[0];
 ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $scr2 = (string) ob_get_clean(); unset($_GET['page']);
 wp_update_post(['ID' => $tid, 'post_status' => $was]);
 ok(($v['live_url'] ?? 'x') === '' && str_contains($scr2, 'no longer published') && !str_contains($scr2, 'Live page (what visitors get now)'), 'a target that is not published has no live address or live frame, and the screen says approving will not work');
-ok(get_post_status($tid) === $was && call('GET', '/mcp/revisions/' . $acid)->get_data()['page_fingerprint'] === $fp0, 'and putting it back leaves the revision draft unchanged');
+ok($fp0 !== '' && get_post_status($tid) === $was && call('GET', '/mcp/revisions/' . $acid)->get_data()['page_fingerprint'] === $fp0, 'and putting it back leaves the revision draft unchanged');
 
 $out = McpReview::decide($arid, true, 'self', $au);
 ok(!is_wp_error($out) && $out['status'] === 'approved' && get_post($auPost)->post_content === $para('Author post new'), 'an author may approve their own post (WordPress lets them publish it): ' . json_encode($out['result'] ?? $out));

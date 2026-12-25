@@ -146,5 +146,5 @@ ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (strin
 ok(str_contains($screen, 'cache invalidation ran for page #' . $page2) && str_contains($screen, 'at least one layer was seen to be cleared') && !str_contains($screen, 'Cache cleared'), 'the screen words the outcome from what was seen');
 wp_set_current_user($admin);
 ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
-ok(str_contains($screen, 'Page cache cleared') && str_contains($screen, 'post #' . $page2), 'the audit log names the page, not a person');
+ok(str_contains($screen, 'Page cache clear run') && str_contains($screen, 'post #' . $page2), 'the audit log names the page, not a person');
 echo "ALL OK\n";
