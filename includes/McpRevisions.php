@@ -350,7 +350,7 @@ final class McpRevisions
             'editable' => self::editableState($state, $candidateId), 'review_request' => self::requestSummary($candidateId), 'live_page_changed_since' => (bool) ($got['stale'] ?? false),
             'needs_recovery' => (bool) ($got['needs_recovery'] ?? false),
             'page_fingerprint' => $candidate ? McpRestController::fingerprint($candidate) : '', 'changes' => $rows, 'changes_truncated' => count((array) ($got['changes'] ?? [])) > self::SHOWN_ROWS,
-            'preview_url' => (string) ($got['preview_url'] ?? ''), 'live_url' => (string) ($got['original_url'] ?? ''),
+            'live_url' => (string) ($got['original_url'] ?? ''),
             'history' => array_values(array_map(static fn(array $e): array => ['event' => (string) ($e['event'] ?? ''), 'at' => (string) ($e['at'] ?? ''), 'comment' => self::shown($e['comment'] ?? '')], array_filter(array_slice((array) ($got['ledger'] ?? []), -20), 'is_array'))),
             'next' => 'Edit this draft with read_page (page_id = revision_id) then prepare_draft and apply_draft (page_id = revision_id, fingerprint = page_fingerprint). The live page is not changed. When the person agrees the draft is ready, use request_publish_revision to ask for a review. You cannot make it live or approve it: a person who can publish this page does that on the site.',
         ];

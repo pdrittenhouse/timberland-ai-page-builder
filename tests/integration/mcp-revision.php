@@ -120,7 +120,7 @@ $as($ed, 'rev_editor', $s1);
 
 // ---- Reading it.
 $rd = call('GET', '/mcp/revisions/' . $cid)->get_data();
-ok($rd['revision_id'] === $cid && $rd['state'] === 'draft' && $rd['live_page_changed_since'] === false && $rd['changes'] === [] && is_string($rd['preview_url']) && $rd['page_fingerprint'] !== '', 'read_revision reports a draft with no changes yet');
+ok($rd['revision_id'] === $cid && $rd['state'] === 'draft' && $rd['live_page_changed_since'] === false && $rd['changes'] === [] && !array_key_exists('preview_url', $rd) && $rd['page_fingerprint'] !== '', 'read_revision reports a draft with no changes yet');
 
 // ---- Editing the copy through the ordinary draft tools.
 $fp = $rd['page_fingerprint'];

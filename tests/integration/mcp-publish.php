@@ -95,6 +95,7 @@ ok(is_wp_error(McpReview::decide($rid, true, '', $co)) && McpReview::listFor($co
 wp_set_current_user($admin);
 ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
 ok(str_contains($screen, 'This makes a page LIVE') && str_contains($screen, 'fresh-launch-page') && str_contains($screen, 'Approve and publish'), 'the screen says it makes a page live, shows the address, and offers Approve and publish');
+ok(substr_count($screen, '<iframe') === 1 && str_contains($screen, 'Look at the draft here') && str_contains($screen, 'Draft (what approving publishes)') && !str_contains($screen, 'Live page (what visitors get now)') && strpos($screen, 'Preview the draft') < strpos($screen, 'taipb-compare'), 'a new page gets one frame (the draft), after its own preview link, and no live frame');
 
 // ---- A change after the request: nothing is published.
 $as($ed, 'pd_editor', $sEd);

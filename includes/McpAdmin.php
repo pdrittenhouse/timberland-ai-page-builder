@@ -481,12 +481,12 @@ final class McpAdmin
                 $o .= '<p><strong>This replaces a LIVE page.</strong> Approving publishes exactly the version shown here, as you.'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the revision draft</a>' : '') . '</p>';
             }
-            if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
-                $o .= self::compareBlock($r);
-            }
             if (($r['kind'] ?? '') === 'publish' && $open) {
                 $o .= '<p><strong>This makes a page LIVE</strong>' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving publishes the draft as it is now, as you, if it has not changed since it was requested (the text above is only a short excerpt: use the preview to see all of it).'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
+            }
+            if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
+                $o .= self::compareBlock($r);
             }
             if ($open && $r['can_decide']) {
                 $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply') . '</button>')
@@ -532,7 +532,9 @@ final class McpAdmin
             . '<iframe title="' . esc_attr($title) . '" src="' . esc_url($src) . '" loading="lazy" referrerpolicy="no-referrer" sandbox="allow-scripts" style="width:100%;height:560px;border:1px solid #c3c4c7;background:#fff"></iframe></figure>';
         $o = '<details class="taipb-compare"><summary>' . ($live !== '' ? 'Compare side by side (live page and revision draft)' : 'Look at the draft here') . '</summary><div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:8px">'
             . ($live !== '' ? $frame('Live page (what visitors get now)', $live) : '') . $frame($live !== '' ? 'Revision draft (what approving publishes)' : 'Draft (what approving publishes)', $prev) . '</div>'
-            . '<p class="description">To look at with your own eyes. Nothing here compares the two for you or says the page is right. The preview shows a notice bar, so it is a little taller; the site\'s search-engine head, widgets and menus come from the live page; and a block that the site caches can look different in a preview. If the preview shows the live content, it did not open as a preview in your session: open it with the link above.</p></details>';
+            . '<p class="description">To look at with your own eyes. Nothing here compares the two for you or says the page is right. Fonts and interactive blocks may not load inside these frames; use the links to see the real page.'
+            . ($live !== '' ? ' The preview shows a notice bar, so it is a little taller; the site\'s search-engine head, widgets and menus come from the live page; and a block that the site caches can look different in a preview. If the preview shows the live content, it did not open as a preview in your session: open it with the link above.' : ' This page is not live yet, so there is nothing to put next to it.')
+            . '</p></details>';
         return $o;
     }
 

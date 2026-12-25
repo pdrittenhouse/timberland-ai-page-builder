@@ -134,7 +134,7 @@ Timberland Extended covers `page` and `post`; `McpRevisions::types()` is Extende
 
 ### Looking at the live page and the revision draft side by side (Phase 9, V1)
 
-An open revision or publish request on the review screen has a collapsed "Compare side by side" section: the live page and the draft preview in two frames. It is for a person to look at; nothing compares the two or says the page is right, and approving is still a separate decision. The frames are sandboxed without `allow-same-origin`, so a framed page cannot reach the admin screen. The preview address is signed for the signed-in session that views the screen, so it works only there (in another session Extended shows the live page; the screen says so). Neither address is ever sent to an AI client.
+An open revision or publish request on the review screen has a collapsed "Compare side by side" section: the live page and the draft preview in two frames. It is for a person to look at; nothing compares the two or says the page is right, and approving is still a separate decision. The frames are sandboxed without `allow-same-origin`, so a framed page cannot reach the admin screen. The preview address is signed for the signed-in session that views the screen, so it works only there (in another session Extended shows the live page; the screen says so). The signed preview address is never sent to an AI client (`read_revision` and the review routes leave it out); the live address is public and may be.
 
 ### The recorded policy state (Phase 7, S1b)
 
