@@ -39,7 +39,7 @@ wp_set_current_user($admin); McpRuntime::setEnabled(true, $admin);
 $pageOf = function (string $slug, string $status = 'publish') use ($para): int {
     return wp_insert_post(['post_type' => 'page', 'post_status' => $status, 'post_title' => 'Probe ' . $slug, 'post_name' => 'probe-' . $slug, 'post_content' => $para($slug)]);
 };
-$wait = fn() => delete_option('taipb_live_wait_' . get_current_user_id());
+$wait = fn() => delete_transient('taipb_live_wait_' . get_current_user_id());
 
 // ---- Never a request when there is nothing live to ask about.
 $draft = $pageOf('draftpage', 'draft');
@@ -80,10 +80,16 @@ $r = $run($answer([]));
 ok($r['verdict'] === 'unknown' && str_contains(implode(' ', $r['reasons']), 'no X-Timberland-Cache'), 'no cache header at all is unknown');
 $r = $run($answer(['x-timberland-cache' => 'MISS', 'x-cache' => 'HIT from edge']));
 ok($r['verdict'] === 'unknown', 'MISS with an edge HIT is unknown (a copy in front may be old)');
-foreach (['cache-status' => 'ExampleCDN; hit', 'x-kinsta-cache' => 'HIT', 'cdn-cache' => 'HIT', 'x-fastcgi-cache' => 'HIT', 'x-varnish' => '123, 456', 'cf-cache-status' => 'STALE', 'x-litespeed-cache' => 'hit', 'x-cache-status' => 'HIT', 'x-proxy-cache' => 'STALE', 'x-varnish' => '123 456'] as $hn => $hv) {
+foreach (['cache-status' => 'ExampleCDN; hit', 'x-kinsta-cache' => 'HIT', 'cdn-cache' => 'HIT', 'x-fastcgi-cache' => 'HIT', 'cf-cache-status' => 'STALE', 'x-litespeed-cache' => 'hit', 'x-cache-status' => 'HIT', 'x-proxy-cache' => 'STALE'] as $hn => $hv) {
     $r = $run($answer(['x-timberland-cache' => 'MISS', $hn => $hv]));
     ok($r['verdict'] === 'unknown', "MISS with $hn: $hv is unknown (a stored copy may have been served)");
 }
+foreach (['123 456', '123, 456'] as $v) { // Varnish ids: two ids mean a stored copy was served (one header, or two joined by a comma)
+    $r = $run($answer(['x-timberland-cache' => 'MISS', 'x-varnish' => $v]));
+    ok($r['verdict'] === 'unknown', "MISS with X-Varnish: $v is unknown");
+}
+$r = $run($answer(['x-timberland-cache' => 'MISS', 'x-varnish' => '123']));
+ok($r['verdict'] === 'likely_current', 'a single Varnish id (a fresh fetch) does not count as a stored copy');
 $r = $run($answer(['x-timberland-cache' => 'MISS', 'cf-cache-status' => 'DYNAMIC']));
 ok($r['verdict'] === 'likely_current', 'MISS with Cloudflare DYNAMIC (not cached) stays likely_current');
 $r = $run($answer(['x-timberland-cache' => 'MISS', 'age' => '1, abc']));

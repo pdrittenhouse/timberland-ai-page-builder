@@ -146,6 +146,10 @@ ob_start(); set_current_screen('dashboard'); $_GET['page'] = McpAdmin::SLUG; Mcp
 ok(str_contains($screen2, 'Check what visitors see') && str_contains($screen2, 'live_check'), 'an approved publish offers the read-only live check on the screen');
 ok(str_contains($screen2, 'Clear this page') && str_contains($screen2, 'cache_clear') && str_contains($screen2, 'A CDN or host cache is not touched'), 'and the human-only cache clear, saying what it does not touch');
 wp_set_current_user($ed2);
+wp_set_current_user($admin);
+ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen3 = (string) ob_get_clean(); unset($_GET['page']);
+ok(str_contains($screen3, 'Page published (draft made live)') && str_contains($screen3, 'post #' . $pid), 'the audit log names the published page (post #id), not a person');
+wp_set_current_user($ed2);
 $again = McpReview::decide($rid5, true, '', $ed2);
 ok(is_wp_error($again) && get_post($pid)->post_status === 'publish', 'approving twice does nothing more');
 $as($ed, 'pd_editor', $sEd);

@@ -15,6 +15,7 @@ defined('ABSPATH') || exit;
 final class McpPublish
 {
     private const MADE = 'taipb_mcp_made_';
+    /** Only pages are ever marked (new drafts over MCP are pages), so the post entry is not reachable here; it is kept because McpLive and McpCacheClear use supportsType() for post revisions too. */
     private const TYPES = ['page', 'post'];
     private const STATES = ['draft', 'pending'];
     private const SHOWN = 400;
@@ -156,7 +157,7 @@ final class McpPublish
      * @param array<string,mixed> $row the review row, already claimed (status approving, decided_by = reviewer)
      * @return array<string,mixed>|\WP_Error
      */
-    public static function publish(array $row, int $reviewer, string $note)
+    public static function publish(array $row, int $reviewer)
     {
         $record = @unserialize((string) $row['record'], ['allowed_classes' => false]);
         $postId = is_array($record) ? (int) ($record['post'] ?? 0) : 0;

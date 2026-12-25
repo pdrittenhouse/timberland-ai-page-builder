@@ -76,7 +76,7 @@ $wpdbRow = $wpdb->get_row("SELECT event, subject_id, actor_id, detail FROM {$wpd
 ok(is_array($wpdbRow) && (int) $wpdbRow['subject_id'] === $p && (int) $wpdbRow['actor_id'] === $ed && str_contains($wpdbRow['detail'], 'stored page copies for this page 1->0'), 'the clear is recorded in the audit log with what was observed');
 
 // ---- Nothing stored: reported as such, not as cleared.
-delete_option('taipb_cache_wait_' . $p);
+delete_transient('taipb_cache_wait_' . $p);
 wp_set_current_user($admin);
 $r2 = McpCacheClear::clear($p, $admin);
 ok(!is_wp_error($r2) && array_column($r2['layers'], 'result')[0] === 'nothing stored', 'when nothing was stored the result says "nothing stored", not "cleared"');
@@ -126,7 +126,7 @@ wp_set_current_user($ed);
 ok($form($post($approved, 'bad', $blog)) === 'died' && $stored($page2) && $audits() === $before, 'a bad nonce is refused and nothing is cleared');
 ok($form($post($approved, $nonce($approved), $blog + 1)) === 'died' && $stored($page2), 'a form from another site is refused');
 ok($form($post($approved, wp_create_nonce('taipb_mcp_live_check_' . $approved), $blog)) === 'died' && $stored($page2), 'a nonce for another action is refused');
-ok($form($post($pendingR, $nonce($pendingR), $blog)) === 'redirected' && $stored($page2) && ($n = get_transient('taipb_mcp_notice_' . $ed))['ok'] === false && $audits() === $before, 'a request that is not approved cannot be used (an error notice, nothing cleared)');
+ok($form($post($pendingR, $nonce($pendingR), $blog)) === 'redirected' && $stored($page2) && get_transient('taipb_mcp_notice_' . $ed)['ok'] === false && $audits() === $before, 'a request that is not approved cannot be used (an error notice, nothing cleared)');
 ok($form($post($declined, $nonce($declined), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'neither can a declined one');
 wp_set_current_user($co);
 ok($form($post($approved, $nonce($approved), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'someone who cannot see the request cannot clear from it');
@@ -136,11 +136,14 @@ ok($form($post($approved, $nonce($approved), $blog)) === 'redirected' && $stored
 $wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => $page2]); clean_post_cache($page2);
 $kindOther = $file($page2, 'approved', $ed); $wpdb->update($table, ['kind' => 'draft'], ['id' => $kindOther]);
 ok($form($post($kindOther, $nonce($kindOther), $blog)) === 'redirected' && $stored($page2) && $audits() === $before, 'an approved request of another kind is refused');
-// A person who can see the request but cannot publish the page: another editor can; an author requester cannot see an editor's
+// A requester who can see their own approved request but cannot publish the page (a contributor): refused, nothing cleared.
+wp_set_current_user($co);
+$mine = $file($page2, 'approved', $co);
+ok($form($post($mine, $nonce($mine), $blog)) === 'redirected' && $stored($page2) && $audits() === $before && get_transient('taipb_mcp_notice_' . $co)['ok'] === false, 'a requester who cannot publish the page cannot clear its cache from their own request');
+wp_set_current_user($ed);
 ok($form($post($approved, $nonce($approved), $blog)) === 'redirected' && !$stored($page2) && $audits() === $before + 1 && get_transient('taipb_mcp_notice_' . $ed)['ok'] === true && is_array(get_transient('taipb_mcp_cache_' . $ed)), 'the right person, with a good form on an approved publish, clears: the result is kept for the screen and one audit row written');
 ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
 ok(str_contains($screen, 'cache invalidation ran for page #' . $page2) && str_contains($screen, 'at least one layer was seen to be cleared') && !str_contains($screen, 'Cache cleared'), 'the screen words the outcome from what was seen');
-$rows = $wpdb->get_var("SELECT detail FROM {$wpdb->prefix}taipb_mcp_audit WHERE event = 'cache_cleared' ORDER BY id DESC LIMIT 1");
 wp_set_current_user($admin);
 ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screen = (string) ob_get_clean(); unset($_GET['page']);
 ok(str_contains($screen, 'Page cache cleared') && str_contains($screen, 'post #' . $page2), 'the audit log names the page, not a person');

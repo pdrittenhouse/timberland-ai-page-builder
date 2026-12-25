@@ -127,7 +127,7 @@ $lp = call('GET', '/mcp/pages', ['type' => 'page'])->get_data();
 ok(($lp['pages'] ?? []) === [], 'find_pages type=page lists nothing for an author');
 ok(code(call('GET', '/mcp/pages/' . $page)) !== '' , 'read_page of a page is refused for an author');
 $rowPat = ['kind' => 'pattern', 'op' => 'create', 'requester_id' => $ed, 'target_id' => 0];
-ok(McpReview::canDecide($au, ['kind' => 'wp_block', 'op' => 'create', 'requester_id' => $au, 'target_id' => 0]) === false && McpReview::canDecide($au, ['kind' => 'draft', 'op' => 'create', 'requester_id' => $au, 'target_id' => 0]) === false, 'an author cannot decide a pattern or page-draft request, not even their own');
+ok(McpReview::canDecide($au, ['kind' => 'pattern', 'op' => 'create', 'requester_id' => $au, 'target_id' => 0, 'status' => 'pending']) === false && McpReview::canDecide($au, ['kind' => 'draft', 'op' => 'create', 'requester_id' => $au, 'target_id' => 0]) === false, 'an author cannot decide a pattern or page-draft request, not even their own');
 // Extended's revision drafts off: authors lose the surface.
 wp_set_current_user($admin);
 update_option('timberland_extended_revisions', array_merge((array) get_option('timberland_extended_revisions', []), ['enabled' => false]));

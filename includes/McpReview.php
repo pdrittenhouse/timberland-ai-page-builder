@@ -310,7 +310,7 @@ final class McpReview
             return self::notOpen(self::byId($id) ?? $row);
         }
         try {
-            $outcome = $row['kind'] === 'revision' ? McpRevisions::publish($row, $reviewer, $note) : ($row['kind'] === 'publish' ? McpPublish::publish($row, $reviewer, $note) : self::execute($row));
+            $outcome = $row['kind'] === 'revision' ? McpRevisions::publish($row, $reviewer, $note) : ($row['kind'] === 'publish' ? McpPublish::publish($row, $reviewer) : self::execute($row));
         } catch (\Throwable $e) {
             if ($row['kind'] === 'revision') {
                 McpRevisions::releaseIfInReview((int) $row['impact_digest'], 'The approval failed unexpectedly; sent back.'); // only a copy still waiting for review; never one that was approved or is being applied

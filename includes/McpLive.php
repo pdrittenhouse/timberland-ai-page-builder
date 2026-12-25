@@ -57,12 +57,10 @@ final class McpLive
             return $out;
         }
         $key = 'taipb_live_wait_' . $viewer; // a simple limit, not a lock: two checks landing together may both pass (at most a couple of requests to this site itself)
-        if (!add_option($key, time(), '', false)) {
-            if (time() - (int) get_option($key, 0) < self::WAIT) {
-                return new \WP_Error('taipb_mcp_rate_limited', 'A live check was made a moment ago. Wait ' . self::WAIT . ' seconds and try again.', ['status' => 429]);
-            }
-            update_option($key, time(), false);
+        if (get_transient($key) !== false) { // a transient: it expires by itself, so nothing piles up
+            return new \WP_Error('taipb_mcp_rate_limited', 'A live check was made a moment ago. Wait ' . self::WAIT . ' seconds and try again.', ['status' => 429]);
         }
+        set_transient($key, time(), self::WAIT);
         $out['url'] = $url;
         $probe = self::fetch($url);
         [$out['verdict'], $out['reasons']] = self::judge($probe, $saved, $post);

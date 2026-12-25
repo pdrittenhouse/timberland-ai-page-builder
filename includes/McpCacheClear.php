@@ -43,10 +43,10 @@ final class McpCacheClear
             return new \WP_Error('taipb_cache_forbidden', 'You cannot clear the cache of this page (it must be published and you must be able to publish it).', ['status' => 403]);
         }
         $key = 'taipb_cache_wait_' . $postId;
-        if (time() - (int) get_option($key, 0) < self::WAIT) {
+        if (get_transient($key) !== false) {
             return new \WP_Error('taipb_cache_rate_limited', 'This page\'s cache was cleared a moment ago. Wait ' . self::WAIT . ' seconds and try again.', ['status' => 429]);
         }
-        update_option($key, time(), false);
+        set_transient($key, time(), self::WAIT);
         $before = self::observe($postId);
         call_user_func([self::CACHE, 'clear_post_cache'], $postId);
         $after = self::observe($postId);
