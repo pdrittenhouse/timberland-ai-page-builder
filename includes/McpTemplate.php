@@ -62,7 +62,11 @@ final class McpTemplate
         if (!in_array($post->post_status, self::STATES, true)) {
             return new \WP_Error('taipb_mcp_template_state', 'The template of a page that is "' . $post->post_status . '" cannot be changed from here (a scheduled, private or trashed page is left alone).', ['status' => 409]);
         }
-        if ($post->post_status === 'publish' && McpPublish::isScheduled($post)) {
+        $gmtDate = (string) $post->post_date_gmt;
+        if ($gmtDate === '' || $gmtDate === '0000-00-00 00:00:00') {
+            $gmtDate = (string) get_gmt_from_date((string) $post->post_date); // a published page with no GMT date gets one worked out from its local date on save
+        }
+        if ($post->post_status === 'publish' && $gmtDate !== '' && strtotime($gmtDate . ' UTC') > time()) {
             return new \WP_Error('taipb_mcp_template_state', 'This page is published but carries a future date; saving it would take it offline, so it is left alone. Fix its date in WordPress first.', ['status' => 409]);
         }
         $wanted = trim($wanted);
@@ -204,9 +208,6 @@ final class McpTemplate
         if (!$after || $after->post_status !== $plan['post']->post_status || $after->post_name !== $plan['post']->post_name) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed more than the template (the page is now "' . ($after ? $after->post_status : 'gone') . '"). Check the page before asking again.', ['status' => 502]);
         }
-        if (McpPublish::textChanged($plan['post'], $after)) {
-            return new \WP_Error('taipb_mcp_template_failed', 'WordPress changed the text of the page while saving the template. Check the page before asking again.', ['status' => 502]);
-        }
         if (self::current($postId) !== $wanted) {
             return new \WP_Error('taipb_mcp_template_failed', 'WordPress did not apply the template (the page uses "' . self::current($postId) . '"). Check the page before asking again.', ['status' => 502]);
         }
@@ -214,6 +215,6 @@ final class McpTemplate
         $live = $plan['post']->post_status === 'publish';
         return ['changed' => true, 'page_id' => $postId, 'template' => $wanted, 'template_name' => $plan['wanted_name'], 'previous' => $plan['current'], 'previous_name' => $plan['current_name'], 'live' => $live,
             'live_url' => $live ? (string) get_permalink($postId) : '',
-            'message' => 'The page now uses "' . $plan['wanted_name'] . '" (was "' . $plan['current_name'] . '").' . ($live ? ' It is live now. To go back, ask for "' . $plan['current'] . '".' : ' The page is not live yet; the template shows when it is published.')];
+            'message' => 'The page now uses "' . $plan['wanted_name'] . '" (was "' . $plan['current_name'] . '").' . ($live ? ' It is live now. To go back, ask for "' . $plan['current'] . '".' : ' The page is not live yet; the template shows when it is published.') . McpPublish::textNote($plan['post'], $after)];
     }
 }

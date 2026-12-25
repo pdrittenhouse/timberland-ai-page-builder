@@ -59,7 +59,7 @@ final class McpPublish
         foreach (['post_content', 'post_title', 'post_excerpt', 'post_content_filtered'] as $field) {
             $value = (string) $post->$field;
             $saved = (string) wp_unslash(sanitize_post_field($field, wp_slash($value), (int) $post->ID, 'db'));
-            if (trim($saved) !== trim($value)) {
+            if ($saved !== $value) {
                 return true;
             }
         }
@@ -69,16 +69,19 @@ final class McpPublish
     /** True when the saved text of a post is not what it was before the write. */
     public static function textChanged(\WP_Post $before, ?\WP_Post $after): bool
     {
-        return !$after || $after->post_content !== $before->post_content || $after->post_title !== $before->post_title || $after->post_excerpt !== $before->post_excerpt;
+        return !$after || $after->post_content !== $before->post_content || $after->post_title !== $before->post_title || $after->post_excerpt !== $before->post_excerpt || $after->post_content_filtered !== $before->post_content_filtered;
+    }
+
+    /** What to add to an outcome when the save changed the page's text (a filter or another plugin did it); never an error once the status is right. */
+    public static function textNote(\WP_Post $before, ?\WP_Post $after): string
+    {
+        return self::textChanged($before, $after) ? ' Note: WordPress (a filter or another plugin) changed the text of the page while saving it. Check the page.' : '';
     }
 
     /** True when the draft carries a date in the future (WordPress would schedule it instead of publishing it). */
     public static function isScheduled(\WP_Post $post): bool
     {
         $gmt = (string) $post->post_date_gmt;
-        if (($gmt === '' || $gmt === '0000-00-00 00:00:00') && (string) $post->post_date !== '' && (string) $post->post_date !== '0000-00-00 00:00:00') {
-            $gmt = (string) get_gmt_from_date((string) $post->post_date);
-        }
         return $gmt !== '' && $gmt !== '0000-00-00 00:00:00' && strtotime($gmt . ' UTC') > time();
     }
 
@@ -315,16 +318,13 @@ final class McpPublish
         }
         clean_post_cache($postId);
         $after = get_post($postId);
-        if (self::textChanged($plan['post'], $after)) {
-            return new \WP_Error('taipb_mcp_publish_failed', 'WordPress changed the text of the page while publishing it. Check the page before asking again.', ['status' => 502]);
-        }
         if (!$after || $after->post_status !== 'publish') {
             return new \WP_Error('taipb_mcp_publish_failed', 'WordPress did not publish the page (it is "' . ($after ? $after->post_status : 'gone') . '"). Check its state before asking again.', ['status' => 502]);
         }
         $differs = $after->post_name !== $plan['slug'];
         McpAccess::audit('page_published', $postId, $reviewer, 'request ' . substr((string) $row['id'], 0, 8));
         return ['published' => true, 'page_id' => $postId, 'live_url' => (string) get_permalink($postId), 'slug' => (string) $after->post_name,
-            'message' => $differs ? 'Published, but at a different address than was shown ("' . $after->post_name . '" instead of "' . $plan['slug'] . '"). Check it.' : 'The page is now published at ' . get_permalink($postId) . '.'];
+            'message' => ($differs ? 'Published, but at a different address than was shown ("' . $after->post_name . '" instead of "' . $plan['slug'] . '"). Check it.' : 'The page is now published at ' . get_permalink($postId) . '.') . self::textNote($plan['post'], $after)];
     }
 
     /**
@@ -342,14 +342,11 @@ final class McpPublish
         }
         clean_post_cache($postId);
         $after = get_post($postId);
-        if (self::textChanged($plan['post'], $after)) {
-            return new \WP_Error('taipb_mcp_publish_failed', 'WordPress changed the text of the page while saving the schedule. Check the page before asking again.', ['status' => 502]);
-        }
         if ($after && $after->post_status === 'publish') { // WordPress turns a date that is under a minute away into an immediate publish: say so, never "nothing was published"
             McpAccess::audit('page_published', $postId, $reviewer, 'request ' . substr($requestId, 0, 8) . ' (time too close: published at once)');
             $earlyDiffers = $after->post_name !== $plan['slug'];
             return ['published' => true, 'scheduled' => false, 'early' => true, 'page_id' => $postId, 'live_url' => (string) get_permalink($postId), 'slug' => (string) $after->post_name,
-                'message' => 'The scheduled time was too close, so WordPress published the page immediately instead of scheduling it. It is live at ' . get_permalink($postId) . '.' . ($earlyDiffers ? ' The address is "' . $after->post_name . '", a different address than was shown ("' . $plan['slug'] . '"). Check it.' : '')];
+                'message' => 'The scheduled time was too close, so WordPress published the page immediately instead of scheduling it. It is live at ' . get_permalink($postId) . '.' . ($earlyDiffers ? ' The address is "' . $after->post_name . '", a different address than was shown ("' . $plan['slug'] . '"). Check it.' : '') . self::textNote($plan['post'], $after)];
         }
         if (!$after || $after->post_status !== 'future' || strtotime((string) $after->post_date_gmt . ' UTC') !== $at) {
             return new \WP_Error('taipb_mcp_publish_failed', 'WordPress did not schedule the page as asked (it is "' . ($after ? $after->post_status : 'gone') . '"). Check its state before asking again.', ['status' => 502]);
@@ -364,7 +361,7 @@ final class McpPublish
         }
         McpAccess::audit('page_scheduled', $postId, $reviewer, 'request ' . substr($requestId, 0, 8) . ' for ' . gmdate('c', $at));
         $differs = $after->post_name !== $plan['slug'];
-        $tail = 'WordPress will publish it on ' . self::describeWhen($at) . ' at ' . $plan['url'] . '.' . ($differs ? ' The address will be "' . $after->post_name . '", not "' . $plan['slug'] . '". Check it.' : '') . ($notes === [] ? '' : ' ' . implode(' ', $notes));
+        $tail = 'WordPress will publish it on ' . self::describeWhen($at) . ' at ' . $plan['url'] . '.' . ($differs ? ' The address will be "' . $after->post_name . '", not "' . $plan['slug'] . '". Check it.' : '') . ($notes === [] ? '' : ' ' . implode(' ', $notes)) . self::textNote($plan['post'], $after);
         return ['published' => false, 'scheduled' => true, 'page_id' => $postId, 'publish_at' => gmdate('Y-m-d\TH:i:s\Z', $at), 'publish_at_text' => self::describeWhen($at), 'live_url' => '', 'planned_url' => $plan['url'], 'slug' => (string) $after->post_name,
             'message' => 'Scheduled. The page is not live yet. ' . $tail, 'tail' => $tail];
     }

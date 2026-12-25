@@ -211,6 +211,22 @@ remove_filter('user_has_cap', $noRaw, 99);
 ok(!is_wp_error($oKp) && $oKp['status'] === 'pending' && str_contains(json_encode($oKp['result']), 'taipb_mcp_content_filtered') && get_post($kp)->post_status === 'draft' && str_contains((string) get_post($kp)->post_content, '<script>'), 'publish by a reviewer who would strip the page\'s HTML is refused and the request waits');
 ok(!is_wp_error($oKs) && $oKs['status'] === 'pending' && get_post($ks)->post_status === 'draft' && str_contains(json_encode($oKs['result']), 'taipb_mcp_content_filtered'), 'scheduling by such a reviewer is refused too');
 ok(!is_wp_error($oKt) && $oKt['status'] === 'pending' && get_post($kt)->post_status === 'draft' && get_post($kt)->post_title === 'H<sub>2</sub>O guide', 'a title the save would change (tags kses removes from titles) is refused too');
+// a reviewer who may keep the HTML approves the same script page: it publishes with the script intact
+wp_set_current_user($admin); $oKp2 = McpReview::decide($rKp, true, '', $admin);
+ok(!is_wp_error($oKp2) && $oKp2['status'] === 'approved' && get_post($kp)->post_status === 'publish' && str_contains((string) get_post($kp)->post_content, '<script>'), 'a person with the unfiltered_html right publishes the same page, script intact');
+// another plugin rewrites the title during the save: the page is live, so the outcome is a success with a note, not "not published"
+$as($ed, 'pd_editor', $sEd); $tx = $make('Text rewritten', 'tx'); $rTx = (string) $ask($tx, null)->get_data()['request_id'];
+$rew = static function (array $d): array { $d['post_title'] .= ' (rewritten)'; return $d; }; add_filter('wp_insert_post_data', $rew, 99);
+wp_set_current_user($admin); $oTx = McpReview::decide($rTx, true, '', $admin);
+remove_filter('wp_insert_post_data', $rew, 99);
+ok(!is_wp_error($oTx) && $oTx['status'] === 'approved' && get_post($tx)->post_status === 'publish' && str_contains((string) $oTx['result']['message'], 'changed the text of the page'), 'if a filter changes the text while publishing, the page is reported live with a note');
+// the real clock: WordPress publishes at the approved time itself, the date stays as approved
+$as($ed, 'pd_editor', $sEd); $ar = $make('Arrived on time', 'ar'); $rAr = (string) $ask($ar, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
+wp_set_current_user($ed2); McpReview::decide($rAr, true, '', $ed2);
+$wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => $ar]); clean_post_cache($ar);
+wp_set_current_user($admin); ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenAr = (string) ob_get_clean(); unset($_GET['page']);
+$bitA = strpos($screenAr, 'id="review-' . $rAr . '"'); $chunkA = substr($screenAr, $bitA, (int) (strpos($screenAr, 'class="taipb-review"', $bitA + 10) ?: strlen($screenAr)) - $bitA);
+ok(str_contains($chunkA, 'The scheduled time arrived and WordPress published the page'), 'when the page is published with the approved date the screen says the time arrived');
 // ---- WordPress itself performs the publish when the time comes.
 $wpdb->update($wpdb->posts, ['post_date' => gmdate('Y-m-d H:i:s', time() - 120), 'post_date_gmt' => gmdate('Y-m-d H:i:s', time() - 120)], ['ID' => $page]); // the moment arrives
 clean_post_cache($page);

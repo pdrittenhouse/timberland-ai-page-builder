@@ -541,7 +541,7 @@ final class McpAdmin
             if (!$open && $r['reviewer_note'] !== '') {
                 $o .= '<p>Note: ' . esc_html($r['reviewer_note']) . '</p>';
             }
-            if (!$open && is_array($r['result']) && isset($r['result']['message'])) {
+            if ((!$open || $r['status'] === 'pending') && is_array($r['result']) && isset($r['result']['message'])) {
                 $o .= '<p>' . esc_html((string) $r['result']['message']) . '</p>';
             }
             $o .= '</div>';
