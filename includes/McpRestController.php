@@ -74,6 +74,7 @@ final class McpRestController
             'page_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1]]]);
         register_rest_route(self::NAMESPACE, '/mcp/revisions/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_revision_request'], 'permission_callback' => $gate]);
         register_rest_route(self::NAMESPACE, '/mcp/drafts/(?P<id>\d+)/request-publish', ['methods' => 'POST', 'callback' => [$this, 'handle_publish_request'], 'permission_callback' => $pageGate, 'args' => ['publish_at' => ['type' => 'string', 'required' => false, 'maxLength' => 40]]]);
+        register_rest_route(self::NAMESPACE, '/mcp/pages/(?P<id>\d+)/request-template', ['methods' => 'POST', 'callback' => [$this, 'handle_template_request'], 'permission_callback' => $gate, 'args' => ['template' => ['type' => 'string', 'required' => true, 'minLength' => 1, 'maxLength' => 200]]]);
         $get('/mcp/pages/(?P<id>\d+)/live', 'handle_live');
         $get('/mcp/revisions/(?P<id>\d+)', 'handle_revision');
         $get('/mcp/reviews', 'handle_reviews');
@@ -128,7 +129,7 @@ final class McpRestController
             'not_run' => [
                 'rendered or visual comparison of a draft: no production-capable preview exists, so it is not offered',
                 'interpreting an image: needs a model call, which this connection never makes; use the client\'s own model on the image (find_media gives its address)',
-                'publishing a page without a person approving it, deleting, or directly changing a published page: not offered (a draft can be put up for publishing, or for publishing at a set time, and a person approves that on the site)',
+                'publishing a page without a person approving it, deleting, or directly changing a published page: not offered (a draft can be put up for publishing, or for publishing at a set time, and a page\'s template can be changed, each only as a request that a person approves on the site)',
             ],
         ]);
     }
@@ -191,7 +192,7 @@ final class McpRestController
             'content_chars' => mb_strlen($content), 'content_truncated' => $truncated,
             'locked_by_someone_else' => self::lockedByAnother($post->ID),
             'template' => (string) get_post_meta($post->ID, '_wp_page_template', true),
-        ]);
+        ] + (McpRevisions::isCandidate($post->ID) ? [] : ['template_now' => McpTemplate::current($post->ID), 'templates_offered' => McpTemplate::available($post)]));
     }
 
     /** The editor's own "someone is editing" lock, read directly: core's helper only exists in wp-admin. */
@@ -395,6 +396,22 @@ final class McpRestController
         $out['pending_review'] = $waiting;
         $out['next'] = $waiting
             ? 'Nothing is live. A person who can publish this page must approve this request on the site (AI Page Builder > MCP Access). Tell the person it is waiting and ask them to have it reviewed; do not try to approve it yourself, and do not suggest approving it without a review. Use check_review to see the outcome.'
+            : 'This request is ' . $out['status'] . '; see result and reviewer_note.';
+        $response = $this->respond($out);
+        $response->set_status($waiting ? 202 : 200);
+        return $response;
+    }
+
+    public function handle_template_request(\WP_REST_Request $request): \WP_REST_Response|\WP_Error
+    {
+        $out = McpTemplate::request((int) $request->get_param('id'), (string) $request->get_param('template'));
+        if (is_wp_error($out)) {
+            return $out;
+        }
+        $waiting = in_array($out['status'], ['pending', 'approving', 'uncertain'], true);
+        $out['pending_review'] = $waiting;
+        $out['next'] = $waiting
+            ? 'Nothing is changed. A person who can edit this page must approve this request on the site (AI Page Builder > MCP Access). Tell the person it is waiting and ask them to have it reviewed; do not try to approve it yourself. Use check_review to see the outcome. If the page changes in the meantime the request fails and you must ask again.'
             : 'This request is ' . $out['status'] . '; see result and reviewer_note.';
         $response = $this->respond($out);
         $response->set_status($waiting ? 202 : 200);

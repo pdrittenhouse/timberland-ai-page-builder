@@ -244,7 +244,7 @@ final class McpReview
         }
         // WordPress's own split: everyone may decide their own request; deciding someone else's needs the "edit others" right (editors, administrators).
         if ((int) $row['requester_id'] !== $viewer) {
-            $kindType = in_array($row['kind'], ['revision', 'publish'], true) ? (string) get_post_type((int) $row['target_id']) : ($row['kind'] === 'draft' ? 'page' : 'wp_block');
+            $kindType = in_array($row['kind'], ['revision', 'publish', 'template'], true) ? (string) get_post_type((int) $row['target_id']) : ($row['kind'] === 'draft' ? 'page' : 'wp_block');
             $type = get_post_type_object($kindType !== '' ? $kindType : 'page');
             if (!$type || !user_can($user, (string) $type->cap->edit_others_posts)) {
                 return false;
@@ -260,6 +260,10 @@ final class McpReview
             $page = get_post($target);
             $type = $page ? get_post_type_object($page->post_type) : null;
             return $page && McpPublish::supportsType($page->post_type) && $type && user_can($user, 'edit_post', $target) && user_can($user, (string) $type->cap->publish_posts);
+        }
+        if ($row['kind'] === 'template') { // changing how an existing page is laid out: only someone who could edit that page themselves
+            $page = get_post($target);
+            return $page && McpPublish::supportsType($page->post_type) && user_can($user, 'edit_post', $target);
         }
         if ($row['kind'] === 'draft') {
             $create = (string) get_post_type_object('page')->cap->create_posts;
@@ -310,7 +314,7 @@ final class McpReview
             return self::notOpen(self::byId($id) ?? $row);
         }
         try {
-            $outcome = $row['kind'] === 'revision' ? McpRevisions::publish($row, $reviewer, $note) : ($row['kind'] === 'publish' ? McpPublish::publish($row, $reviewer) : self::execute($row));
+            $outcome = $row['kind'] === 'revision' ? McpRevisions::publish($row, $reviewer, $note) : ($row['kind'] === 'publish' ? McpPublish::publish($row, $reviewer) : ($row['kind'] === 'template' ? McpTemplate::apply($row, $reviewer) : self::execute($row)));
         } catch (\Throwable $e) {
             if ($row['kind'] === 'revision') {
                 McpRevisions::releaseIfInReview((int) $row['impact_digest'], 'The approval failed unexpectedly; sent back.'); // only a copy still waiting for review; never one that was approved or is being applied
@@ -454,7 +458,7 @@ final class McpReview
             'created_at' => (int) ($row['created_at'] ?? 0), 'expires_at' => (int) ($row['expires_at'] ?? 0), 'decided_by' => (int) ($row['decided_by'] ?? 0), 'decided_at' => (int) ($row['decided_at'] ?? 0),
             'reviewer_note' => (string) ($row['note'] ?? ''), 'result' => is_array($result) ? $result : null,
             'can_decide' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && $row !== [] && self::canDecide($viewer, $row),
-        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : '', 'live_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && get_post_status((int) ($row['target_id'] ?? 0)) === 'publish' ? (string) get_permalink((int) $row['target_id']) : ''] : (($row['kind'] ?? '') === 'publish' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? (string) get_preview_post_link((int) ($row['target_id'] ?? 0)) : '', 'final_url' => (string) ($detail['url'] ?? '')] + (isset($detail['publish_at']) ? ['publish_at' => gmdate('Y-m-d\TH:i:s\Z', (int) $detail['publish_at']), 'publish_at_text' => McpPublish::describeWhen((int) $detail['publish_at']), 'schedule_passed' => McpPublish::tooCloseToApprove((int) $detail['publish_at'])] : []) : []));
+        ] + (($row['kind'] ?? '') === 'revision' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? self::previewOf($row) : '', 'live_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) && get_post_status((int) ($row['target_id'] ?? 0)) === 'publish' ? (string) get_permalink((int) $row['target_id']) : ''] : (($row['kind'] ?? '') === 'template' ? ['final_url' => (string) ($detail['url'] ?? ''), 'template' => (string) ($detail['template'] ?? ''), 'template_name' => (string) ($detail['template_name'] ?? ''), 'template_before' => (string) ($detail['template_before'] ?? ''), 'template_before_name' => (string) ($detail['template_before_name'] ?? ''), 'page_status' => (string) ($detail['page_status'] ?? '')] : (($row['kind'] ?? '') === 'publish' ? ['preview_url' => in_array($row['status'] ?? '', ['pending', 'uncertain'], true) ? (string) get_preview_post_link((int) ($row['target_id'] ?? 0)) : '', 'final_url' => (string) ($detail['url'] ?? '')] + (isset($detail['publish_at']) ? ['publish_at' => gmdate('Y-m-d\TH:i:s\Z', (int) $detail['publish_at']), 'publish_at_text' => McpPublish::describeWhen((int) $detail['publish_at']), 'schedule_passed' => McpPublish::tooCloseToApprove((int) $detail['publish_at'])] : []) : [])));
     }
 
     /** @param array<string,mixed> $row */
@@ -510,11 +514,24 @@ final class McpReview
      */
     public static function openPublishRequest(int $postId): ?array
     {
+        return self::openRequest('publish', $postId);
+    }
+
+    /**
+     * The open request of one kind (publish or template) for a page, with the fingerprint it was filed with.
+     *
+     * @return array<string,mixed>|null
+     */
+    public static function openRequest(string $kind, int $postId): ?array
+    {
         global $wpdb;
+        if (!in_array($kind, ['publish', 'template'], true)) {
+            return null;
+        }
         if ($postId < 1 || !McpRuntime::tablesExist()) {
             return null;
         }
-        $row = $wpdb->get_row($wpdb->prepare("SELECT id, status, requester_id, record FROM %i WHERE kind = 'publish' AND target_id = %d AND status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 1", McpRuntime::reviewTable(), $postId), ARRAY_A);
+        $row = $wpdb->get_row($wpdb->prepare("SELECT id, status, requester_id, record FROM %i WHERE kind = %s AND target_id = %d AND status IN ('pending','approving','uncertain') ORDER BY created_at DESC LIMIT 1", McpRuntime::reviewTable(), $kind, $postId), ARRAY_A);
         if (!is_array($row)) {
             return null;
         }
@@ -545,6 +562,31 @@ final class McpReview
             return new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
         }
         McpAccess::audit('review_requested', $postId, $uid, ($publishAt !== null ? 'schedule request ' : 'publish request ') . substr($id, 0, 8) . ($publishAt !== null ? ' for ' . gmdate('c', $publishAt) : ''));
+        return self::view(self::byId($id) ?? [], $uid);
+    }
+
+    /**
+     * File a request to change a page's template. Review is required for this kind whatever the general review switch says.
+     *
+     * @param array<string,mixed> $detail
+     * @return array<string,mixed>|\WP_Error
+     */
+    public static function fileTemplate(int $uid, int $postId, string $fingerprint, array $detail, string $template): array|\WP_Error
+    {
+        global $wpdb;
+        if (!ConversationStore::ready() || !McpRuntime::tablesExist()) {
+            return new \WP_Error('taipb_mcp_unavailable', 'The review queue is not installed on this site. Ask an administrator to turn MCP off and on again.', ['status' => 503]);
+        }
+        $now = time();
+        $id = strtolower(wp_generate_uuid4());
+        $inserted = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO %i (id, requester_id, kind, op, target_id, prepared_id, status, impact_digest, detail, record, result, created_at, expires_at) VALUES (%s, %d, 'template', 'template', %d, %s, 'pending', '', %s, %s, '', %d, %d)",
+            McpRuntime::reviewTable(), $id, $uid, $postId, strtolower(wp_generate_uuid4()), (string) wp_json_encode($detail), serialize(['post' => $postId, 'fingerprint' => $fingerprint, 'requested_by' => $uid, 'template' => $template]), $now, $now + self::days() * DAY_IN_SECONDS
+        ));
+        if (!$inserted) {
+            return new \WP_Error('taipb_mcp_failed', 'The request could not be filed.', ['status' => 500]);
+        }
+        McpAccess::audit('review_requested', $postId, $uid, 'template request ' . substr($id, 0, 8));
         return self::view(self::byId($id) ?? [], $uid);
     }
 

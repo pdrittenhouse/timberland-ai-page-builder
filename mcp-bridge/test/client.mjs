@@ -43,8 +43,8 @@ ok(r.status === 2 && /TAIPB_SITE_URL/.test(r.stderr), 'started through a symlink
 const { c, t } = await connect();
 const tools = (await c.listTools()).tools.map((x) => x.name).sort();
 const listed = (await c.listTools()).tools;
-ok(tools.length === 23 && !tools.some((x) => /delete|trash|approve|^apply_revision|^publish|clear|purge|flush|cache/.test(x)), 'twenty-three tools, none that approves, publishes or deletes (request_publish_revision and request_publish_draft only ask): ' + tools.join(','));
-ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,apply_pattern,detach_pattern_in_draft,prepare_draft,prepare_pattern,prepare_revision,request_publish_draft,request_publish_revision', 'only the write tools are not marked read only');
+ok(tools.length === 24 && !tools.some((x) => /delete|trash|approve|^apply_revision|^publish|clear|purge|flush|cache/.test(x)), 'twenty-four tools, none that approves, publishes or deletes (request_publish_revision, request_publish_draft and request_template_change only ask): ' + tools.join(','));
+ok(listed.filter((x) => x.annotations.readOnlyHint !== true).map((x) => x.name).sort().join() === 'apply_draft,apply_pattern,detach_pattern_in_draft,prepare_draft,prepare_pattern,prepare_revision,request_publish_draft,request_publish_revision,request_template_change', 'only the write tools are not marked read only');
 ok(listed.find((x) => x.name === 'apply_draft').annotations.destructiveHint === true, 'apply_draft is marked as one that overwrites');
 const info = JSON.parse(text(await c.callTool({ name: 'site_info', arguments: {} })));
 ok(/drafts only/.test(info.writes) && info.not_run.length > 0, 'site_info is honest about what did not run');
@@ -116,6 +116,20 @@ const sched = JSON.parse(text(await c.callTool({ name: 'request_publish_draft', 
 ok(sched.status === 'pending' && sched.publish_at === when.toISOString().replace('.000Z', 'Z') && sched.pending_review === true && /approve/i.test(sched.next), 'a good publish_at files a request that waits for a person and carries the time');
 const after = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
 ok(after.status === 'draft', 'and the page is still a draft');
+// Template changes cross the bridge: read_page says what is offered, an unknown template is refused, a good one files a request and changes nothing.
+const tplTool = listed.find((x) => x.name === 'request_template_change');
+ok(tplTool && tplTool.inputSchema.required.includes('page_id') && tplTool.inputSchema.required.includes('template') && tplTool.annotations.readOnlyHint !== true, 'request_template_change takes page_id and template and is a write tool');
+const tplPage = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
+const offered = Object.keys(tplPage.templates_offered || {}).filter((k) => k !== 'default');
+ok(tplPage.template_now === 'default' && tplPage.templates_offered && tplPage.templates_offered.default, 'read_page names the template in use and what the theme offers');
+const badTpl = await c.callTool({ name: 'request_template_change', arguments: { page_id: ownMade.post_id, template: 'not-a-template.php' } });
+ok(badTpl.isError === true && /does not offer/.test(text(badTpl)), 'a template the theme does not offer is refused');
+if (offered.length) {
+  const tplReq = JSON.parse(text(await c.callTool({ name: 'request_template_change', arguments: { page_id: ownMade.post_id, template: offered[0] } })));
+  ok(tplReq.status === 'pending' && tplReq.kind === 'template' && tplReq.template === offered[0] && tplReq.pending_review === true && /approve/i.test(tplReq.next), 'a template the theme offers files a request that waits for a person');
+  const tplAfter = JSON.parse(text(await c.callTool({ name: 'read_page', arguments: { id: ownMade.post_id } })));
+  ok(tplAfter.template_now === 'default', 'and the page still uses its template');
+} else { console.log('NOTE the fixture theme offers no extra template; the filing path is covered by tests/integration/mcp-template.php'); }
 await c.close();
 ok(true, 'closed cleanly');
 console.log('ALL OK (' + n + ')');

@@ -208,7 +208,7 @@ final class McpAdmin
         nocache_headers();
         if ($verb === 'live_check') { // read only: one request to the page's own address, shown on the screen; changes nothing
             $seen = McpReview::get($request, $me);
-            $live = is_wp_error($seen) ? $seen : (in_array($seen['kind'], ['revision', 'publish'], true) && $seen['status'] === 'approved' ? McpLive::check((int) $seen['target_id'], $me) : new \WP_Error('taipb_mcp_not_live', 'Only an approved publish can be checked.'));
+            $live = is_wp_error($seen) ? $seen : ((in_array($seen['kind'], ['revision', 'publish'], true) || ($seen['kind'] === 'template' && !empty($seen['result']['live']))) && $seen['status'] === 'approved' ? McpLive::check((int) $seen['target_id'], $me) : new \WP_Error('taipb_mcp_not_live', 'Only an approved publish or template change on a live page can be checked.'));
             if (is_wp_error($live)) {
                 self::notify(false, $live->get_error_message());
             } else {
@@ -220,7 +220,7 @@ final class McpAdmin
         }
         if ($verb === 'cache_clear') { // human only: a signed-in person on this screen; there is no MCP route or tool for it
             $seen = McpReview::get($request, $me);
-            $done = is_wp_error($seen) ? $seen : (in_array($seen['kind'], ['revision', 'publish'], true) && $seen['status'] === 'approved' ? McpCacheClear::clear((int) $seen['target_id'], $me) : new \WP_Error('taipb_mcp_not_live', 'Only an approved publish can be cleared from here.'));
+            $done = is_wp_error($seen) ? $seen : ((in_array($seen['kind'], ['revision', 'publish'], true) || ($seen['kind'] === 'template' && !empty($seen['result']['live']))) && $seen['status'] === 'approved' ? McpCacheClear::clear((int) $seen['target_id'], $me) : new \WP_Error('taipb_mcp_not_live', 'Only an approved publish or template change on a live page can be cleared from here.'));
             if (is_wp_error($done)) {
                 self::notify(false, $done->get_error_message());
             } else {
@@ -243,11 +243,11 @@ final class McpAdmin
             self::notify(false, match ($out['status']) {
                 'pending' => 'Not applied yet, and still waiting: ' . $msg,
                 'uncertain' => 'The outcome is unknown: the change may or may not have been saved. Check the page or pattern, then approve again if needed. ' . $msg,
-                default => in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Nothing was published.') . '' : 'Approved, but the change was not applied: ' . $msg,
+                default => ($out['kind'] ?? '') === 'template' ? 'Not changed: ' . $msg . ' Nothing was changed.' : (in_array($out['kind'] ?? '', ['revision', 'publish'], true) ? 'Not published: ' . $msg . ' ' . (($out['kind'] ?? '') === 'revision' ? 'The live page was not changed and the revision draft was sent back for changes if it could be.' : 'Nothing was published.') . '' : 'Approved, but the change was not applied: ' . $msg),
             });
         } else {
             self::notify(true, match ($verb) {
-                'review_approve' => $out['kind'] === 'publish' ? (!empty($out['result']['scheduled']) ? 'Approved and scheduled. The page is NOT live yet. ' . (string) ($out['result']['tail'] ?? '') : 'Approved and published. The page is now live.') : ($out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.'),
+                'review_approve' => $out['kind'] === 'template' ? 'Approved. ' . (string) ($out['result']['message'] ?? 'The page template was changed.') : ($out['kind'] === 'publish' ? (!empty($out['result']['scheduled']) ? 'Approved and scheduled. The page is NOT live yet. ' . (string) ($out['result']['tail'] ?? '') : 'Approved and published. The page is now live.') : ($out['kind'] === 'revision' ? 'Approved and published. The revision draft is now the live page; Timberland Extended keeps the evidence and can recover the previous version.' : 'Approved. The change was applied as a draft or saved pattern, as the person who asked.')),
                 'review_decline' => $out['kind'] === 'revision' ? 'Declined. The live page was not changed and the revision draft was sent back for changes.' : 'Declined. Nothing was changed.',
                 default => 'The request was withdrawn.',
             });
@@ -283,11 +283,11 @@ final class McpAdmin
         'notify_sent' => 'Notification accepted for sending', 'notify_failed' => 'Notification failed', 'notify_requester_sent' => 'Requester notification accepted for sending',
         'notify_requester_failed' => 'Requester notification failed', 'notify_settings' => 'Notification settings changed',
         'revision_writes_on' => 'Editing published pages turned on', 'revision_writes_off' => 'Editing published pages turned off', 'revision_prepared' => 'Revision draft opened', 'pattern_writes_on' => 'Pattern writes turned on', 'pattern_writes_off' => 'Pattern writes turned off', 'draft_prepared' => 'Page draft prepared', 'draft_created' => 'Page draft saved',
-        'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn', 'cache_cleared' => 'Page cache clear run (see detail)', 'page_published' => 'Page published (draft made live)', 'page_scheduled' => 'Page scheduled (goes live at a set time)', 'review_outcome_lost' => 'Review outcome could not be saved',
+        'review_on' => 'Review required', 'review_off' => 'Review no longer required', 'review_days' => 'Review expiry changed', 'review_requested' => 'Review requested', 'review_approved' => 'Review approved', 'review_declined' => 'Review declined', 'review_failed' => 'Approved change could not be applied', 'review_withdrawn' => 'Review request withdrawn', 'cache_cleared' => 'Page cache clear run (see detail)', 'page_published' => 'Page published (draft made live)', 'page_scheduled' => 'Page scheduled (goes live at a set time)', 'page_template_changed' => 'Page template changed', 'review_outcome_lost' => 'Review outcome could not be saved',
         'pattern_prepared' => 'Pattern change prepared', 'pattern_created' => 'Pattern created (draft)', 'pattern_changed' => 'Pattern changed', 'pattern_restored' => 'Pattern restored from a revision', 'pattern_available' => 'Pattern made available',
     ];
     /** Events whose subject is a post (a page or pattern), not a person. */
-    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'cache_cleared', 'page_published', 'page_scheduled', 'review_outcome_lost', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
+    private const POST_EVENTS = ['revision_prepared', 'draft_prepared', 'draft_created', 'pattern_prepared', 'pattern_created', 'pattern_changed', 'pattern_restored', 'pattern_available', 'cache_cleared', 'page_published', 'page_scheduled', 'page_template_changed', 'review_outcome_lost', 'review_requested', 'review_approved', 'review_declined', 'review_failed', 'review_withdrawn'];
 
     public static function render(): void
     {
@@ -488,6 +488,11 @@ final class McpAdmin
                     . ' (the text above is only a short excerpt: use the preview to see all of it).'
                     . ((string) ($r['preview_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $r['preview_url']) . '" target="_blank" rel="noopener">Preview the draft</a>' : '') . '</p>';
             }
+            if (($r['kind'] ?? '') === 'template' && $open) {
+                $o .= '<p><strong>This CHANGES how a page is laid out</strong>: template ' . esc_html((string) ($r['template_before_name'] ?? '')) . ' (' . esc_html((string) ($r['template_before'] ?? '')) . ') &rarr; ' . esc_html((string) ($r['template_name'] ?? '')) . ' (' . esc_html((string) ($r['template'] ?? '')) . ')'
+                    . ((string) ($r['page_status'] ?? '') === 'publish' ? ', on a page that is LIVE' . ((string) ($r['final_url'] ?? '') !== '' ? ' at ' . esc_html((string) $r['final_url']) : '') . '. Approving applies it at once, as you, if the page has not changed since it was requested and the theme still offers the template' : '. The page is not live, so the new layout shows when it is published')
+                    . '. Nothing else about the page changes. There is no preview of the new layout here: look at the page after approving; to go back, ask for the old template.</p>';
+            }
             if ($open && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
                 $o .= self::compareBlock($r);
             }
@@ -496,13 +501,17 @@ final class McpAdmin
                 $o .= '<p><strong>This time has passed or is too close to schedule.</strong> Approving would do nothing. Decline this request and ask for a new time.</p>';
             }
             if ($open && $r['can_decide'] && !$stale) {
-                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (($r['kind'] ?? '') === 'publish' && (string) ($r['publish_at_text'] ?? '') !== '' ? 'Approve and schedule' : (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply')) . '</button>')
+                $o .= self::requestForm('review_approve', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Note (optional)"> <button type="submit" class="button button-primary">' . (($r['kind'] ?? '') === 'template' ? 'Approve and change template' : (($r['kind'] ?? '') === 'publish' && (string) ($r['publish_at_text'] ?? '') !== '' ? 'Approve and schedule' : (in_array($r['kind'] ?? '', ['revision', 'publish'], true) ? 'Approve and publish' : 'Approve and apply'))) . '</button>')
                     . ($r['status'] === 'pending' ? self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>') : '');
             } elseif ($open && $r['can_decide'] && $r['status'] === 'pending') {
                 $o .= self::requestForm('review_decline', $r['request_id'], '<input type="text" name="note" maxlength="500" placeholder="Reason (optional)"> <button type="submit" class="button">Decline</button>');
             } elseif ($open) {
                 $o .= '<p class="description">Waiting for a person who can make this change.</p>';
             }
+            if ($r['status'] === 'approved' && ($r['kind'] ?? '') === 'template') {
+                $o .= '<p><strong>Template changed.</strong> ' . esc_html((string) ($r['result']['message'] ?? '')) . '</p>';
+            }
+            $liveKind = in_array($r['kind'] ?? '', ['revision', 'publish'], true) || (($r['kind'] ?? '') === 'template' && !empty($r['result']['live']));
             $wasScheduled = $r['status'] === 'approved' && !empty($r['result']['scheduled']);
             $now = $wasScheduled ? get_post_status((int) $r['target_id']) : false; // the page decides, not the record: WordPress publishes it later, and a person can change the schedule
             $scheduled = $wasScheduled && $now === 'future';
@@ -513,10 +522,10 @@ final class McpAdmin
             } elseif ($wasScheduled) {
                 $o .= '<p class="description">The scheduled time arrived and WordPress published the page.</p>';
             }
-            if ($r['status'] === 'approved' && !$scheduled && in_array($r['kind'] ?? '', ['revision', 'publish'], true)) {
+            if ($r['status'] === 'approved' && !$scheduled && $liveKind) {
                 $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');
             }
-            if ($r['status'] === 'approved' && !$scheduled && in_array($r['kind'] ?? '', ['revision', 'publish'], true) && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
+            if ($r['status'] === 'approved' && !$scheduled && $liveKind && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
                 $o .= self::requestForm('cache_clear', $r['request_id'], '<button type="submit" class="button">Clear this page\'s cache</button> <span class="description">Uses the framework\'s own invalidation for this page. The framework normally also makes every stored page copy on the site cold (the result says whether that was seen). A CDN or host cache is not touched.</span>');
             }
             if ($r['status'] === 'pending' && $r['requester_id'] === $me) {
@@ -600,7 +609,7 @@ final class McpAdmin
 
     private static function opLabel(string $op): string
     {
-        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available', 'publish' => 'publish (revision draft or draft page)'][$op] ?? $op;
+        return ['create-draft' => 'new page draft', 'update-draft' => 'change to a page draft', 'create' => 'new pattern', 'duplicate' => 'copy of a pattern', 'edit' => 'change to a pattern', 'restore' => 'restore a pattern', 'available' => 'make a pattern available', 'publish' => 'publish (revision draft or draft page)', 'template' => 'change a page\'s template'][$op] ?? $op;
     }
 
     private static function requestForm(string $verb, string $request, string $inner): string
