@@ -25,6 +25,10 @@ $taipbClean = static function (): void {
     delete_option('taipb_settings');
     delete_option('taipb_manifest');
     delete_option('taipb_usage_notes');
+    // Stored credentials and working records this plugin wrote: gone with the plugin.
+    foreach (['taipb_figma_token', 'taipb_design_reader_key', 'taipb_gap_log', 'taipb_curated_overrides', 'taipb_trusted_build_records'] as $taipbOpt) {
+        delete_option($taipbOpt);
+    }
 
     // Remove transient cache
     delete_transient('taipb_manifest_cache');

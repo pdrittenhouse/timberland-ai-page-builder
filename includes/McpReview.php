@@ -382,7 +382,7 @@ final class McpReview
         if (!McpRuntime::tablesExist()) {
             return;
         }
-        $wpdb->query($wpdb->prepare("UPDATE %i SET status = 'expired', record = '' WHERE status = 'pending' AND expires_at < %d", McpRuntime::reviewTable(), time()));
+        $wpdb->query($wpdb->prepare("UPDATE %i SET status = 'expired', record = '', result = '' WHERE status = 'pending' AND expires_at < %d", McpRuntime::reviewTable(), time()));
         // Closed requests are kept for a while for the history, then removed (the audit log keeps ids only).
         $wpdb->query($wpdb->prepare("DELETE FROM %i WHERE status NOT IN ('pending','approving','uncertain') AND created_at < %d LIMIT 500", McpRuntime::reviewTable(), time() - self::KEEP_DAYS * DAY_IN_SECONDS));
         // An approval that never finished (the request died mid-way) is closed as unknown rather than left claimed for ever; the person should look at the target before asking again.

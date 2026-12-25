@@ -529,10 +529,10 @@ final class McpAdmin
             } elseif ($wasScheduled) {
                 $o .= '<p class="description">The scheduled time arrived and WordPress published the page.</p>';
             }
-            if ($r['status'] === 'approved' && !$scheduled && $liveKind) {
+            if ($r['status'] === 'approved' && (!$wasScheduled || $now === 'publish') && $liveKind) {
                 $o .= self::requestForm('live_check', $r['request_id'], '<button type="submit" class="button">Check what visitors see</button> <span class="description">One read-only request to the page\'s own address. Changes nothing.</span>');
             }
-            if ($r['status'] === 'approved' && !$scheduled && $liveKind && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
+            if ($r['status'] === 'approved' && (!$wasScheduled || $now === 'publish') && $liveKind && McpCacheClear::available() && McpCacheClear::mayClear($me, (int) $r['target_id'])) {
                 $o .= self::requestForm('cache_clear', $r['request_id'], '<button type="submit" class="button">Clear this page\'s cache</button> <span class="description">Uses the framework\'s own invalidation for this page. The framework normally also makes every stored page copy on the site cold (the result says whether that was seen). A CDN or host cache is not touched.</span>');
             }
             if ($r['status'] === 'pending' && $r['requester_id'] === $me) {

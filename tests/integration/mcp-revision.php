@@ -186,6 +186,10 @@ delete_post_meta($cid, 'weird');
 update_option('taipb_mcp_rev_777', 1, false);
 $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('taipb_mcp_rev_') . '%'));
 ok(str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/uninstall.php'), "esc_like('taipb_mcp_rev_')"), 'the real uninstall file uses the same query');
+$unin = (string) file_get_contents(dirname(__DIR__, 2) . '/uninstall.php');
+foreach (['taipb_figma_token', 'taipb_design_reader_key', 'taipb_gap_log', 'taipb_curated_overrides', 'taipb_trusted_build_records', 'taipb_settings', 'taipb_mcp_settings'] as $optName) {
+    ok(str_contains($unin, "'" . $optName . "'"), 'uninstall removes the option ' . $optName);
+}
 $left = fn(string $like): int => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s", $like));
 ok($left($wpdb->esc_like('taipb_mcp_rev_') . '%') === 0 && $left('taipb_mcp_revision_writes') === 1, 'the uninstall query removes the marks and leaves the switch alone');
 wp_cache_flush();

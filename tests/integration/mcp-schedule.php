@@ -185,7 +185,8 @@ wp_set_current_user($ed2); McpReview::decide($ridm, true, '', $ed2);
 $other = $at + 86400; wp_update_post(['ID' => $mv, 'post_status' => 'future', 'post_date' => get_date_from_gmt(gmdate('Y-m-d H:i:s', $other)), 'post_date_gmt' => gmdate('Y-m-d H:i:s', $other), 'edit_date' => true]);
 wp_set_current_user($admin);
 ob_start(); $_GET['page'] = McpAdmin::SLUG; McpAdmin::render(); $screenMv = (string) ob_get_clean(); unset($_GET['page']);
-ok(str_contains($screenMv, 'still scheduled, but for a different time than was approved'), 'a page rescheduled in WordPress is not shown as scheduled for the approved time');
+$bitM = strpos($screenMv, 'id="review-' . $ridm . '"'); $chunkM = substr($screenMv, $bitM, (int) (strpos($screenMv, 'class="taipb-review"', $bitM + 10) ?: strlen($screenMv)) - $bitM);
+ok(str_contains($chunkM, 'still scheduled, but for a different time than was approved') && !str_contains($chunkM, 'live_check') && !str_contains($chunkM, 'cache_clear'), 'a page rescheduled in WordPress is not shown as scheduled for the approved time, and no live check is offered for a page that is not live');
 // ---- Too close at the moment of approval: WordPress would publish at once, and the answer must say so.
 $as($ed, 'pd_editor', $sEd);
 $ea = $make('Published early by WordPress', 'early'); $ride = (string) $ask($ea, gmdate('Y-m-d\TH:i:s\Z', $at))->get_data()['request_id'];
