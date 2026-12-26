@@ -30,11 +30,12 @@ if fw.is_symlink():fw.unlink()
 copy(desc.roots['framework'],fw)
 for plugin_slug in desc.plugins:copy(desc.outputs['project_cache']/'wp-content/plugins'/plugin_slug,dev/'wp-content/plugins'/plugin_slug)
 env={**os.environ,'NO_UPDATE_NOTIFIER':'1','XDG_CONFIG_HOME':str(root/'generator-config')}
-commands=[('pattern',['npm','run','new:pattern','--','--non-interactive','--pattern-type=02-molecules','--pattern-sub-type=./','--name=design-notice']),('block',['npm','run','new:block','--','--non-interactive','--name=design-notice','--category=timberland','--include-script=false','--include-editor-script=false','--include-viewscript=false']),('collapse',['npm','run','new:pattern','--','--non-interactive','--pattern-type=03-organisms','--pattern-sub-type=./','--name=collapse'])]
+commands=[('pattern',['npm','run','new:pattern','--','--non-interactive','--pattern-type=02-molecules','--pattern-sub-type=./','--name=design-notice']),('block',['npm','run','new:block','--','--non-interactive','--name=design-notice','--category='+desc.child,'--include-script=false','--include-editor-script=false','--include-viewscript=false']),('collapse',['npm','run','new:pattern','--','--non-interactive','--pattern-type=03-organisms','--pattern-sub-type=./','--name=collapse'])]
 for label,command in commands:
  r=subprocess.run(command,cwd=child,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True);(desc.outputs['evidence']/('generator-'+label+'.log')).write_text(r.stdout)
  if r.returncode:raise SystemExit(r.stdout)
 overlay=plugin/'tests/Fixture/phase4/overlay';shutil.copytree(overlay,child,dirs_exist_ok=True)
+# The generator only accepts the project's own categories (the child slug is always one); the fixture then sets the category the assertions expect.
 block=child/'src/templates/blocks/design-notice/block.json';meta=json.loads(block.read_text());meta['acf']['renderCallback']='Timberland\\Framework\\Blocks::render';meta['supports']['jsx']=False;meta['category']='timberland';block.write_text(json.dumps(meta,indent=2)+'\n')
 collapse=child/'src/design-system/patterns/03-organisms/collapse';relative=os.path.relpath(fw/'src/design-system/patterns/03-organisms/collapse/index.js',collapse).replace(os.sep,'/')
 (collapse/'index.js').write_text("// Delegate to the actual upstream entry; keep its relative imports and behaviour intact.\nimport '"+relative+"';\nimport './_collapse.scss';\nimport './extension.js';\nexport const name = 'collapse';\n")

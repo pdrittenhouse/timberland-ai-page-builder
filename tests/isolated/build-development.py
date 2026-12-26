@@ -4,7 +4,7 @@ if sys.version_info<(3,9):raise SystemExit("Python 3.9 or newer is required")
 import pathlib,json,os,subprocess,tempfile,importlib.util
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 import project_descriptor as pdesc
-try:desc=pdesc.from_args(type("A",(),{"project_descriptor":None})())
+try:desc=pdesc.from_args(type("A",(),{"project_descriptor":None,"project_workspace":None})())
 except pdesc.DescriptorError as error:raise SystemExit("Project descriptor refused ["+error.code+"]: "+str(error))
 p=pathlib.Path(__file__).resolve().parents[3]
 if not p.is_relative_to(pathlib.Path(tempfile.gettempdir()).resolve())or not(p/'.phase10-isolated').is_file():raise SystemExit('Private marked workspace required')
