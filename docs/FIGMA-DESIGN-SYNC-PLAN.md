@@ -20,7 +20,7 @@ FS-08 and FS-09 do not block manual sync. Run FS-10 again for each optional mode
 
 ## FS-01 · Establish the baseline
 
-**Partial.** [Capability matrix](audits/FS-01-DESIGN-SYNC-READINESS.md) and [regression baseline](audits/FS-01-REGRESSION-BASELINE.md) recorded. Disposable generation, targeted editing and rollback remain blocked by missing Docker tooling.
+**Partial.** [Capability matrix](audits/FS-01-DESIGN-SYNC-READINESS.md) and [regression baseline](audits/FS-01-REGRESSION-BASELINE.md) recorded. The [closeout](audits/FS-01-REGRESSION-BASELINE.md) passed 79 Docker-free controls and 229 focused PHP tests. Disposable generation, targeted editing and rollback remain blocked by missing Docker tooling.
 
 - [x] Inventory `FigmaReading`, `FigmaReview`, `FigmaAssets`, `ProjectEditing`, `ScopedContent`, `GenerationReceipt`, `GuardedSave` and the Gutenberg panel. Trace URL retention, durable IDs, receipt consumption, revision support and exact isolation checks.
 - [ ] Test current generation, targeted editing and rollback in a provisioned disposable copy. Record versions, existing failures and missing capabilities. Keep production source and credentials disconnected.
