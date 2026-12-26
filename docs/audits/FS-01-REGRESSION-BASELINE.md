@@ -43,3 +43,25 @@ For FS-03–07 add duplicate and detached IDs, nested movement, local inserts, u
 * **Verified** `python3 -m unittest discover -s tests/isolated -p 'test_*.py'` passed all 79 Docker-free controls in the disposable clones. First run failed the mode_exec_suid subcase at tests/isolated/test_build_output_policy.py:123. The execution sandbox reduced the requested 04755 to 0755 on an inert temporary file. Running the same suite outside that sandbox passed without changing any assertion. Includes output containment, cleanup, installed inputs, project descriptor and template contract. These tests do not exercise a running editor or database.
 * **Verified** authorized Figma node read with shared data requested returned HTTP 200. No instances or shared metadata surfaced. Local variables endpoint returned 403. File contents and credentials stayed out of fixtures. **Blocked** for published-instance parity. Continue to require explicit structured evidence.
 * **Blocked** for FS-01 item 2. Chrome is installed but no Docker CLI, local daemon socket or Compose runtime was found. Local PHP and MySQL do not satisfy tests/isolated/run.py:147,232–240. Provision Engine 28+ with Compose v2 and the exact synthetic image IDs in framework src/tools/project-promotion/runtime-images.json, verified clean core cache and isolated dependencies. Run the modes above, including rollback evidence, before checking off this item. Existing job, policy and actor gates remain mandatory.
+
+## Update • 2026-12-25 (environment hardening)
+
+The framework checkout is now resolved by one rule (see [operator testing](../OPERATOR-TESTING.md)), so the two baseline environment failures above no longer occur.
+
+|Command from builder root|Outcome|
+|---|---|
+|`vendor/bin/phpunit --do-not-cache-result` (no environment variable)|959 passed, 8,140 assertions.|
+|`node --test tests/js/*.test.mjs` (no environment variable, plain working tree)|78 passed, 0 failed.|
+|`docker info`|Engine 29.10.2 with Compose 5.8.1.|
+
+All four image pins are now registry digests. They were pulled on a clean machine and checked: `mysqli` and WebP support are present in the WebP image. 
+
+## Isolated baseline run • 2026-12-26
+
+**Verified, baseline mode only.** `python3 tests/isolated/run.py --core-cache <workspace>/wordpress --output <out>` passed: 56 WordPress assertions and 30 real browser assertions, including the generated-media spec (two positive cases and the targeted missing-output failure). No containers or networks were left behind.
+
+Inputs: WordPress 7.2 downloaded from wordpress.org and checked against its published SHA-1, the plugin and framework working trees copied into a private workspace (`plugin/`, `framework/`, `wordpress/` as siblings), the four pinned images pulled by digest, Chrome through `CHROME_PATH`, Node 22.23.5, and Playwright from the plugin and framework `node_modules`.
+
+The first attempt failed at the structured-orchestration assertion with `Class "Timberland\Framework\FigmaStructure" not found`. The cause was a harness gap, not a plugin defect: the Figma layer moved into the framework, but the baseline's synthetic WordPress had no theme to load it and did not mount the framework. `tests/isolated/run.py` now mounts the framework read-only and registers an autoloader for `Timberland\Framework\` in the baseline mu-plugin, the same resolution the PHP unit bootstrap uses.
+
+Not run: `--project-cache`, `--editing`, `--template-lock`, `--review`, `--handoff`, `--promotion-control`, `--development-project`, `--layout-project`, `--webp`, `--image-editor`, `--performance`. These need project caches and marked private workspaces. FS-01 item 2 remains open for disposable generation, targeted editing and rollback.

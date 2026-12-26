@@ -28,7 +28,7 @@ npm run test:handoff                                          # node --test test
 npm run build                                                 # run twice; hashes must match and build/ must not change
 ```
 
-- `TAIPB_TEST_FRAMEWORK_ROOT` points the tests at a framework clone (the directory containing `src/`). If unset, the bootstrap searches for a vendored framework next to a theme and stops with an error if it finds none. The unit suite is pure logic and never loads WordPress.
+- The framework checkout is chosen once, in this order: `TAIPB_TEST_FRAMEWORK_ROOT` (the directory containing `src/`; a wrong value stops the run with an error and never falls back), a framework vendored under a theme (`themes/<any>/vendor/<vendor>/<package>`), then a sibling checkout named `framework` or `timberland` next to this plugin. The PHP bootstrap exports the choice to child processes. The JavaScript tests resolve it through `tests/js/framework-root.mjs`. If nothing is found the run stops with a message naming these options. A suite that stopped at the start is blocked, not passed. The unit suite is pure logic and never loads WordPress.
 - The PHPUnit configuration fails on warnings, notices, deprecations and risky tests.
 - `TAIPB_TEST_FRAMEWORK_ROOT=<framework> composer analyse` (PHPStan, level 5, with a ratchet baseline) and `composer sniff` (PHPCS) run from a plain clone once Composer dependencies are installed. At the tested commit they are **not clean**: 19 PHPStan errors and 32 PHPCS errors plus 49 warnings, identical at the preceding commit and not baselined. Report the counts, not a pass.
 
@@ -60,7 +60,9 @@ Mode prerequisites and exclusions (some modes cannot be combined) are enforced b
 
 **Implementation gap:** the runner and its helpers hard-code a particular site-owned child theme directory and a starter theme directory name. They are not yet generic, and no maintained entrypoint runs every mode in sequence for a frozen matrix.
 
-Disk needs, the public image tags behind the pinned digests and the portability of pixel baselines between macOS and Linux are not documented. Measure and record them for your environment.
+### Container images
+
+The runner reads `framework/src/tools/project-promotion/runtime-images.json` and never pulls. All four pins are registry digests, so any machine can obtain the identical images. Pull them once with the commands in the framework's `docs/operations/environment-facts.md`, section "Container images". The two PHP images are private packages under `ghcr.io/pdrittenhouse/timberland-workspace-php`: run `docker login ghcr.io` with a token that has `read:packages` first. `tests/isolated/Dockerfile.webp` and the framework's `src/tools/site-workspace/runtime/Dockerfile` remain the recipes. Rebuilding gives a different digest, so changing a pin is a reviewed change with new evidence. Disk needs and the portability of pixel baselines between macOS and Linux are not documented. Measure and record them for your environment.
 
 ## Negative and mutation controls
 

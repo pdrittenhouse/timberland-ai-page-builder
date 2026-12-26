@@ -1,5 +1,9 @@
 import fs from'node:fs';import path from'node:path';import assert from'node:assert/strict';import crypto from'node:crypto';
-import{loadReviewedSpec,deriveReviewedIdentity,REGENERABLE_SIBLINGS}from'../../../framework/src/tools/project-promotion/reviewed-provenance.mjs';
+import{pathToFileURL}from'node:url';import{existsSync}from'node:fs';
+// Container and disposable layouts keep the framework at ../../../framework; a plain clone selects it with TAIPB_TEST_FRAMEWORK_ROOT or a sibling.
+const fwRoot=process.env.TAIPB_TEST_FRAMEWORK_ROOT||[path.resolve(import.meta.dirname,'../../../framework'),path.resolve(import.meta.dirname,'../../../timberland')].find(p=>existsSync(p+'/src/tools/project-promotion/reviewed-provenance.mjs'));
+if(!fwRoot)throw new Error('No framework checkout found: set TAIPB_TEST_FRAMEWORK_ROOT');
+const{loadReviewedSpec,deriveReviewedIdentity,REGENERABLE_SIBLINGS}=await import(pathToFileURL(fwRoot+'/src/tools/project-promotion/reviewed-provenance.mjs').href);
 const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
 // hostTree: DIAGNOSTIC ORACLE ONLY (same exclusion/link semantics as plugin/includes/InstalledCode.php). It measures a physical tree and is never an
 // identity source; see provisionTrustedIdentity below.

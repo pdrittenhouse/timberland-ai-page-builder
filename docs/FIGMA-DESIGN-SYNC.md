@@ -2,7 +2,7 @@
 
 **Proposal 0.1 · Natural Rose pilot · No runtime feature shipped**
 
-[Implementation plan](FIGMA-DESIGN-SYNC-PLAN.md) · [Figma contract](https://github.com/pdrittenhouse/timberland-figma/blob/main/docs/timberland-design-system.md#8-design-sync-handoff)
+[Implementation plan](FIGMA-DESIGN-SYNC-PLAN.md) · Figma contract (timberland-figma repository, `docs/timberland-design-system.md`)
 
 A WordPress editor can link a page or post to a specific Figma frame, see what changed since the last accepted implementation and apply selected changes without losing local work. Direction is Figma to WordPress. No edits flow back to Figma.
 

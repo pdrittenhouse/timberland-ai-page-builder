@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hostTree } from '../isolated/promotion-trusted-identity.mjs';
-import { treeSha256 } from '../../../framework/src/tools/project-promotion/expected-identity.mjs';
+import { frameworkUrl, frameworkRoot } from './framework-root.mjs';
+process.env.TAIPB_TEST_FRAMEWORK_ROOT = frameworkRoot(); // the harness module below reads the same selection
+const { treeSha256 } = await import(frameworkUrl('src/tools/project-promotion/expected-identity.mjs'));
+const { hostTree } = await import('../isolated/promotion-trusted-identity.mjs');
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const measure = (roots) => { const r = spawnSync('php', ['-r', "require $argv[1].'/includes/ScopedContent.php';require $argv[1].'/includes/InstalledCode.php';echo json_encode(TimberlandAIPageBuilder\\InstalledCode::measure(json_decode($argv[2],true)));", PLUGIN, JSON.stringify(roots)], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
 test('the native harness host measurement equals the plugin measurement (root dev dirs excluded, repository links, nested look-alikes measured)', (t) => {

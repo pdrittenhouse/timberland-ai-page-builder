@@ -186,6 +186,8 @@ if(!defined('ABSPATH'))define('ABSPATH',__DIR__.'/'); require ABSPATH.'wp-settin
   (a.output/'provisioning.log').write_text(run(['php',str(plugin/'tools/handoff/provision-disposable-root.php'),'--root',str(web),'--seen-as','/web','--job',job,'--key-file',str(web/'chain-key/trusted.key')]))
  (content/'mu-plugins/phase2.php').write_text('''<?php
 require '/plugin/vendor/autoload.php';
+// The plugin's Figma layer lives in the framework (Timberland\\Framework\\*). A synthetic core has no theme to load it, so resolve it from the read-only framework mount the same way a theme's Composer autoloader does.
+spl_autoload_register(static function($class){if(strncmp($class,'Timberland\\\\Framework\\\\',21)!==0)return;$f='/framework/src/'.str_replace('\\\\','/',substr($class,21)).'.php';if(is_file($f))require_once $f;});
 define('TAIPB_VERSION','phase2-fixture'); define('TAIPB_PLUGIN_DIR','/plugin/'); define('TAIPB_PLUGIN_FILE','/plugin/timberland-ai-page-builder.php');
 add_action('rest_api_init',static function(){(new TimberlandAIPageBuilder\\RestController())->register_routes();});
 add_action('wp_after_insert_post',[TimberlandAIPageBuilder\\GenerationReceipt::class,'on_save']);
@@ -245,7 +247,7 @@ update_option('home',getenv('FIXTURE_BASE'));update_option('siteurl',getenv('FIX
    '--mount','type=bind,src='+str(framework)+',dst=/framework,readonly',
    '--mount','type=bind,src='+str(references)+',dst=/references,readonly',
    *vendor_mounts('/web/wp-content/plugins/timberland-ai-page-builder/vendor'),runtime_images['php'],'php','-d','memory_limit=384M','-S','0.0.0.0:8090','-t','/control','/control/collector.php'])
- extra_mounts=[]
+ extra_mounts=['--mount','type=bind,src='+str(framework)+',dst=/framework,readonly']if not a.project_cache else []
  if a.promotion_control:extra_mounts+=['--mount','type=bind,src='+str(a.promotion_control.resolve())+',dst=/promotion,readonly']
  if a.project_cache:
   extra_mounts+=['--mount','type=bind,src='+str(plugin)+',dst=/web/wp-content/plugins/timberland-ai-page-builder,readonly',

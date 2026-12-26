@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { frameworkRoot } from './framework-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const ACF_DIR = process.env.ACF_JS_DIR || path.resolve(here, '../../../framework/lib/acf/assets/build/js');
+export const ACF_DIR = process.env.ACF_JS_DIR || path.join(frameworkRoot(), 'lib/acf/assets/build/js');
 export const ACF_INPUT_SHA256 = 'c6c90960bc66db1c523c843ca9628affe9feed3f600695c810a92d3ef8324398';
 
 function slice(src, startMarker, endMarker) {

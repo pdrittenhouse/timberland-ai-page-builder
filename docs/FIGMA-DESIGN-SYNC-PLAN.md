@@ -2,7 +2,7 @@
 
 **Proposed backlog · No milestones completed**
 
-[Specification](FIGMA-DESIGN-SYNC.md) · [Figma pilot dependencies](https://github.com/pdrittenhouse/timberland-figma/blob/main/docs/timberland-design-system-plan.md#design-sync-coordination)
+[Specification](FIGMA-DESIGN-SYNC.md) · Figma pilot dependencies (timberland-figma repository, `docs/timberland-design-system-plan.md`)
 
 Deliver a read-only comparison first. Prove reviewed draft updates and recovery together before enabling any writes. Test the entire recognized-component path without model credentials.
 

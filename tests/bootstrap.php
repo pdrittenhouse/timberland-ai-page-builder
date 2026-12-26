@@ -69,13 +69,29 @@ require_once __DIR__ . '/Fixture/RestDoubles.php';
  */
 $taipb_framework_src = null;
 $taipb_test_framework = getenv('TAIPB_TEST_FRAMEWORK_ROOT');
-if ($taipb_test_framework && is_file($taipb_test_framework . '/src/FigmaStructure.php')) { $taipb_framework_src = realpath($taipb_test_framework . '/src'); }
+if ($taipb_test_framework && !is_file($taipb_test_framework . '/src/FigmaStructure.php')) {
+	// An explicit selection that is wrong is an error, never a quiet fall back to some other checkout.
+	fwrite(STDERR, "TAIPB_TEST_FRAMEWORK_ROOT is set to '" . $taipb_test_framework . "' but src/FigmaStructure.php is not there.\n");
+	exit(1);
+}
+if ($taipb_test_framework) { $taipb_framework_src = realpath($taipb_test_framework . '/src'); }
 
-foreach ( (array) glob( dirname( __DIR__, 3 ) . '/themes/*/vendor/*/*/src', GLOB_ONLYDIR ) as $candidate ) {
+// Discovery order when nothing is selected: a framework vendored under a theme, then a sibling
+// checkout next to this plugin's repository (`framework`, `timberland`). The first hit wins.
+$taipb_candidates = array_merge(
+	(array) glob( dirname( __DIR__, 3 ) . '/themes/*/vendor/*/*/src', GLOB_ONLYDIR ),
+	array( dirname( __DIR__ ) . '/../framework/src', dirname( __DIR__ ) . '/../timberland/src' )
+);
+foreach ( $taipb_candidates as $candidate ) {
 	if ( null === $taipb_framework_src && is_file( $candidate . '/FigmaStructure.php' ) ) {
-		$taipb_framework_src = $candidate;
+		$taipb_framework_src = realpath( $candidate );
 		break;
 	}
+}
+if ( null !== $taipb_framework_src ) {
+	// Child processes and tests that shell out to framework tools use the same checkout as the autoloader.
+	putenv( 'TAIPB_TEST_FRAMEWORK_ROOT=' . dirname( $taipb_framework_src ) );
+	$_ENV['TAIPB_TEST_FRAMEWORK_ROOT'] = dirname( $taipb_framework_src );
 }
 
 if ( null !== $taipb_framework_src ) {
@@ -99,6 +115,7 @@ if ( null !== $taipb_framework_src ) {
 	fwrite(
 		STDERR,
 		"The framework's Figma classes could not be found under wp-content/themes/*/vendor/*/*/src (or TAIPB_TEST_FRAMEWORK_ROOT).\n"
+		. "Also tried the sibling directories ../framework and ../timberland next to this plugin.\n"
 		. "This plugin's Figma layer lives there now; the suite cannot run without it.\n"
 	);
 	exit( 1 );

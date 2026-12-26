@@ -1,6 +1,6 @@
 # FS-01 · From design reference to saved content
 
-Baseline for all four reports and the synthetic case is builder `766958101e5e02e6856ff042d962981bb157a7e0` on test/markup-validator with framework `2f38975406218e80e04837062520ac1224a8bddd` on perf/remediation. Class names refer to `includes/<Class>.php` unless qualified. **Implemented** describes executable paths. Only [test results](FS-01-REGRESSION-BASELINE.md) marked Verified were exercised. See [capability matrix](FS-01-DESIGN-SYNC-READINESS.md) and [identity analysis](FS-01-PROVENANCE-AND-IDENTITY.md).
+Baseline for all four reports and the synthetic case is builder `766958101e5e02e6856ff042d962981bb157a7e0` with framework `2f38975406218e80e04837062520ac1224a8bddd`. Class names refer to `includes/<Class>.php` unless qualified. **Implemented** describes executable paths. Only [test results](FS-01-REGRESSION-BASELINE.md) marked Verified were exercised. See [capability matrix](FS-01-DESIGN-SYNC-READINESS.md) and [identity analysis](FS-01-PROVENANCE-AND-IDENTITY.md).
 
 ## Execution trace
 
