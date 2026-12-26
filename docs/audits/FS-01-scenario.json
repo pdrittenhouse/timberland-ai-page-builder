@@ -1,0 +1,21 @@
+{
+  "format": "audit-scenario-1",
+  "post_type": "page",
+  "post_status": "draft",
+  "children": [
+    {"block": "core/paragraph", "local": true, "text": "Local introduction"},
+    {"block": "core/group", "children": [
+      {"block": "acf/button", "occurrence": "primary", "metadata": {"taipbId": "11111111111111111111111111111111"}, "label": "View"},
+      {"block": "core/paragraph", "local": true, "text": "Local note"},
+      {"block": "acf/button", "occurrence": "secondary", "metadata": {"taipbId": "22222222222222222222222222222222"}, "label": "View"}
+    ]},
+    {"block": "core/paragraph", "lock": {"move": true, "remove": true}, "text": "Protected"},
+    {"block": "core/block", "ref": 901}
+  ],
+  "cases": [
+    {"target": "secondary", "design": "Explore", "local": "View", "expect": "propose secondary only"},
+    {"target": "secondary", "design": "Explore", "local": "Details", "expect": "conflict"},
+    {"target": "primary", "design": "View", "local": "Details", "expect": "preserve local"},
+    {"target": "secondary", "design": "View", "local": "View", "expect": "no operation"}
+  ]
+}
